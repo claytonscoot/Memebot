@@ -8,6 +8,7 @@ const usd = (v, d=2) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US
 const sgn = v => (v >= 0 ? '+$' : '-$') + Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const pct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
 const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m/60) + ' hr ago' : Math.round(m/1440) + ' days ago'; };
+const short = m => m ? ' <span style="color:var(--mute);font-size:12px">' + esc(String(m).slice(0,4) + '…' + String(m).slice(-4)) + '</span>' : '';
 const when = t => new Date(t).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
 let S = null;
 
@@ -31,9 +32,9 @@ function render() {
   const wins = S.closed.filter(t => t.pnl > 0).length;
   $('wr').textContent = S.closed.length ? Math.round(wins / S.closed.length * 100) + '%' : '–';
   $('fees').textContent = usd(S.fees); $('slip').textContent = usd(S.slip); $('rugs').textContent = S.rugs;
-  $('openT').innerHTML = S.pos.map(p => { const v = (p.value ?? p.cost) - p.cost; return `<tr><td>${esc(p.symbol)}</td><td>${usd(p.cost)}</td><td>${usd(p.value ?? p.cost)}</td><td class="${v>=0?'up':'dn'}">${sgn(v)}</td><td>${Math.round((S.updated-p.at)/60e3)}m</td></tr>`; }).join('');
+  $('openT').innerHTML = S.pos.map(p => { const v = (p.value ?? p.cost) - p.cost; return `<tr><td>${esc(p.symbol)}${short(p.mint)}</td><td>${usd(p.cost)}</td><td>${usd(p.value ?? p.cost)}</td><td class="${v>=0?'up':'dn'}">${sgn(v)}</td><td>${Math.round((S.updated-p.at)/60e3)}m</td></tr>`; }).join('');
   $('openE').hidden = S.pos.length > 0;
-  $('closedT').innerHTML = S.closed.slice(0, 80).map(t => `<tr><td>${esc(t.symbol)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td>${usd(t.costs)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
+  $('closedT').innerHTML = S.closed.slice(0, 80).map(t => `<tr><td>${esc(t.symbol)}${short(t.mint)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td>${usd(t.costs)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
   $('closedE').hidden = S.closed.length > 0;
   const rs = Object.entries(S.reasons || {}).sort((a, b) => b[1] - a[1]), mx = Math.max(1, ...rs.map(r => r[1]));
   if (rs.length) $('reasons').innerHTML = rs.map(([r, n]) => `<div><div>${esc(r)}<div class="bar"><i style="width:${n/mx*100}%"></i></div></div><b>${n}</b></div>`).join('');
