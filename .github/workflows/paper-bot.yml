@@ -1,0 +1,48 @@
+name: Paper bot (fake money)
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: paper-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Get saved fake balance (data branch)
+        run: |
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          if git fetch --depth 1 origin data; then
+            git worktree add data origin/data
+            cd data && git checkout -B data
+          else
+            git worktree add --orphan -b data data
+          fi
+
+      - name: Run the bot for about 4.5 minutes
+        run: node bot/bot.mjs data/state.json
+        env:
+          RUN_SECONDS: "270"
+
+      - name: Save results
+        run: |
+          cd data
+          git add state.json
+          git commit -q -m "Bot update" || exit 0
+          for i in 1 2 3; do git push origin data && exit 0; sleep 5; done
+          exit 1
