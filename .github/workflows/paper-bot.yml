@@ -49,7 +49,6 @@ jobs:
           exit 1
 
       - name: Start the next run right away
-        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run paper-bot.yml --ref main -R ${{ github.repository }}
