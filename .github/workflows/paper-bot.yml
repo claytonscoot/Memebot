@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: paper-bot
@@ -46,3 +47,9 @@ jobs:
           git commit -q -m "Bot update" || exit 0
           for i in 1 2 3; do git push origin data && exit 0; sleep 5; done
           exit 1
+
+      - name: Start the next run right away
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run paper-bot.yml --ref main -R ${{ github.repository }}
