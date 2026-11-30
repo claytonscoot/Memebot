@@ -1,0 +1,33 @@
+{
+  "_note": "Rules for the JIMMY bot. Money amounts are in US dollars. Change a number, save, and the next run uses it.",
+
+  "coinName": "JIMMY",
+  "contract": "38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump",
+
+  "budget": 100,
+  "buySize": 25,
+
+  "dipPct": 8,
+  "dipWindowMin": 60,
+  "bouncePct": 1.5,
+  "noChaseUpPct": 10,
+  "noChaseWindowMin": 15,
+  "maxBuyPrice": null,
+
+  "takeProfitPct": 12,
+  "stopLossPct": 7,
+  "trailStartPct": 8,
+  "trailPct": 4,
+  "maxHoldHours": 12,
+
+  "maxSlippagePct": 1,
+  "maxPriceImpactPct": 1.5,
+
+  "dailyLossLimit": 15,
+  "totalLossLimit": 40,
+  "maxBuysPerDay": 6,
+  "cooldownAfterLossMin": 60,
+
+  "minLiquidity": 50000,
+  "solReserve": 0.02
+}

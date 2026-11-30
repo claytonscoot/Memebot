@@ -1,0 +1,64 @@
+name: JIMMY bot
+
+# Paper mode (fake money) unless BOTH are set by the owner:
+#   repo variable LIVE_TRADING = on
+#   repo secret   BOT_PRIVATE_KEY = key of a NEW wallet that holds only bot money
+# Optional secret RPC_URL (a private Solana RPC, e.g. Helius free tier) for more reliable trades.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: jimmy-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm install --no-audit --no-fund
+
+      - name: Get saved results (jimmy-data branch)
+        run: |
+          git config user.name "jimmy-bot"
+          git config user.email "jimmy-bot@users.noreply.github.com"
+          if git fetch --depth 1 origin jimmy-data; then
+            git worktree add data origin/jimmy-data
+            cd data && git checkout -B jimmy-data
+          else
+            git worktree add --orphan -b jimmy-data data
+          fi
+
+      - name: Run the bot for about 4.5 minutes
+        run: node bot/jimmy.mjs data/jimmy.json
+        env:
+          RUN_SECONDS: "270"
+          LIVE_TRADING: ${{ vars.LIVE_TRADING }}
+          BOT_PRIVATE_KEY: ${{ secrets.BOT_PRIVATE_KEY }}
+          RPC_URL: ${{ secrets.RPC_URL }}
+
+      - name: Save results
+        run: |
+          cd data
+          git add jimmy.json
+          git commit -q -m "JIMMY bot update" || exit 0
+          for i in 1 2 3; do git push origin jimmy-data && exit 0; sleep 5; done
+          exit 1
+
+      - name: Start the next run right away
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run jimmy-bot.yml --ref main -R ${{ github.repository }}
