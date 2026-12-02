@@ -10,6 +10,7 @@ import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
 import {Worker} from 'node:worker_threads';
+import {poolOf, loadLines, levelsAt} from './levels.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -52,7 +53,69 @@ function coinList() {
     const key = f.replace('-config.json', '');
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
+  const bd = branchDir('bounce-data');
+  for (const f of fs.readdirSync(bd).filter(f => f.endsWith('-config.json'))) {
+    const key = f.replace('-config.json', '');
+    out.push({id: 'bounce-' + key, cfg: `${bd}/${f}`, branch: 'bounce-data', file: `${key}.json`});
+  }
   return out;
+}
+
+// ---- bounce watch list (owner, Dec 2: "more tickers"). bot/bounce-coins.json holds rug-checked coins. The server watches
+// all of them cheaply (price + chart lines) and only runs a full bot for the ones sitting near a support line, because
+// each running bot takes memory. A bot is retired again once it holds nothing and the price has moved well away. ----
+const MAX_BOUNCE = +(process.env.MAX_BOUNCE || 2);
+const watch = {}; // mint -> {lines, at, pool, farSince}
+async function bounceWatch() {
+  if (!started) return;
+  let list; try { list = JSON.parse(fs.readFileSync(`${ROOT}/bot/bounce-coins.json`, 'utf8')); } catch (e) { return; }
+  const dir = branchDir('bounce-data'), running = new Set([...bots.values()].map(b => { try { return JSON.parse(b.cfgText).contract; } catch (e) { return null; } }));
+  let fetches = 0, changed = false;
+  const wp = {}; // watch-list prices, once a minute (kept out of the 3-second feed to avoid rate limits)
+  for (let i = 0; i < list.length; i += 50) {
+    try { const r = await fetch(`${JUP}/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
+  }
+  for (const c of list) {
+    const w = watch[c.mint] ||= {pool: c.pool || null, at: 0};
+    if (fetches < 4 && now() - w.at > 30 * 60e3) {
+      fetches++; w.at = now();
+      try { if (!w.pool) w.pool = await poolOf(c.mint); if (w.pool) w.lines = await loadLines(w.pool); } catch (e) { w.at = now() - 25 * 60e3; }
+    }
+  }
+  const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
+  for (const a of active) { // retire: holding nothing and price 10%+ above support (or under it) for 30 min
+    let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
+    const w = watch[a.cfg.contract], p = (prices[a.cfg.contract] || wp[a.cfg.contract])?.usdPrice;
+    if (st.pos || !w?.lines || !p) continue;
+    const {sup} = levelsAt(w.lines, p), off = sup ? (p / sup.v - 1) * 100 : -1;
+    if (off >= 0 && off <= 10) { w.farSince = 0; continue; }
+    w.farSince ||= now();
+    if (now() - w.farSince > 30 * 60e3) { fs.unlinkSync(`${dir}/${a.f}`); changed = true; say(`[bounce] ${a.cfg.coinName} moved away from support, stopped watching it closely`); }
+  }
+  let slots = MAX_BOUNCE - fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).length;
+  const near = [];
+  for (const c of list) {
+    const w = watch[c.mint], p = wp[c.mint]?.usdPrice;
+    if (!w?.lines || !p || running.has(c.mint)) continue;
+    const {sup, res} = levelsAt(w.lines, p);
+    if (!sup || !res) continue;
+    const off = (p / sup.v - 1) * 100;
+    if (off >= 0 && off <= 5) near.push({c, off, w});
+  }
+  near.sort((a, b) => a.off - b.off);
+  for (const {c, off, w} of near) {
+    if (slots-- <= 0) break;
+    const key = c.mint.slice(0, 8);
+    fs.writeFileSync(`${dir}/${key}-config.json`, JSON.stringify({
+      _note: `BOUNCE WATCH (owner, Dec 2): rug-checked coin from the scan, bounce rule only. Started ${new Date().toISOString().slice(0, 16)} UTC, ${off.toFixed(1)}% above support. Real money, sized as a % of the balance.`,
+      coinName: c.symbol, contract: c.mint, pool: w.pool || '', auto: true, bounceOnly: true,
+      budget: 25, buySize: 25, takeProfitPct: 30, stopLossPct: 15, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
+      maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5, dailyLossLimit: 8, totalLossLimit: 25, maxBuysPerDay: 4,
+      minLiquidity: 50000, solReserve: 0.02, reserveUsd: 20, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
+    changed = true; say(`[bounce] ${c.symbol} is ${off.toFixed(1)}% above a support line: starting its bot`);
+  }
+  fs.writeFileSync(`${dir}/active.json`, JSON.stringify(fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => { const c = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); return {key: f.replace('-config.json', ''), mint: c.contract, symbol: c.coinName}; })));
+  if (changed) reconcile();
 }
 
 // ---- shared price feed ----
@@ -60,9 +123,12 @@ let prices = {}, priceAt = 0, mints = new Set();
 async function priceLoop() {
   for (;;) {
     try {
-      const ids = [SOL, ...mints].slice(0, 50).join(',');
-      const r = await fetch(`${JUP}/price/v3?ids=${ids}`, {signal: AbortSignal.timeout(8000)});
-      if (r.ok) { prices = await r.json(); priceAt = now(); }
+      const all = [SOL, ...mints], got = {};
+      for (let i = 0; i < all.length; i += 50) {
+        const r = await fetch(`${JUP}/price/v3?ids=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)});
+        if (r.ok) Object.assign(got, await r.json());
+      }
+      if (got[SOL]) { prices = got; priceAt = now(); }
     } catch (e) {}
     await new Promise(r => setTimeout(r, 3000));
   }
@@ -252,7 +318,7 @@ if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a rest
 if (process.env.KV_URL) { kv = createClient({url: process.env.KV_URL}); kv.on('error', e => say('memory error: ' + e.message)); await kv.connect(); }
 await takeLock();
 if (kv && !LIVE && (await kv.get('mode')) === 'live') { await kv.del('mode'); say('Live trading is off here, so saved memory was cleared (GitHub results are used next time it goes live).'); }
-for (const b of ['auto-data']) branchDir(b);
+for (const b of ['auto-data', 'bounce-data']) branchDir(b);
 await restoreKV();
 started = true;
 reconcile();
@@ -264,6 +330,7 @@ setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && runAuto(), 5 * 60e3);
+setInterval(() => bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
 process.on('SIGTERM', () => {
   say('Stopping: saving everything first.'); started = started && 'stopping';
   for (const id of [...bots.keys()]) stopBot(id);

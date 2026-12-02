@@ -50,7 +50,9 @@ async function load() {
   let auto = [];
   auto = await fromServer('auto-data/coins.json');
   if (!auto) { auto = []; try { const r = await fetch(RAW + 'auto-data/coins.json?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) auto = await r.json(); } catch (e) {} }
-  const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})));
+  const bounce = (await fromServer('bounce-data/active.json')) || [];
+  const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})))
+    .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})));
   const data = await Promise.all(LIST.map(get));
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');
