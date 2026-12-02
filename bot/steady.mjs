@@ -236,6 +236,11 @@ function canBuy(price, info) {
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
   if (now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
   if (cfg.dipFromHighPct) {
+    if (S.needRecover && S.lastStopPrice) { // after a stop: don't buy the same falling knife again
+      const back = S.lastStopPrice * (1 + cfg.rearmPct / 100);
+      if (price < back) return 'After a stop loss: waiting for the price to climb back ' + cfg.rearmPct + '% (to $' + back.toPrecision(4) + ') before buying again';
+      S.needRecover = false; log('Price recovered ' + cfg.rearmPct + '% from the stop. Buying is back on.');
+    }
     const hi = high24();
     if (!hi) return 'Collecting price history';
     const buyAt = hi * (1 - cfg.dipFromHighPct / 100);
@@ -291,7 +296,7 @@ async function step() {
         S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
         S.closed = S.closed.slice(0, 500);
         S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now();
-        if (/Stop|Crash|Freeze/.test(ex[0])) S.needRecover = true;
+        if (/Stop|Crash|Freeze/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
         S.pos = null; S.lastExitAt = now();
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
       } catch (e) { log('Sell failed, will retry: ' + e.message); }
