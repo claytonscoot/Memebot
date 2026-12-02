@@ -43,8 +43,15 @@ jobs:
             git worktree add --orphan -b job-data data
           fi
 
-      - name: Run the bot for about 4.5 minutes
-        run: node bot/steady.mjs data/job.json
+      - name: Run the bot for about 4.5 minutes (saving results every minute)
+        run: |
+          node bot/steady.mjs data/job.json &
+          BOT=$!
+          while kill -0 $BOT 2>/dev/null; do
+            sleep 60
+            (cd data && git add job.json && git commit -q -m "JOB bot update" && git push -q origin job-data 2>/dev/null) || true
+          done
+          wait $BOT
         env:
           RUN_SECONDS: "270"
           CONFIG_FILE: bot/job-config.json

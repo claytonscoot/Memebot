@@ -76,5 +76,5 @@ async function load() {
   $('tradesE').hidden = all.length > 0;
 }
 $('refreshBtn').onclick = load;
-load(); setInterval(load, 150e3);
+load(); setInterval(load, 75e3);
 }
