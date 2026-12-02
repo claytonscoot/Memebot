@@ -145,7 +145,17 @@ async function setupLive() {
     tx.sign([kp]);
     const sig = await conn.sendRawTransaction(tx.serialize(), {maxRetries: 3});
     log('Sent swap ' + sig);
-    const c = await conn.confirmTransaction({signature: sig, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight}, 'confirmed');
+    let c = null;
+    try { c = await conn.confirmTransaction({signature: sig, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight}, 'confirmed'); }
+    catch (e) {
+      // "expired" or a timeout does NOT mean it failed: look the transaction up directly for up to ~40 s
+      for (let i = 0; i < 20 && !c; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        try { const st = (await conn.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) c = {value: {err: st.err}}; } catch (e2) {}
+      }
+      if (!c) { const err = new Error('Swap not confirmed (' + e.message + ')'); err.unconfirmed = sig; throw err; }
+      log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
+    }
     if (c.value.err) throw new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err));
     return sig;
   }
@@ -176,8 +186,13 @@ async function setupLive() {
         // limit price: even the WORST fill the swap allows (quote minus slippage) must be at or under the limit
         const worst = spendUsd / (Number(q.otherAmountThreshold) / 10 ** dec);
         if (limit && worst > limit) throw new Error('Worst possible fill $' + worst.toPrecision(4) + ' is above the limit $' + limit.toPrecision(4) + '. Skipped.');
-      }, BUY_SLIP());
-      const sol1 = await solBal(), tok1 = await tokBal();
+      }, BUY_SLIP()).catch(async e => {
+        if (!e.unconfirmed) throw e;
+        await new Promise(r => setTimeout(r, 5000));
+        const t = await tokBal(); if (t.ui > tok0.ui) { log('Buy landed even though confirmation timed out: recording it'); return e.unconfirmed; }
+        throw e;
+      });
+      const sol1 = await solBalFresh(), tok1 = await tokBal();
       const qty = tok1.ui - tok0.ui, cost = (sol0 - sol1) * solPrice;
       if (qty <= 0) throw new Error('Swap confirmed but no JIMMY arrived. Check ' + sig);
       return {cost, qty, entry: cost / qty, sig};
@@ -189,8 +204,13 @@ async function setupLive() {
       const sig = await swap(MINT, SOL, amt.toString(), q => {
         const gotUsd = Number(q.outAmount) / 1e9 * solPrice, worse = 1 - gotUsd / (amtUi * price);
         if (!urgent && worse * 100 > cfg.maxPriceImpactPct) throw new Error('Sell quote is ' + (worse * 100).toFixed(2) + '% under market, waiting for a better one');
+      }).catch(async e => {
+        if (!e.unconfirmed) throw e;
+        await new Promise(r => setTimeout(r, 5000));
+        const t = await tokBal(); if (t.raw < tok.raw) { log('Sell landed even though confirmation timed out: recording it'); return e.unconfirmed; }
+        throw e;
       });
-      const sol1 = await solBal();
+      const sol1 = await solBalFresh();
       return {out: (sol1 - sol0) * solPrice, sig};
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
@@ -454,7 +474,7 @@ function exitReason(p, price, prev, info) {
 let info = S.info || null, infoAt = 0;
 async function step() {
   if (dayKey(now()) !== S.day.key) S.day = {key: dayKey(now()), pnl: 0, buys: 0};
-  const infoEvery = cfg.rugGuard ? (S.pos ? 15e3 : 30e3) : 5 * 60e3;
+  const infoEvery = cfg.rugGuard ? (S.pos ? 15e3 : 60e3) : 5 * 60e3;
   if (now() - infoAt >= infoEvery) { try { info = await market.info(); infoAt = now(); S.info = info; noteRug(info); } catch (e) { log('Couldn\'t refresh coin info: ' + e.message); if (cfg.rugGuard && S.pos && now() - infoAt > 2 * 60e3) log('Rug check: no fresh coin data for 2 min while holding'); } }
   const px = await market.prices();
   if (!px.coin || !px.sol) throw new Error('No price from Jupiter');
@@ -491,6 +511,17 @@ async function step() {
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
     return;
+  }
+  if (live && !S.pos && now() - (S.adoptAt || 0) > 2 * 60e3) {
+    S.adoptAt = now();
+    try {
+      const t = await live.tokBal(), val = t.ui * px.coin;
+      if (val >= 0.5) {
+        S.pos = {cost: val, qty: t.ui, entry: px.coin, peak: px.coin, last: px.coin, at: now(), sig: null, adopted: true};
+        log('Found ' + cfg.coinName + ' worth ' + usd(val) + ' in the wallet with no trade recorded (a buy that landed late). Now managing it with the normal stop loss and targets.');
+        return;
+      }
+    } catch (e) {}
   }
   await refreshMarket();
   const why = canBuy(px.coin, info);
@@ -555,7 +586,7 @@ async function walletCheck() {
   if (!live || S.pos) return;
   try {
     const t = await live.tokBal();
-    if (t.ui > 0) { S.blocked = 'The bot wallet holds ' + cfg.coinName + ' it didn\'t buy. It won\'t trade until that\'s sold.'; log(S.blocked); }
+    if (t.ui > 0) log('The wallet holds some ' + cfg.coinName + ' with no trade recorded; it will be picked up and managed.');
   } catch (e) { S.blocked = 'Couldn\'t read the bot wallet (' + e.message + '). Trying again in a minute.'; log(S.blocked); }
 }
 await walletCheck();

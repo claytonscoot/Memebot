@@ -153,3 +153,26 @@ loadScreener(); setInterval(loadScreener, 120e3);
 $('refreshBtn').onclick = () => { load(); loadScreener(); };
 load(); setInterval(load, 75e3);
 }
+
+// ---------- Where the money went (from the wallet's own on-chain history, refreshed every 30 min) ----------
+async function loadMoney() {
+  let A; try { const r = await fetch(RAW + 'audit-data/audit.json?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return; A = await r.json(); } catch (e) { return; }
+  const p = A.solPriceNow, sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
+  const D = sum(A.deposits, d => d.dSol), X = sum(A.deposits, d => d.dSol * (d.solPrice || p));
+  const swaps = A.txs.filter(t => t.kind === 'swap'), others = A.txs.filter(t => t.kind === 'other');
+  const S = sum(swaps, t => t.dSol), Fs = sum(swaps, t => t.fee), O = sum(others, t => t.dSol), R = A.rentLocked;
+  const T = sum(A.accounts, a => a.usd || 0), nEmpty = A.accounts.filter(a => !a.ui).length;
+  const rows = [
+    ['You deposited', X, A.deposits.map(d => `${d.dSol.toFixed(4)} SOL on ${when(d.at)} at $${(d.solPrice || p).toFixed(2)}`).join('; ')],
+    ['SOL price change since then', D * p - X, `SOL is $${p.toFixed(2)} now. The wallet holds SOL, so this moves with the SOL price.`],
+    ['Trades (buys, sells, swap costs, coins still held)', (S + Fs + R) * p + T, `${swaps.length} swaps`],
+    ['Solana network fees', -Fs * p, `${swaps.length} transactions`],
+    ['Parked in coin accounts (refundable)', -R * p, `${A.accounts.length} coin accounts, ${nEmpty} empty. Solana holds about $0.11 per coin account; it comes back when an empty one is closed.`],
+  ];
+  if (Math.abs(O) > 1e-6) rows.push(['Other wallet moves', O * p, `${others.length} transactions`]);
+  const now = A.solNow * p + T;
+  $('money').innerHTML = rows.map(([k, v, n]) => `<tr><td>${esc(k)}<div class="n">${esc(n)}</div></td><td class="${v >= 0 ? 'up' : 'dn'}" style="text-align:right;white-space:nowrap">${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}</td></tr>`).join('')
+    + `<tr><td><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
+  $('moneyNote').textContent = 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Real-money P&L" above only counts closed trades.';
+}
+loadMoney(); setInterval(loadMoney, 5 * 60e3);
