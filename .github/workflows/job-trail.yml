@@ -14,7 +14,7 @@ jobs:
         with:
           node-version: 20
       - name: Run
-        run: MODE=big CACHE=big-candles.json BUDGET_MIN=28 MAX_COINS=80 node backtest/wide.mjs job.json
+        run: node backtest/enrich.mjs job.json
         timeout-minutes: 38
         continue-on-error: true
       - name: Save
@@ -22,4 +22,4 @@ jobs:
           git config user.name "paper-bot"
           git config user.email "paper-bot@users.noreply.github.com"
           git worktree add --orphan -b job-results out
-          cp job.json big-candles.json out/ 2>/dev/null; cd out && git add -A && git commit -qm "Established-token scan" && git push -f origin job-results
+          cp job.json out/ 2>/dev/null; cd out && git add -A && git commit -qm "Candidate list" && git push -f origin job-results
