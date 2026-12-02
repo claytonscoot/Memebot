@@ -14,11 +14,11 @@ jobs:
         with:
           node-version: 20
       - name: Run
-        run: node backtest/job.mjs job.json
+        run: node backtest/steadyswing.mjs job.json
       - name: Save
         run: |
           git config user.name "paper-bot"
           git config user.email "paper-bot@users.noreply.github.com"
           git worktree add --orphan -b job-results out
           cp job.json out/
-          cd out && git add job.json && git commit -qm "JOB trail results" && git push -f origin job-results
+          cd out && git add job.json && git commit -qm "STEADY swing results" && git push -f origin job-results
