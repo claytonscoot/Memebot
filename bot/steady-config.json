@@ -10,7 +10,7 @@
   "buyAtMcap": null,
   "takeProfitPct": 20,
   "stopLossPct": 15,
-  "waitAfterSellMin": 60,
+  "waitAfterSellMin": 0,
   "rearmPct": 0,
   "maxHoldHours": 0,
   "maxSlippagePct": 2,
@@ -30,6 +30,5 @@
   "require24hUp": true,
   "tpAtSwingHigh": true,
   "_swingNote": "Dec 2 2026 20:35 UTC: the user asked for quicker swings. The backtest tested 793 rules on 4.8 days of 5-min candles at $4 a trade with full costs. Only one was positive in both halves: buy 15% under the 24h high only while price is above 24h ago; sell at +20% or at the last 1h swing high if lower (and above +2%); stop -15%; wait 1h after any exit. It made +$3.01 on 20 trades (first half +$2.93, second +$0.05). The old rule made +$0.82 on 6 trades and lost in the second half. Short data, not a proven edge.",
-  "buyNowId": "dec2-2047-shakeout",
-  "_buyNowNote": "buyNowId: change it to a new value to make the bot buy once right away (rug checks, loss limits, limit price and stop still apply). Dec 2 20:48 UTC the owner asked for a buy after the 2:20-2:45 PM shakeout dump."
+  "_noWaitNote": "Owner (Dec 2 20:51 UTC): no waiting after a sell. Rebuys whenever the signals pass. Only a 2-min pause after a rug flag."
 }

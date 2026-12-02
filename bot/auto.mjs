@@ -34,8 +34,7 @@ function backtest(c, r) {
       if (exit) {
         const out = pos.qty * exit * (1 - SIDE) - SWAP;
         trades.push({t: b.t, pnl: out - SIZE - SWAP});
-        if (pos.why === 'stop') rearm = exit * 1.1;
-        pos = null; waitUntil = b.t + 3600; continue;
+        pos = null; continue;
       }
       continue;
     }
@@ -93,7 +92,7 @@ for (const x of coins) {
     _note: `AUTO-ADDED ${new Date(x.addedAt).toISOString().slice(0, 16)} UTC from the screener. ${x.test}. Real money, $5 a buy.`,
     coinName: x.symbol, contract: x.mint, pool: x.pool, auto: true,
     budget: 5, buySize: 5, dipFromHighPct: x.rule.dip, takeProfitPct: x.rule.tp, stopLossPct: x.rule.sl,
-    waitAfterSellMin: 60, rearmPct: 10, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
+    waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
     maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1, dailyLossLimit: 5, totalLossLimit: 10, maxBuysPerDay: 4,
     minLiquidity: 40000, solReserve: 0.02, reserveUsd: 20, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''
   };

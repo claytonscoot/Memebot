@@ -10,8 +10,8 @@
   "buyAtMcap": null,
   "takeProfitPct": 50,
   "stopLossPct": 15,
-  "waitAfterSellMin": 60,
-  "rearmPct": 10,
+  "waitAfterSellMin": 0,
+  "rearmPct": 0,
   "maxHoldHours": 0,
   "maxSlippagePct": 1.5,
   "maxPriceImpactPct": 2,
@@ -25,5 +25,6 @@
   "trailPct": 20,
   "rugGuard": true,
   "maxTop10Pct": 40,
-  "_rugNote": "rugGuard: before a buy, look back over the last 20 min of chart and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away."
+  "_rugNote": "rugGuard: before a buy, look back over the last 20 min of chart and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away.",
+  "_noWaitNote": "Owner (Dec 2 20:51 UTC): no waiting after a sell. Rebuys whenever the signals pass. Only a 2-min pause after a rug flag."
 }

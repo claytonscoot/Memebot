@@ -325,7 +325,7 @@ function canBuy(price, info) {
     let hiI = 0; h.forEach((x, i) => { if (x[1] >= h[hiI][1]) hiI = i; });
     const top = h[hiI][1], low = Math.min(...h.slice(hiI).map(x => x[1])), off = (1 - price / top) * 100;
     S.buyAt = top * (1 - cfg.pullbackPct / 100);
-    if (S.needRecover && price < (S.lastStopPrice || 0) * 1.1) return 'After a stop: waiting for a 10% bounce first';
+    if (cfg.rearmPct && S.needRecover && price < (S.lastStopPrice || 0) * (1 + cfg.rearmPct / 100)) return 'After a stop: waiting for a ' + cfg.rearmPct + '% bounce first';
     S.needRecover = false;
     if (off > (cfg.maxPullbackPct ?? 35)) return 'Dropped ' + Math.round(off) + '% from its recent high, too deep (could be dumping)';
     if (off < cfg.pullbackPct) return 'Waiting for a ' + cfg.pullbackPct + '-' + (cfg.maxPullbackPct ?? 35) + '% pullback from the recent high (now ' + Math.max(0, off).toFixed(1) + '%)';

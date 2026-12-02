@@ -8,7 +8,7 @@
   "buyAtMcap": null,
   "takeProfitPct": 0,
   "stopLossPct": 20,
-  "waitAfterSellMin": 30,
+  "waitAfterSellMin": 0,
   "rearmPct": 0,
   "maxHoldHours": 0,
   "maxSlippagePct": 2,
@@ -34,5 +34,6 @@
   "partialFrac": 0.5,
   "runTrailPct": 15,
   "buySlippagePct": 1.5,
-  "requireUptrend1h": false
+  "requireUptrend1h": false,
+  "_noWaitNote": "Owner (Dec 2 20:51 UTC): no waiting after a sell. Rebuys whenever the signals pass. Only a 2-min pause after a rug flag."
 }
