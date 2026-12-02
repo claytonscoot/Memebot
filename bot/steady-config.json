@@ -4,8 +4,8 @@
   "coinName": "STEADY",
   "contract": "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT",
   "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
-  "budget": 10,
-  "buySize": 10,
+  "budget": 9,
+  "buySize": 9,
   "dipFromHighPct": 60,
   "buyAtMcap": null,
   "takeProfitPct": 50,
@@ -15,13 +15,13 @@
   "maxHoldHours": 0,
   "maxSlippagePct": 2,
   "maxPriceImpactPct": 3,
-  "dailyLossLimit": 10,
-  "totalLossLimit": 10,
+  "dailyLossLimit": 9,
+  "totalLossLimit": 9,
   "maxBuysPerDay": 4,
   "minLiquidity": 15000,
   "solReserve": 0.02,
   "_withdrawNote": "To cash out: put your Phantom address in withdrawTo. The bot sells any STEADY, sends all its SOL there, and stops.",
   "withdrawTo": "",
-  "paperOnly": true,
-  "_paperNote": "Dec 2 2026: moved off real money at the owner's OK after the backtest showed only JOB's rule holds up. Runs on fake money so we can keep watching it."
+  "requireUptrend1h": true,
+  "_liveNote": "Dec 2 2026 19:52: back on real money at the owner's OK, with a stricter entry: 60% under the 24h high AND the 1-hour trend turning up (price above an hour ago, 15-min average above 60-min average) AND, after a stop, a 10% bounce off the stop price. Shares the wallet with JOB, $9 each."
 }

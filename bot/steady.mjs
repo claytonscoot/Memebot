@@ -220,10 +220,21 @@ async function seedHistory() {
     const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/minute?aggregate=5&limit=300&currency=usd&token=base');
     const rows = d?.data?.attributes?.ohlcv_list || [];
     S.hi = S.hi || [];
-    for (const [ts, o, h] of rows) if (ts * 1000 >= now() - 24 * 3.6e6) S.hi.push([ts * 1000, +h]);
+    for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 24 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
+    S.hist.sort((a, b) => a[0] - b[0]);
     S.hi.sort((a, b) => a[0] - b[0]);
     if (rows.length) { S.seeded = true; log('Loaded ' + rows.length + ' price candles. 24h high is $' + Math.max(...S.hi.map(x => x[1])).toPrecision(4)); }
   } catch (e) { log('Couldn\'t load past prices (' + e.message + '). Will build the 24h high from scratch.'); }
+}
+// 1-hour uptrend: price above where it was an hour ago, and the 15-min average above the 60-min average
+function uptrend1h(price) {
+  const h = S.hist.filter(([t]) => t >= now() - 65 * 60e3);
+  if (!h.length || h[0][0] > now() - 55 * 60e3) return 'Collecting an hour of prices for the trend check';
+  const avg = mins => { const xs = h.filter(([t]) => t >= now() - mins * 60e3).map(x => x[1]); return xs.reduce((a, b) => a + b, 0) / xs.length; };
+  const hourAgo = h[0][1];
+  if (price <= hourAgo) return '1-hour trend still down (price under where it was an hour ago)';
+  if (avg(15) <= avg(60)) return '1-hour trend not turning up yet';
+  return true;
 }
 const mcapOf = (price, info) => info?.supply ? price * info.supply : null;
 const k = v => '$' + Math.round(v / 1000) + 'K';
@@ -242,6 +253,10 @@ function canBuy(price, info) {
       const back = S.lastStopPrice * (1 + cfg.rearmPct / 100);
       if (price < back) return 'After a stop loss: waiting for the price to climb back ' + cfg.rearmPct + '% (to $' + back.toPrecision(4) + ') before buying again';
       S.needRecover = false; log('Price recovered ' + cfg.rearmPct + '% from the stop. Buying is back on.');
+    }
+    if (cfg.requireUptrend1h) {
+      const up = uptrend1h(price);
+      if (up !== true) return up || '1-hour trend not up yet';
     }
     const hi = high24();
     if (!hi) return 'Collecting price history';
@@ -333,7 +348,9 @@ const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE
 
 live = await setupLive().catch(e => { log('LIVE setup refused: ' + e.message); S.lastError = e.message; return null; });
 if (live && S.mode !== 'live') { // first live run: start a clean record so paper results don't mix in
-  const keepLog = S.log; S = fresh(); S.log = keepLog; S.mode = 'live';
+  const keep = {log: S.log, liveHistory: S.liveHistory, needRecover: S.needRecover, lastStopPrice: S.lastStopPrice ?? S.liveHistory?.closed?.[0]?.exit};
+  S = fresh(); Object.assign(S, keep); S.mode = 'live';
+  if (S.liveHistory) { S.totalPnl = S.liveHistory.totalPnl || 0; S.closed = S.liveHistory.closed || []; S.liveHistory = null; } // continue the real record
   log('LIVE trading switched on with bot wallet ' + live.addr);
 }
 if (!live && S.mode === 'live' && cfg.paperOnly && !S.pos) { // moved off real money: keep the real record, restart on fake money
