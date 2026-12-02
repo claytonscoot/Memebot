@@ -1,0 +1,24 @@
+name: JOB trailing stop test (no trading)
+on:
+  push:
+    branches: [job-trail]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run
+        run: node backtest/job.mjs job.json
+      - name: Save
+        run: |
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          git worktree add --orphan -b job-results out
+          cp job.json out/
+          cd out && git add job.json && git commit -qm "JOB trail results" && git push -f origin job-results
