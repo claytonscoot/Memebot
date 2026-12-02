@@ -28,7 +28,14 @@ const mc = (S, v) => { if (!v) return '–'; const s = supplyOf(S); return s ? `
 // raw.githubusercontent.com can be up to 5 minutes behind, so real-money bots are read from
 // GitHub's API (always current; 60 reads an hour per phone, so it refreshes every 2.5 min).
 const API = 'https://api.github.com/repos/claytonscoot/Memebot/contents/';
+// The always-on server (Render) serves live results the moment they change, once it is the one trading.
+const LIVESRV = 'https://memebot-live-bots.onrender.com/state/';
+async function fromServer(src) {
+  try { const r = await fetch(LIVESRV + src + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(6000)}); if (r.ok) { const j = await r.json(); if (j && Object.keys(j).length) return j; } } catch (e) {}
+  return null;
+}
 async function get(b) {
+  const s = await fromServer(b.src); if (s) return s;
   if (b.fresh) {
     try {
       const [branch, file] = b.src.split('/');
@@ -41,7 +48,8 @@ async function get(b) {
 async function load() {
   // auto-added coins (from the screener, after passing their own backtest)
   let auto = [];
-  try { const r = await fetch(RAW + 'auto-data/coins.json?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) auto = await r.json(); } catch (e) {}
+  auto = await fromServer('auto-data/coins.json');
+  if (!auto) { auto = []; try { const r = await fetch(RAW + 'auto-data/coins.json?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) auto = await r.json(); } catch (e) {} }
   const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})));
   const data = await Promise.all(LIST.map(get));
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
