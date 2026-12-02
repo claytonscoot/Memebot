@@ -153,7 +153,7 @@ async function setupLive() {
       const sol1 = await solBal();
       return {out: (sol1 - sol0) * solPrice, sig};
     },
-    async balanceUsd(solPrice) { return Math.max(0, (await solBal()) - cfg.solReserve) * solPrice; },
+    async balanceUsd(solPrice) { return Math.max(0, (await solBal()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal
   };
 }
