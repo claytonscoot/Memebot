@@ -68,39 +68,51 @@ function patterns(h) {
   return {forming: best, breakout};
 }
 
+// Charts are slow (GeckoTerminal rate limits), so they are cached between runs and refreshed oldest-first within a time budget.
+const chartCache = fs.existsSync('chart-cache.json') ? JSON.parse(fs.readFileSync('chart-cache.json', 'utf8')) : {};
+const BUDGET = Number(process.env.CHART_BUDGET_SEC || 420) * 1000, T0 = Date.now();
 const coins = [];
-// write after every coin so a slow run still publishes what it has
-const save = cs => { fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache)); fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), note: 'Read-only screener. Safety checks are marked in safeFails; flags come from 5m and 1h candles.', coins: cs}, null, 1)); };
+const save = () => {
+  for (const r of coins) { const ch = chartCache[r.mint]; if (ch) { Object.assign(r, {spark5m: ch.spark5m, spark1h: ch.spark1h, spark1d: ch.spark1d, flags: ch.flags, handleMinutes: ch.handleMinutes, cupBreakout: ch.cupBreakout, chartAgeMin: Math.round((Date.now() - ch.at) / 6e4)}); } }
+  fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache)); fs.writeFileSync('chart-cache.json', JSON.stringify(chartCache));
+  fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), note: 'Read-only screener. Safety checks are marked in safeFails; flags come from 5m and 1h candles (chartAgeMin = minutes since the chart was refreshed).', coins}, null, 1));
+};
+// phase 1: every coin's numbers and rug checks (fast, Jupiter only)
 for (const t of picked) {
   const row = {mint: t.id, symbol: t.symbol, name: t.name, ageHours: Math.round(ageH(t)), mcap: Math.round(t.mcap || 0), liq: Math.round(t.liquidity || 0), holders: t.holderCount || 0,
     top10Pct: t.audit?.topHoldersPercentage != null ? +t.audit.topHoldersPercentage.toFixed(1) : null, vol24h: Math.round(vol(t)),
     ch5m: +(t.stats5m?.priceChange ?? 0).toFixed(1), ch1h: +(t.stats1h?.priceChange ?? 0).toFixed(1), ch24h: +(t.stats24h?.priceChange ?? 0).toFixed(1),
-    safe: false, safeFails: [], flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, spark5m: [], spark1h: [], spark1d: []};
+    isNew: ageH(t) < 72, safe: false, safeFails: [], flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, spark5m: [], spark1h: [], spark1d: [], chartAgeMin: null};
   let twins = false;
   try { twins = !!(await j(`${JUP}/tokens/v2/search?query=${encodeURIComponent(t.symbol)}`)).find(o => o.id !== t.id && String(o.symbol).toUpperCase() === String(t.symbol).toUpperCase() && ((o.liquidity || 0) > (t.liquidity || 0) || (o.isVerified && !t.isVerified))); } catch (e) {}
   row.safeFails = safety(t, twins); row.safe = row.safeFails.length === 0;
-  try {
-    let addr = poolCache[t.id];
-    if (!addr) { const p = await j(`${GT}/networks/solana/tokens/${t.id}/pools?page=1`); addr = p.data?.[0]?.attributes?.address; if (addr) poolCache[t.id] = addr; await sleep(2100); }
-    if (addr) {
-      const get = async (tf, agg, lim) => { const d = await j(`${GT}/networks/solana/pools/${addr}/ohlcv/${tf}?aggregate=${agg}&limit=${lim}&currency=usd&token=base`); await sleep(2100); return (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, c, v]) => ({t, o, h, l, c, v})).sort((a, b) => a.t - b.t); };
-      const m5 = await get('minute', 5, 48), h1 = await get('hour', 1, 336);
-      const d1 = []; for (let k = h1.length - 1; k >= 0 && d1.length < 14; k -= 24) d1.unshift(h1[k]); // daily closes from hourly bars (2 calls per coin instead of 3)
-      row.spark5m = m5.slice(-24).map(x => x.c); row.spark1h = h1.slice(-24).map(x => x.c); row.spark1d = d1.slice(-14).map(x => x.c);
-      if (m5.length > 13) { const last = m5.at(-1), avg = m5.slice(-13, -1).reduce((s, x) => s + (x.v || 0), 0) / 12; row.flags.volumeSpike = avg > 0 && (last.v || 0) > 3 * avg; }
-      if (h1.length >= 24) {
-        const cl = h1.map(x => x.c), sma = k => cl.slice(-k).reduce((s, v) => s + v, 0) / k, smaPrev = cl.slice(-18, -6).reduce((s, v) => s + v, 0) / 12;
-        row.flags.uptrend1h = cl.at(-1) > sma(12) && sma(12) > smaPrev;
-        const p = patterns(h1);
-        row.flags.cupHandle = !!(p.forming || p.breakout);
-        if (p.forming) { row.handleMinutes = p.forming * 60; row.flags.longHandle = p.forming >= 6; }
-        row.cupBreakout = p.breakout;
-      }
-    }
-  } catch (e) { row.dataError = e.message; }
   coins.push(row);
-  save(coins);
-  console.log(row.symbol, row.safe ? 'safe' : 'flagged', JSON.stringify(row.flags));
 }
-fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache));
-fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), note: 'Read-only screener. Safety checks are marked in safeFails; flags come from 5m and 1h candles.', coins}, null, 1));
+save();
+console.log('listed', coins.length);
+// phase 2: refresh charts, oldest first, until the time budget runs out
+const order = [...coins].sort((a, b) => (chartCache[a.mint]?.at || 0) - (chartCache[b.mint]?.at || 0));
+for (const row of order) {
+  if (Date.now() - T0 > BUDGET) break;
+  try {
+    let addr = poolCache[row.mint];
+    if (!addr) { const p = await j(`${GT}/networks/solana/tokens/${row.mint}/pools?page=1`); addr = p.data?.[0]?.attributes?.address; if (addr) poolCache[row.mint] = addr; await sleep(2100); }
+    if (!addr) continue;
+    const get = async (tf, agg, lim) => { const d = await j(`${GT}/networks/solana/pools/${addr}/ohlcv/${tf}?aggregate=${agg}&limit=${lim}&currency=usd&token=base`); await sleep(2100); return (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, c, v]) => ({t, o, h, l, c, v})).sort((a, b) => a.t - b.t); };
+    const m5 = await get('minute', 5, 48), h1 = await get('hour', 1, 336);
+    const d1 = []; for (let k = h1.length - 1; k >= 0 && d1.length < 14; k -= 24) d1.unshift(h1[k]); // daily closes from hourly bars
+    const ch = {at: Date.now(), spark5m: m5.slice(-24).map(x => x.c), spark1h: h1.slice(-24).map(x => x.c), spark1d: d1.map(x => x.c), flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, cupBreakout: false};
+    if (m5.length > 13) { const last = m5.at(-1), avg = m5.slice(-13, -1).reduce((s, x) => s + (x.v || 0), 0) / 12; ch.flags.volumeSpike = avg > 0 && (last.v || 0) > 3 * avg; }
+    if (h1.length >= 24) {
+      const cl = h1.map(x => x.c), sma = k => cl.slice(-k).reduce((s, v) => s + v, 0) / k, smaPrev = cl.slice(-18, -6).reduce((s, v) => s + v, 0) / 12;
+      ch.flags.uptrend1h = cl.at(-1) > sma(12) && sma(12) > smaPrev;
+      const p = patterns(h1);
+      ch.flags.cupHandle = !!(p.forming || p.breakout);
+      if (p.forming) { ch.handleMinutes = p.forming * 60; ch.flags.longHandle = p.forming >= 6; }
+      ch.cupBreakout = p.breakout;
+    }
+    chartCache[row.mint] = ch; save();
+    console.log(row.symbol, row.safe ? 'safe' : 'flagged', JSON.stringify(ch.flags));
+  } catch (e) { row.dataError = e.message; }
+}
+save();
