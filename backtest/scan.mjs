@@ -54,6 +54,8 @@ for (const c of safe.sort((a, b) => b.liq - a.liq)) {
   await sleep(300);
 }
 out.safeCount = safe.length;
+console.log('scanned', out.scanned, 'safe', safe.length, 'testing', picked.length, JSON.stringify(out.skipped));
+fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
 
 // 2. backtest each
 const SIZE = 20, SIDE = 0.005, NET = 0.02, STOP_SLIP = 0.03, DAY = 288;
@@ -111,6 +113,8 @@ for (const c of picked) {
     c.steadyRule = fixed; c.bestAll = allRules[0]; c.worstAll = allRules.at(-1);
     c.rulesPositive = allRules.filter(x => x.pnl > 0).length + '/' + allRules.length;
     out.coins.push(c);
+    console.log('done', c.symbol, c.testPnl);
+    fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
   } catch (e) { skip('Price data error'); out.lastErr = e.message; }
 }
 out.coins.sort((a, b) => b.testPnl - a.testPnl);

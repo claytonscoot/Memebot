@@ -7,7 +7,7 @@ permissions:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,12 +20,13 @@ jobs:
           git worktree add --orphan -b steady-results out
       - name: Run backtest
         run: node backtest/steady.mjs out/results.json
+        continue-on-error: true
         env:
           QUERY: steady
           PRICE_HINT: "0.000143"
       - name: Scan other coins
         run: node backtest/scan.mjs out/scan.json
-        timeout-minutes: 7
+        timeout-minutes: 22
         continue-on-error: true
       - name: Save results
         run: |
