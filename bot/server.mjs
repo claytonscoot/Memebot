@@ -77,7 +77,7 @@ async function bounceWatch() {
   }
   for (const c of list) {
     const w = watch[c.mint] ||= {pool: c.pool || null, at: 0};
-    if (fetches < 4 && now() - w.at > 30 * 60e3) {
+    if (fetches < 1 && now() - w.at > 45 * 60e3) {
       fetches++; w.at = now();
       try { if (!w.pool) w.pool = await poolOf(c.mint); if (w.pool) w.lines = await loadLines(w.pool); } catch (e) { w.at = now() - 25 * 60e3; }
     }
