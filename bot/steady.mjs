@@ -272,6 +272,88 @@ function uptrend1h(price) {
   if (avg(15) <= avg(60)) return '1-hour trend not turning up yet';
   return true;
 }
+// ---------- Support and resistance lines (owner, Dec 2): from the 1-hour, daily and weekly charts ----------
+// Turning points (a low with higher lows on both sides = support; a high with lower highs = resistance) on each chart,
+// grouped when within 3% of each other. Refreshed every 15 min from GeckoTerminal candles.
+function pivots(rows, n, src, out) {
+  for (let i = n; i < rows.length - n; i++) {
+    const w = rows.slice(i - n, i + n + 1);
+    if (rows[i].l <= Math.min(...w.map(r => r.l))) out.push({v: rows[i].l, src});
+    if (rows[i].h >= Math.max(...w.map(r => r.h))) out.push({v: rows[i].h, src});
+  }
+}
+async function refreshLevels() {
+  if (process.env.MOCK_MARKET || (S.levels && now() - S.levels.at < 15 * 60e3)) return;
+  if (S.levelsTryAt && now() - S.levelsTryAt < 3 * 60e3) return;
+  S.levelsTryAt = now();
+  try {
+    if (!cfg.pool) { const p = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/tokens/' + MINT + '/pools?page=1'); cfg.pool = p?.data?.[0]?.attributes?.address; if (!cfg.pool) throw new Error('no pool found'); }
+    const get = async (tf, limit) => {
+      const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/' + tf + '?aggregate=1&limit=' + limit + '&currency=usd&token=base');
+      return (d?.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, c]) => ({t: t * 1000, h: +h, l: +l, c: +c})).sort((a, b) => a.t - b.t);
+    };
+    const hr = await get('hour', 168), day = await get('day', 180);
+    const wk = []; // weekly candles built from the daily ones
+    for (const d of day) { const key = Math.floor(d.t / 6048e5); const w = wk[wk.length - 1]; if (w && w.key === key) { w.h = Math.max(w.h, d.h); w.l = Math.min(w.l, d.l); w.c = d.c; } else wk.push({key, t: d.t, h: d.h, l: d.l, c: d.c}); }
+    const pts = [];
+    pivots(hr, 2, '1h', pts); pivots(day, 2, 'daily', pts); pivots(wk, 1, 'weekly', pts);
+    if (day.length) { pts.push({v: Math.min(...day.map(d => d.l)), src: 'all-time low'}); pts.push({v: Math.max(...day.map(d => d.h)), src: 'all-time high'}); }
+    pts.sort((a, b) => a.v - b.v);
+    const lines = [];
+    for (const x of pts) { const g = lines[lines.length - 1]; if (g && x.v <= g.lo * 1.03) { g.vs.push(x.v); g.src.add(x.src); } else lines.push({lo: x.v, vs: [x.v], src: new Set([x.src])}); }
+    S.levels = {at: now(), lines: lines.map(g => ({v: g.vs.reduce((a, b) => a + b, 0) / g.vs.length, touches: g.vs.length, src: [...g.src].join('+')})), bars: hr.length + '/' + day.length + '/' + wk.length};
+    S.levelsTryAt = 0;
+  } catch (e) { log('Couldn\'t load chart lines (' + e.message + '). Trying again in 3 min.'); }
+}
+// support = nearest line at or under the price; resistance = nearest line at least 3% above it
+function levelsAt(price) {
+  const L = S.levels?.lines || [];
+  const sup = [...L].reverse().find(x => x.v <= price * 1.005) || null;
+  const res = L.find(x => x.v > price * 1.03) || null;
+  const next = res ? L.find(x => x.v > res.v * 1.03) || null : null;
+  return {sup, res, next};
+}
+// Bounce buy: price came down to a support line, held it, and is now bouncing up off it.
+function bounceCheck(price) {
+  if (!S.levels) return {why: 'Loading the 1h/daily/weekly chart lines'};
+  const {sup, res} = levelsAt(price);
+  if (!sup) return {why: 'No support line under the price (it is under every past low)'};
+  const sv = sup.v, near = (price / sv - 1) * 100;
+  S.bounceAt = sv * 1.02;
+  const mcS = mcapOf(sv, info);
+  const tag = 'support ' + (mcS ? k(mcS) + ' MC' : '$' + sv.toPrecision(4)) + ' (' + sup.src + ')';
+  if (near > 4) return {why: 'Waiting for a pullback to ' + tag + ', now ' + near.toFixed(1) + '% above it'};
+  const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3).map(x => x[1]);
+  if (h.length < 3) return {why: 'Collecting recent prices'};
+  const low = Math.min(...h, price);
+  if (low < sv * 0.97) return {why: 'Fell through ' + tag + '. Waiting for it to hold'};
+  if (low > sv * 1.02) return {why: 'Near ' + tag + ' but hasn\'t tested it yet'};
+  if (price < low * 1.02) return {why: 'Testing ' + tag + '. Waiting for a 2% bounce off it'};
+  if (!res) return {why: 'Bounced off ' + tag + ', but no resistance line above to aim for'};
+  const stop = sv * 0.96, rr = (res.v * 0.98 - price) / (price - stop);
+  if (rr < 1.5) return {why: 'Bounced off ' + tag + ', but resistance is too close (reward only ' + rr.toFixed(1) + 'x the risk)'};
+  return {ok: true, buyAt: Math.min(price * 1.01, sv * 1.05), sup: sv, res: res.v, stop, why: 'Bounced off ' + tag + ', next resistance ' + (mcapOf(res.v, info) ? k(mcapOf(res.v, info)) + ' MC' : '$' + res.v.toPrecision(4)) + ', reward ' + rr.toFixed(1) + 'x the risk'};
+}
+// Selling a bounce trade (owner, Dec 2): don't auto-sell at the first resistance. If it breaks through, hold for the next
+// leg and move the stop up under the old resistance. If it goes sideways, keep holding. Sell only if it's rejected and
+// falls back (and the gain is a real amount), or the stop or a rug exit hits.
+function bounceExit(p, price, bigEnough) {
+  const B = p.bounce;
+  B.stop = Math.max(B.stop, p.entry * (1 - cfg.stopLossPct / 100));
+  if (price <= B.stop) return [B.stop > p.entry ? 'Stop under the old resistance (locked in gain)' : 'Stop loss (fell under support)', true];
+  if (price >= B.res * 1.03) { // broke through: ride the next leg
+    const old = B.res, nx = levelsAt(price).res;
+    B.stop = Math.max(B.stop, old * 0.97); B.res = nx ? nx.v : old * 1.3; B.reached = false; B.legs = (B.legs || 0) + 1;
+    log('Broke through resistance. Holding for the next leg (next line ' + (mcapOf(B.res, info) ? k(mcapOf(B.res, info)) + ' MC' : '$' + B.res.toPrecision(4)) + '). Stop moved up under the old resistance.');
+    return null;
+  }
+  if (!B.reached && price >= B.res * 0.98) { B.reached = true; B.top = price; log('Reached resistance. Not selling yet: giving it room to break through or go sideways.'); }
+  if (B.reached) {
+    B.top = Math.max(B.top || price, price);
+    if (price <= Math.min(B.res, B.top) * 0.93 && bigEnough) return ['Rejected at resistance and fell back: took the profit'];
+  }
+  return null;
+}
 const mcapOf = (price, info) => info?.supply ? price * info.supply : null;
 const k = v => '$' + Math.round(v / 1000) + 'K';
 
@@ -304,7 +386,10 @@ function rugFlags(info, holding) {
   const hLo = minOf(h1, 2), hHi = maxOf(h1, 2);
   if (Number.isFinite(info.holders) && Number.isFinite(hLo) && hLo > 0 && info.holders > hLo * 1.5 && !holding) f.push('holders jumped ' + Math.round((info.holders / hLo - 1) * 100) + '% in 1h (possible fake wallets)');
   if (Number.isFinite(info.holders) && Number.isFinite(hHi) && info.holders < hHi * 0.9) f.push('holders dropped ' + Math.round((1 - info.holders / hHi) * 100) + '% in 1h');
-  if (Number.isFinite(info.sell5m) && Number.isFinite(info.buy5m) && info.sell5m > 1000 && info.sell5m > (holding ? 5 : 3) * Math.max(info.buy5m, 1)) f.push('heavy selling (5-min sells ' + (info.sell5m / Math.max(info.buy5m, 1)).toFixed(1) + 'x buys)');
+  // Owner (Dec 2, "sold FLOAT a little too early"): while holding, heavy selling alone isn't a rug sign. It only counts
+  // when the price has also really dropped (10%+ under its 10-min high). Liquidity, dev, mint/freeze flags stay instant.
+  const hs = S.hist.filter(([t]) => t >= now() - 10 * 60e3).map(x => x[1]), lastPx = hs[hs.length - 1], drop10 = hs.length ? (1 - lastPx / Math.max(...hs)) * 100 : 0;
+  if ((!holding || drop10 >= 10) && Number.isFinite(info.sell5m) && Number.isFinite(info.buy5m) && info.sell5m > 1000 && info.sell5m > (holding ? 5 : 3) * Math.max(info.buy5m, 1)) f.push('heavy selling (5-min sells ' + (info.sell5m / Math.max(info.buy5m, 1)).toFixed(1) + 'x buys)');
   return f.length ? f : null;
 }
 function chartFlags(price) {
@@ -389,6 +474,17 @@ function canBuy(price, info) {
     S.downMarket = true; // rising against a falling market: allowed, at half size
   }
   if (cfg.buyNowId && S.buyNowDone !== cfg.buyNowId) { S.buyAt = price * 1.01; S.buyNow = true; return null; } // owner asked for a one-time buy now
+  // Owner (Dec 2): bounce buy on every coin. Buys when either the bounce rule or the coin's own rule says yes.
+  S.bounceBuy = null;
+  if (cfg.bounceRule !== false) {
+    const b = bounceCheck(price);
+    S.bounceWhy = b.why;
+    if (b.ok) { S.buyAt = b.buyAt; S.bounceBuy = b; return null; }
+  }
+  const own = ruleCheck(price, info);
+  return own && S.bounceWhy && cfg.bounceRule !== false ? own + '. Bounce rule: ' + S.bounceWhy : own;
+}
+function ruleCheck(price, info) {
   if (cfg.pullbackPct) { // small pullback in a runner: X% under the recent high, then a bounce off the low
     const win = (cfg.pullbackWindowMin ?? 60) * 60e3, h = S.hist.filter(([t]) => t >= now() - win);
     if (h.length < 3 || h[0][0] > now() - win * 0.5) return 'Collecting recent prices';
@@ -451,6 +547,7 @@ function exitReason(p, price, prev, info) {
   const gainUsd = p.qty * price - p.cost - 0.1; // after ~sell costs
   const minGain = cfg.minProfitUsd ?? Math.max(1, p.cost * 0.1);
   const bigEnough = gainUsd >= minGain;
+  if (p.bounce) return bounceExit(p, price, bigEnough);
   if (cfg.partialTpPct) { // sell part at a quick gain, then let the rest run with a stop that never goes under break-even
     if (!p.half && ch >= cfg.partialTpPct && bigEnough) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
     if (p.half) {
@@ -482,6 +579,8 @@ async function step() {
   S.hist.push([now(), px.coin]);
   S.hist = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6);
   noteHigh(px.coin);
+  await refreshLevels();
+  if (S.levels) { const l = levelsAt(px.coin); S.levels.support = l.sup?.v ?? null; S.levels.resistance = l.res?.v ?? null; S.levels.next = l.next?.v ?? null; S.levels.supSrc = l.sup?.src; S.levels.resSrc = l.res?.src; }
   S.price = px.coin; S.solPrice = px.sol; S.mcap = mcapOf(px.coin, info);
   const T = live || paper;
 
@@ -546,7 +645,10 @@ async function step() {
     const limit = Math.min(S.buyAt || Infinity, px.coin * (1 + BUY_SLIP() / 100));
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin};
-    if (cfg.tpAtSwingHigh) { // sell at the last 1h swing high (resistance) if it comes before the % target
+    if (S.bounceBuy) {
+      S.pos.bounce = {sup: S.bounceBuy.sup, res: S.bounceBuy.res, stop: S.bounceBuy.stop, legs: 0};
+      log('Bounce buy: ' + S.bounceBuy.why);
+    } else if (cfg.tpAtSwingHigh) { // sell at the last 1h swing high (resistance) if it comes before the % target
       const sw = swingHigh1h(), tgt = r.entry * (1 + cfg.takeProfitPct / 100);
       S.pos.tp = sw && sw > r.entry * 1.02 && sw < tgt ? sw : tgt;
       S.pos.tpWhy = S.pos.tp === tgt ? 'Take profit' : 'Take profit at resistance (last 1h swing high)';
