@@ -1,0 +1,19 @@
+name: Wallet audit (read-only)
+on:
+  workflow_dispatch:
+  schedule: [{cron: "*/30 * * * *"}]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - run: node bot/audit.mjs
+      - run: |
+          git config user.name audit; git config user.email audit@users.noreply.github.com
+          git fetch --depth 1 origin audit-data && git worktree add d origin/audit-data && (cd d && git checkout -B audit-data) || git worktree add --orphan -b audit-data d
+          cp out/audit.json d/ && cd d && git add audit.json && git commit -qm audit && git push -q origin audit-data

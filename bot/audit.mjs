@@ -1,0 +1,52 @@
+// Read-only wallet audit: where did the money go? Writes out/audit.json. No keys needed.
+import fs from 'node:fs';
+const W = '8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra', RPC = 'https://api.mainnet-beta.solana.com';
+const SOL = 'So11111111111111111111111111111111111111112';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function rpc(method, params) {
+  for (let i = 0; i < 8; i++) {
+    const r = await fetch(RPC, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params})});
+    if (r.status === 429) { await sleep(1500 * (i + 1)); continue; }
+    const j = await r.json(); if (j.error) throw new Error(JSON.stringify(j.error)); return j.result;
+  }
+  throw new Error('rate limited');
+}
+async function solPriceAt(ms) {
+  try { const r = await fetch(`https://api.binance.us/api/v3/klines?symbol=SOLUSDT&interval=1m&startTime=${ms - 60e3}&limit=2`); const j = await r.json(); return Number(j[0][4]); } catch (e) { return null; }
+}
+const sigs = [];
+let before;
+for (;;) { const r = await rpc('getSignaturesForAddress', [W, {limit: 1000, before}]); sigs.push(...r); if (r.length < 1000) break; before = r[r.length - 1].signature; }
+const txs = [];
+for (const s of sigs.reverse()) {
+  const t = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0}]); await sleep(150);
+  if (!t) continue;
+  const keys = t.transaction.message.accountKeys.map(k => k.pubkey);
+  const i = keys.indexOf(W); if (i < 0) continue;
+  const dSol = (t.meta.postBalances[i] - t.meta.preBalances[i]) / 1e9;
+  const tokChanges = {};
+  for (const b of t.meta.postTokenBalances || []) if (b.owner === W) tokChanges[b.mint] = (tokChanges[b.mint] || 0) + Number(b.uiTokenAmount.uiAmount || 0);
+  for (const b of t.meta.preTokenBalances || []) if (b.owner === W) tokChanges[b.mint] = (tokChanges[b.mint] || 0) - Number(b.uiTokenAmount.uiAmount || 0);
+  const feePayer = keys[0] === W;
+  const created = (t.meta.innerInstructions || []).flatMap(x => x.instructions).concat(t.transaction.message.instructions).filter(x => x.parsed?.type === 'create' || x.parsed?.type === 'createIdempotent' || (x.program === 'system' && x.parsed?.type === 'createAccount')).length;
+  const closed = (t.meta.innerInstructions || []).flatMap(x => x.instructions).concat(t.transaction.message.instructions).filter(x => x.parsed?.type === 'closeAccount').length;
+  const kind = Object.values(tokChanges).some(v => Math.abs(v) > 0) ? 'swap' : dSol > 0 ? 'deposit' : 'other';
+  txs.push({sig: s.signature, at: t.blockTime * 1000, err: !!t.meta.err, dSol, fee: feePayer ? t.meta.fee / 1e9 : 0, kind, tokChanges, created, closed});
+}
+const deposits = txs.filter(x => x.kind === 'deposit');
+for (const d of deposits) d.solPrice = await solPriceAt(d.at);
+const nowPrice = await solPriceAt(Date.now() - 120e3);
+const bal = (await rpc('getBalance', [W])).value / 1e9;
+const accts = [];
+for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+  const r = await rpc('getTokenAccountsByOwner', [W, {programId: prog}, {encoding: 'jsonParsed'}]);
+  for (const a of r.value) { const i = a.account.data.parsed.info; accts.push({acct: a.pubkey, mint: i.mint, ui: Number(i.tokenAmount.uiAmount || 0), lamports: a.account.lamports / 1e9}); }
+}
+const mints = accts.filter(a => a.ui > 0).map(a => a.mint);
+let px = {};
+if (mints.length) { try { px = await (await fetch('https://lite-api.jup.ag/price/v3?ids=' + mints.join(','))).json(); } catch (e) {} }
+for (const a of accts) a.usd = a.ui * (Number(px[a.mint]?.usdPrice) || 0);
+const out = {at: Date.now(), wallet: W, solNow: bal, solPriceNow: nowPrice, deposits, fees: txs.reduce((s, x) => s + x.fee, 0), nTx: txs.length, failedTx: txs.filter(x => x.err).length,
+  swaps: txs.filter(x => x.kind === 'swap').length, others: txs.filter(x => x.kind === 'other'), accounts: accts, rentLocked: accts.reduce((s, a) => s + a.lamports, 0), txs};
+fs.mkdirSync('out', {recursive: true}); fs.writeFileSync('out/audit.json', JSON.stringify(out, null, 1));
+console.log(JSON.stringify({solNow: bal, solPriceNow: nowPrice, deposits: deposits.map(d => [new Date(d.at).toISOString(), d.dSol, d.solPrice]), fees: out.fees, nTx: out.nTx, failed: out.failedTx, accounts: accts.length, rentLocked: out.rentLocked}, null, 1));
