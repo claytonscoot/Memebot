@@ -29,8 +29,7 @@ jobs:
           git show FETCH_HEAD:scan.json > out/scan.json
           git show FETCH_HEAD:results.json > out/results.json
           git show FETCH_HEAD:momentum.json > out/momentum.json
-          git show FETCH_HEAD:candles.json > out/candles.json 2>/dev/null || rm -f out/candles.json
-          CACHE=out/candles.json BUDGET_MIN=26 MAX_COINS=80 node backtest/wide.mjs out/wide.json
+          CACHE=out/candles.json BUDGET_MIN=28 MAX_COINS=80 node backtest/wide.mjs out/wide.json
         timeout-minutes: 38
         continue-on-error: true
       - name: Save results
