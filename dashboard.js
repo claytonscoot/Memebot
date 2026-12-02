@@ -20,6 +20,10 @@ const sgn = v => !isFinite(v) ? '–' : (v >= 0 ? '+$' : '-$') + Math.abs(v).toF
 const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m/60) + ' hr ago' : Math.round(m/1440) + ' days ago'; };
 const when = t => new Date(t).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
 const px = v => v ? '$' + Number(v).toPrecision(4) : '–';
+const kmc = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : '$' + Math.round(v / 1e3) + 'K';
+const supplyOf = S => S?.info?.supply || (S?.mcap && S?.price ? S.mcap / S.price : null);
+// "$111K MC ($0.0001215)": market cap first, price second
+const mc = (S, v) => { if (!v) return '–'; const s = supplyOf(S); return s ? `${kmc(v * s)} MC <span class="sub">(${px(v)})</span>` : px(v); };
 
 // raw.githubusercontent.com can be up to 5 minutes behind, so real-money bots are read from
 // GitHub's API (always current; 60 reads an hour per phone, so it refreshes every 2.5 min).
@@ -64,8 +68,8 @@ async function load() {
   $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
   $('bots').innerHTML = live.map(card).join('') || '<div class="empty">No real-money bots running.</div>';
   $('testBots').innerHTML = bots.filter(b => b.S.mode !== 'live').map(card).join('') || '<div class="empty">No practice bots.</div>';
-  const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
-  $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
+  const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
+  $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td>${t.sup && t.entry ? kmc(t.entry * t.sup) + ' → ' + kmc(t.exit * t.sup) : '–'}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
   $('tradesE').hidden = all.length > 0;
 }
 // Plain-English "when it buys / sells" note for each dip bot
@@ -73,7 +77,7 @@ function plain(b, S) {
   const c = S.cfg || {};
   if (c.pullbackPct) return `<div class="now"><b>When it buys:</b> ${esc(`On a small pullback: ${c.pullbackPct}-${c.maxPullbackPct ?? 35}% under its high of the last hour, once it bounces ${c.bouncePct ?? 2}% off the low` + (c.rugGuard ? ', and only if the rug check is clean.' : '.'))}<br><b>When it sells:</b> ${esc(`Sells half at +${c.partialTpPct}%. The rest rides with a stop at break-even that follows ${c.runTrailPct ?? 15}% under the highest price. Before that, the stop is −${c.stopLossPct}%. Sells right away on rug warning signs.`)}</div>`;
   if (!c.dipFromHighPct) return '';
-  const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.require24hUp ? ', only while it is higher than 24 hours ago' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${px(S.buyAt)}.` : '');
+  const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.require24hUp ? ', only while it is higher than 24 hours ago' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${S.buyAt && supplyOf(S) ? kmc(S.buyAt * supplyOf(S)) + ' market cap (' + px(S.buyAt) + ')' : px(S.buyAt)}.` : '');
   const sell = `Sells at +${c.takeProfitPct}% profit${c.tpAtSwingHigh ? ' (or sooner at the last 1-hour high, if that comes first)' : ''}, or cuts the loss at −${c.stopLossPct}%.` + (c.rugGuard ? ' Sells right away on rug warning signs (liquidity pulled, dev selling, big sell-off).' : '') + (c.rearmPct ? ` After a stop it waits for a ${c.rearmPct}% bounce before buying again.` : '');
   return `<div class="now"><b>When it buys:</b> ${esc(buy)}<br><b>When it sells:</b> ${esc(sell)}</div>`;
 }
@@ -83,14 +87,14 @@ function card(b) {
     if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
     else if (p) {
       const v = p.value ?? p.cost, trailing = c.trailStartPct && p.peak / p.entry - 1 >= c.trailStartPct / 100, stop = trailing ? p.peak * (1 - c.trailPct / 100) : c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = p.tp ? p.tp : c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
-      posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${px(p.entry)}</div><div><span>Price now</span>${px(S.price)}</div><div><span>Sells at (take profit)</span>${px(tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${px(stop)}</div></div>`;
+      posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Sells at (take profit)</span>${mc(S, tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${mc(S, stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
     const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.pullbackPct ? `Buys ${c.pullbackPct}%+ pullbacks · half off at +${c.partialTpPct}% · runner rides · stop −${c.stopLossPct}% · ${usd(c.buySize,0)} a buy` : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
     return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
       <div class="note" style="margin:0">${esc(rule)}</div>
       ${plain(b, S)}${b.test ? '<div class="now">Why it was added: ' + esc(b.test) + '</div>' : ''}
-      <div class="kv"><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
+      <div class="kv"><div><span>Now</span>${mc(S, S.price)}</div><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
       ${posHtml}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       <div class="now"><a href="${b.page}">Details</a></div></section>`;
