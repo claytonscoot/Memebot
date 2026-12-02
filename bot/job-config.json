@@ -22,7 +22,7 @@
   "solReserve": 0.02,
   "_withdrawNote": "To cash out: put your Phantom address in withdrawTo. The bot sells any STEADY, sends all its SOL there, and stops.",
   "withdrawTo": "",
-  "trailStartPct": 20,
+  "trailStartPct": 0,
   "trailPct": 20,
-  "_trailNote": "Rising stop: once up 20%, the stop follows 20% under the highest price since buying (memecoins swing a lot, so it gets room). Take profit +30% and hard stop -20% unchanged."
+  "_trailNote": "Dec 2 2026 test on 14 days of JOB (7 trades): every rising-stop version did worse than plain +30% take profit / -20% stop in at least one half (it sold winners on pullbacks before +30%). Rising stop is off (trailStartPct 0). Best total was +50% TP with a 20% trail after +20% (+$23.89), but it lost in the first half."
 }
