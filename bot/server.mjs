@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
+import {createClient} from 'redis';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -15,6 +16,8 @@ const ROOT = process.env.WORK_DIR || '/tmp/memebot';
 const JUP = 'https://lite-api.jup.ag', SOL = 'So11111111111111111111111111111111111111112';
 const PUSH = process.env.PUSH_STATE === 'on';
 const TICK_MS = process.env.TICK_MS || '5000';
+const LIVE = /^on$/i.test(process.env.LIVE_TRADING || '');
+const ME = Math.random().toString(36).slice(2);
 const now = () => Date.now();
 const logs = [];
 const say = m => { const l = new Date().toISOString().slice(11, 19) + ' ' + m; console.log(l); logs.unshift(l); logs.length = Math.min(logs.length, 300); };
@@ -120,17 +123,84 @@ http.createServer((req, res) => {
     res.writeHead(200, {'content-type': 'application/json'});
     return res.end(JSON.stringify(now() - priceAt < 20e3 ? {[id]: prices[id], [SOL]: prices[SOL]} : {}));
   }
+  // Live results for the dashboard (only once this server is the one trading for real)
+  const m = u.pathname.match(/^\/state\/([a-z0-9-]+)\/([A-Za-z0-9_-]+\.json)$/);
+  if (m || u.pathname === '/state-all') {
+    const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
+    if (!LIVE || !started) { res.writeHead(404, hdr); return res.end('{}'); }
+    if (m) { try { res.writeHead(200, hdr); return res.end(fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`)); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } }
+    res.writeHead(200, hdr); return res.end(JSON.stringify(stateFiles()));
+  }
   res.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'});
-  res.end(JSON.stringify({ok: true, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
+  res.end(JSON.stringify({ok: true, started, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
     bots: [...bots.values()].map(b => ({id: b.c.id, running: !!b.proc})), log: logs.slice(0, 80)}, null, 1));
 }).listen(PORT, () => say('Listening on ' + PORT));
 
+// ---- memory that survives restarts (Render Key Value) + one-copy-at-a-time lock ----
+// Every bot's results file is copied to Key Value every few seconds while trading for real. On a restart or redeploy
+// the new copy waits until the old one has stopped and saved, then picks up exactly where it left off.
+let kv = null, started = false;
+const cache = {};
+function stateFiles() {
+  const out = {}, base = `${ROOT}/.data`;
+  if (!fs.existsSync(base)) return out;
+  for (const b of fs.readdirSync(base)) for (const f of fs.readdirSync(`${base}/${b}`).filter(f => f.endsWith('.json'))) {
+    try { const t = fs.readFileSync(`${base}/${b}/${f}`, 'utf8'); JSON.parse(t); out[`${b}/${f}`] = JSON.parse(t); } catch (e) {}
+  }
+  return out;
+}
+async function saveKV() {
+  if (!kv || !LIVE || !started) return;
+  try {
+    await kv.set('mode', 'live');
+    for (const [k, v] of Object.entries(stateFiles())) { const t = JSON.stringify(v); if (cache[k] !== t) { await kv.set('f:' + k, t); cache[k] = t; } }
+  } catch (e) { say('memory save failed: ' + e.message); }
+}
+async function restoreKV() {
+  if (!kv || !LIVE || (await kv.get('mode')) !== 'live') return say('No saved memory to restore (first live start): using the last results from GitHub.');
+  let n = 0;
+  for (const key of await kv.keys('f:*')) {
+    const [b, f] = key.slice(2).split('/'), t = await kv.get(key);
+    if (!/^[a-z0-9-]+$/.test(b) || !/^[A-Za-z0-9_-]+\.json$/.test(f)) continue;
+    fs.writeFileSync(`${branchDir(b)}/${f}`, t); cache[`${b}/${f}`] = t; n++;
+  }
+  say(`Restored ${n} saved files from memory.`);
+}
+async function takeLock() {
+  if (!kv) return;
+  for (let i = 0; ; i++) {
+    if (await kv.set('lock', ME, {NX: true, PX: 30000})) return;
+    if (i % 10 === 0) say('Waiting for the old copy of the server to stop and save before trading...');
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+async function keepLock() {
+  if (!kv) return;
+  try {
+    const who = await kv.get('lock');
+    if (who && who !== ME) { say('Another copy took over. Stopping my bots.'); for (const id of [...bots.keys()]) stopBot(id); started = false; setTimeout(() => process.exit(0), 3000); return; }
+    await kv.set('lock', ME, {PX: 30000});
+  } catch (e) { say('lock check failed: ' + e.message); }
+}
+
 // ---- start ----
 setup();
-say(`Bots starting. Live trading: ${/^on$/i.test(process.env.LIVE_TRADING || '') ? 'ON' : 'off (practice)'}. Saving to GitHub: ${PUSH ? 'on' : 'off'}.`);
+say(`Bots starting. Live trading: ${LIVE ? 'ON' : 'off (practice)'}. Memory: ${process.env.KV_URL ? 'on' : 'off'}. Saving to GitHub: ${PUSH ? 'on' : 'off'}.`);
 priceLoop();
-setTimeout(reconcile, 4000);
-setInterval(() => { pullMain(); try { git(['fetch', '-q', '--depth', '1', 'origin', 'auto-data:refs/remotes/origin/auto-data']); } catch (e) {} reconcile(); }, 60e3);
+if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a restart would forget open trades.');
+if (process.env.KV_URL) { kv = createClient({url: process.env.KV_URL}); kv.on('error', e => say('memory error: ' + e.message)); await kv.connect(); }
+await takeLock();
+for (const b of ['auto-data']) branchDir(b);
+await restoreKV();
+started = true;
+reconcile();
+setInterval(keepLock, 10e3);
+setInterval(saveKV, 5e3);
+setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
-setInterval(runAuto, 5 * 60e3);
-process.on('SIGTERM', () => { for (const id of [...bots.keys()]) stopBot(id); setTimeout(() => { pushAll(); process.exit(0); }, 3000); });
+setInterval(() => started && runAuto(), 5 * 60e3);
+process.on('SIGTERM', () => {
+  say('Stopping: saving everything first.'); started = started && 'stopping';
+  for (const id of [...bots.keys()]) stopBot(id);
+  setTimeout(async () => { started = true; await saveKV(); started = false; pushAll(); try { if (kv && (await kv.get('lock')) === ME) await kv.del('lock'); } catch (e) {} process.exit(0); }, 4000);
+});
