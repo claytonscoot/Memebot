@@ -121,7 +121,8 @@ function runAuto() {
 }
 
 // ---- HTTP: price feed for the bots + health page ----
-http.createServer((req, res) => {
+http.createServer((req, res) => { try { handle(req, res); } catch (e) { say('web error: ' + e.message); try { res.end(); } catch (e2) {} } }).listen(PORT, () => say('Listening on ' + PORT));
+function handle(req, res) {
   const u = new URL(req.url, 'http://x');
   if (u.pathname === '/prices') {
     const id = u.searchParams.get('ids'); mints.add(id);
@@ -133,13 +134,13 @@ http.createServer((req, res) => {
   if (m || u.pathname === '/state-all') {
     const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
     if (!LIVE || !started) { res.writeHead(404, hdr); return res.end('{}'); }
-    if (m) { try { res.writeHead(200, hdr); return res.end(fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`)); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } }
+    if (m) { let body; try { body = fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } res.writeHead(200, hdr); return res.end(body); }
     res.writeHead(200, hdr); return res.end(JSON.stringify(stateFiles()));
   }
   res.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'});
   res.end(JSON.stringify({ok: true, started, walletOk, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
     bots: [...bots.values()].map(b => ({id: b.c.id, running: !!b.proc})), log: logs.slice(0, 80)}, null, 1));
-}).listen(PORT, () => say('Listening on ' + PORT));
+}
 
 // ---- memory that survives restarts (Render Key Value) + one-copy-at-a-time lock ----
 // Every bot's results file is copied to Key Value every few seconds while trading for real. On a restart or redeploy

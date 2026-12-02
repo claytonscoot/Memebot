@@ -122,7 +122,12 @@ async function setupLive() {
   if (addr.startsWith(MAIN_WALLET.start) && addr.endsWith(MAIN_WALLET.end)) throw new Error('This key looks like your MAIN Phantom wallet. The bot will not use it. Make a new wallet for the bot.');
   const conn = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
   const mintPk = new PublicKey(MINT);
-  const solBal = async () => (await conn.getBalance(kp.publicKey)) / 1e9;
+  // Many bots share one wallet and one public Solana connection: reuse a balance reading for 15 s unless a trade just
+  // happened (fresh readings are forced around every buy and sell).
+  let balAt = 0, balVal = 0;
+  const solBalFresh = async () => { balVal = (await conn.getBalance(kp.publicKey)) / 1e9; balAt = now(); return balVal; };
+  const solBal = solBalFresh;
+  const solBalCached = async () => now() - balAt < 15e3 ? balVal : solBalFresh();
   const tokBal = async () => {
     const r = await conn.getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk});
     let raw = 0n, dec = 6;
@@ -186,7 +191,7 @@ async function setupLive() {
       const sol1 = await solBal();
       return {out: (sol1 - sol0) * solPrice, sig};
     },
-    async balanceUsd(solPrice) { return Math.max(0, (await solBal()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
+    async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal,
     // Whole wallet value: all SOL plus every token it holds, priced by Jupiter. One snapshot, so it never double counts.
     async walletTotal(solPrice) {
@@ -491,7 +496,7 @@ async function step() {
   if (why) return;
   const bal = Math.max(0, (await T.balanceUsd(px.sol)) - (cfg.reserveUsd || 0)); // reserveUsd: always leave this much in the wallet
   const room = Math.min(HARD_CAP_USD, cfg.budget + Math.min(0, S.totalPnl)); // never put more than the budget (minus losses) to work
-  let spend = Math.min(cfg.buySize * (S.downMarket ? 0.5 : 1), bal, room); // half size when buying against a down market
+  let spend = Math.min(S.downMarket ? Math.max(3, cfg.buySize * 0.5) : cfg.buySize, bal, room); // half size (at least $3) when buying against a down market
   // Owner (Dec 2): "If there's a strong buy signal with one of them but not the others, don't limit the buy to $5,
   // make it 25% of the available balance." Strong = this coin's buy rule passed AND rug check clean AND the market
   // isn't down AND buyers outweigh sellers over the last 5 minutes AND no other bot is holding a trade right now.
@@ -523,7 +528,7 @@ async function step() {
 async function equity() {
   if (!live) return S.cash + (S.pos ? S.pos.qty * (S.price || S.pos.entry) : 0);
   S.walletUsd = (await live.balanceUsd(S.solPrice)) + (cfg.solReserve + 0.002) * S.solPrice; // all SOL in the shared bot wallet
-  if (!S.walletTotalAt || now() - S.walletTotalAt > 60e3) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
+  if (!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 5 * 60e3 : 60e3)) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
   return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }
 const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE, JSON.stringify(S)); };
