@@ -419,18 +419,23 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
   if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
+  // Owner (Dec 2): no tiny take-profits ("+4 cents isn't making us any money"). Profit-taking sells only happen once the
+  // trade is up a real dollar amount: at least $1, or 10% of what was put in if bigger. Stops and rug exits are unchanged.
+  const gainUsd = p.qty * price - p.cost - 0.1; // after ~sell costs
+  const minGain = cfg.minProfitUsd ?? Math.max(1, p.cost * 0.1);
+  const bigEnough = gainUsd >= minGain;
   if (cfg.partialTpPct) { // sell part at a quick gain, then let the rest run with a stop that never goes under break-even
-    if (!p.half && ch >= cfg.partialTpPct) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
+    if (!p.half && ch >= cfg.partialTpPct && bigEnough) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
     if (p.half) {
       const stop = Math.max(p.entry * 1.005, p.peak * (1 - (cfg.runTrailPct ?? 15) / 100));
       if (price <= stop) return [price <= p.entry * 1.01 ? 'Runner stopped at break-even' : 'Runner stop hit (locked in gain)'];
-      if (cfg.takeProfitPct && ch >= cfg.takeProfitPct) return ['Take profit'];
+      if (cfg.takeProfitPct && ch >= cfg.takeProfitPct && bigEnough) return ['Take profit'];
       return null;
     }
     if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
     return null;
   }
-  if (p.tp ? price >= p.tp : ch >= cfg.takeProfitPct) return [p.tpWhy || 'Take profit'];
+  if ((p.tp ? price >= p.tp : ch >= cfg.takeProfitPct) && bigEnough) return [p.tpWhy || 'Take profit'];
   if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
   // rising stop: once up trailStartPct, the stop follows trailPct under the highest price since buying
   if (cfg.trailStartPct && (p.peak / p.entry - 1) * 100 >= cfg.trailStartPct && (1 - price / p.peak) * 100 >= cfg.trailPct) return ['Rising stop (locked in gain)'];
