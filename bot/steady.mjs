@@ -121,6 +121,8 @@ async function setupLive() {
   const addr = kp.publicKey.toBase58();
   if (addr.startsWith(MAIN_WALLET.start) && addr.endsWith(MAIN_WALLET.end)) throw new Error('This key looks like your MAIN Phantom wallet. The bot will not use it. Make a new wallet for the bot.');
   const conn = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
+  // Token-account lookups ("indexed" calls) aren't allowed on some free connections, so they can use a second one.
+  const connIdx = process.env.RPC_INDEX_URL || process.env.RPC_URL ? new Connection(process.env.RPC_INDEX_URL || 'https://api.mainnet-beta.solana.com', 'confirmed') : conn;
   const mintPk = new PublicKey(MINT);
   // Many bots share one wallet and one public Solana connection: reuse a balance reading for 15 s unless a trade just
   // happened (fresh readings are forced around every buy and sell).
@@ -129,7 +131,7 @@ async function setupLive() {
   const solBal = solBalFresh;
   const solBalCached = async () => now() - balAt < 15e3 ? balVal : solBalFresh();
   const tokBal = async () => {
-    const r = await conn.getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk});
+    const r = await connIdx.getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk});
     let raw = 0n, dec = 6;
     for (const a of r.value) { const u = a.account.data.parsed.info.tokenAmount; raw += BigInt(u.amount); dec = u.decimals; }
     return {raw, dec, ui: Number(raw) / 10 ** dec};
@@ -199,7 +201,7 @@ async function setupLive() {
       const held = {};
       for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
         try {
-          const r = await conn.getParsedTokenAccountsByOwner(kp.publicKey, {programId: new PublicKey(prog)});
+          const r = await connIdx.getParsedTokenAccountsByOwner(kp.publicKey, {programId: new PublicKey(prog)});
           for (const a of r.value) { const i = a.account.data.parsed.info; const ui = Number(i.tokenAmount.uiAmount || 0); if (ui > 0) held[i.mint] = (held[i.mint] || 0) + ui; }
         } catch (e) {}
       }
