@@ -540,7 +540,7 @@ async function step() {
     const big = Math.max(0, Math.min(wallet * 0.25, wallet - Math.max(20, cfg.reserveUsd || 0)));
     if (big > spend) { spend = big; S.strongBuy = strong; }
   }
-  if (spend < 3) { S.waiting = 'Not enough money left for a buy'; return; }
+  if (spend < 3) { S.waiting = spend >= bal - 0.01 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the reserve)' : spend >= room - 0.01 ? 'Budget used up: losses so far (' + usd(S.totalPnl) + ') leave only ' + usd(room) + ' of its ' + usd(cfg.budget) + ' budget' : 'Buy size ' + usd(spend) + ' is under the $3 minimum'; return; }
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     const limit = Math.min(S.buyAt || Infinity, px.coin * (1 + BUY_SLIP() / 100));
