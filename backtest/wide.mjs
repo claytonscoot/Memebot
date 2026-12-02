@@ -80,13 +80,60 @@ for (const dip of [0.2, 0.3, 0.4, 0.5]) for (const tp of [0.15, 0.3, 0.5]) for (
 for (const K of [3, 5, 10]) for (const trail of [0.15, 0.25]) for (const tp of [0, 0.3]) RULES.push({kind: 'volup', K, trail, tp});
 for (const K of [5, 10]) for (const drop of [0.05, 0.1]) for (const tp of [0.15, 0.3]) RULES.push({kind: 'climax', K, drop, tp, sl: 0.15});
 for (const r of [...RULES]) for (const mh of [4, 24, 72]) RULES.push({...r, mh});
+// 1h cup and handle, only when the 1-day trend is up
+for (const W of [24, 48]) { for (const [tp, sl] of [[0.05, 0.05], [0.1, 0.05], [0.1, 0.1], [0.2, 0.1]]) RULES.push({kind: 'hcup', W, tp, sl, mh: 4}); for (const trail of [0.15, 0.25]) RULES.push({kind: 'hcup', W, trail}); RULES.push({kind: 'hcup', W, tp: 0.3, sl: 0.15, mh: 72}); }
 // quick scalps: in and out within 20 minutes, fixed small target and stop
 for (const K of [3, 5, 10]) for (const tp of [0.05, 0.1, 0.2]) for (const sl of [0.05, 0.1]) RULES.push({kind: 'volup', K, tp, sl, mh: 4, fixed: true});
 for (const dip of [0.1, 0.15, 0.2]) for (const tp of [0.05, 0.1]) for (const sl of [0.05, 0.1]) RULES.push({kind: 'dip', dip, tp, sl, mh: 4, win: 12});
+// same quick scalps split by trend: only when 1h and 1d are both up, or only when the 1d trend is down
+for (const r of RULES.filter(r => r.mh === 4 && (r.fixed || r.win))) for (const trend of ['up', 'down']) RULES.push({...r, trend});
 const label0 = r => r.kind === 'dip' ? `limit buy ${r.dip * 100}% below the 24h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%`
   : r.kind === 'volup' ? `volume spike ${r.K}× normal on a green candle, trailing stop ${r.trail * 100}%` + (r.tp ? `, sell +${r.tp * 100}%` : '')
   : `panic-sell candle (down ${r.drop * 100}%+ on ${r.K}× volume), buy the bounce, sell +${r.tp * 100}%, stop −${r.sl * 100}%`;
-const label = r => (r.fixed ? `volume spike ${r.K}× normal on a green candle, sell +${r.tp * 100}%, stop −${r.sl * 100}%` : r.win ? `limit buy ${r.dip * 100}% below the 1h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%` : label0(r)) + (r.mh ? `, sell anyway after ${r.mh < 12 ? r.mh * 5 + " min" : r.mh / 12 + "h"}` : "");
+const label = r => (r.kind === 'hcup' ? `1h cup-and-handle breakout (${r.W / 24}-day cup) while the daily trend is up, ` + (r.trail ? `trailing stop ${r.trail * 100}%` : `sell +${r.tp * 100}%, stop −${r.sl * 100}%`) : r.fixed ? `volume spike ${r.K}× normal on a green candle, sell +${r.tp * 100}%, stop −${r.sl * 100}%` : r.win ? `limit buy ${r.dip * 100}% below the 1h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%` : label0(r)) + (r.trend === 'up' ? ', only when 1h and 1d trend up' : r.trend === 'down' ? ', only when 1d trend down' : '') + (r.mh ? `, sell anyway after ${r.mh < 12 ? r.mh * 5 + " min" : r.mh / 12 + "h"}` : "");
+
+// Cup and handle on 1-hour bars (built from 5-min candles). Cup = W hourly bars: rounded dip 12-50% deep, right side back within 8% of the rim.
+// Handle = last 3-6 hourly bars, shallow pullback in the upper half of the cup. Breakout = hourly close above handle high and rim on 1.5x handle volume.
+function cupAt(c, k, W) {
+  for (const H of [3, 6]) {
+    const hs = k - H, cs = hs - W; if (cs < 0) continue;
+    const cupC = c.slice(cs, hs), hand = c.slice(hs, k), third = Math.floor(W / 3);
+    const left = Math.max(...cupC.slice(0, third).map(x => x.h)), bottom = Math.min(...cupC.slice(third, 2 * third).map(x => x.l)), right = Math.max(...cupC.slice(2 * third).map(x => x.h));
+    const depth = (left - bottom) / left;
+    if (depth < 0.12 || depth > 0.5 || right < left * 0.92) continue;
+    if (Math.min(...cupC.slice(0, third).map(x => x.l)) < bottom * 1.03 || Math.min(...cupC.slice(2 * third).map(x => x.l)) < bottom * 1.03) continue;
+    const hHigh = Math.max(...hand.map(x => x.h)), hLow = Math.min(...hand.map(x => x.l)), pull = (hHigh - hLow) / hHigh;
+    if (pull < 0.02 || pull > depth / 3 || hLow < bottom + (left - bottom) / 2) continue;
+    const vAvg = hand.reduce((a, x) => a + (x.v || 0), 0) / H, b = c[k];
+    if (vAvg > 0 && b.c > hHigh && b.c > left && (b.v || 0) > 1.5 * vAvg) return true;
+  }
+  return false;
+}
+const hcache = new Map(), hicache = new Map();
+// highest high of the previous w candles, for every index (monotonic deque, computed once per coin and window)
+function highs(c, w) {
+  const m = hicache.get(c) || {}; if (m[w]) return m[w];
+  const out = new Float64Array(c.length), dq = [];
+  for (let i = 0; i < c.length; i++) {
+    while (dq.length && dq[0] < i - w) dq.shift();
+    out[i] = dq.length ? c[dq[0]].h : 0;
+    while (dq.length && c[dq.at(-1)].h <= c[i].h) dq.pop();
+    dq.push(i);
+  }
+  m[w] = out; hicache.set(c, m); return out;
+}
+function hourSignals(c, W) {
+  const key = c, m = hcache.get(key) || {}; if (m[W]) return m[W];
+  const hb = []; for (let i = 0; i + 12 <= c.length; i += 12) { const s = c.slice(i, i + 12); hb.push({o: s[0].o, h: Math.max(...s.map(x => x.h)), l: Math.min(...s.map(x => x.l)), c: s[11].c, v: s.reduce((a, x) => a + (x.v || 0), 0)}); }
+  const sig = new Set();
+  for (let k = W + 6; k < hb.length; k++) {
+    const i = (k + 1) * 12; // first 5-min candle after hourly bar k closes
+    const now = c[i - 1]?.c, d1 = c[i - 1 - 288]?.c, d2 = c[i - 1 - 576]?.c;
+    const dailyUp = d1 && now > d1 && (!d2 || now > d2); // 1-day trend moving up
+    if (dailyUp && cupAt(hb, k, W)) sig.add(i);
+  }
+  m[W] = sig; hcache.set(key, m); return sig;
+}
 function run(c, r, from, to, liq, fee) {
   const SIDE = fee + 0.003 + SIZE / (Math.max(liq || 0, 5000) / 2 + SIZE);
   let pos = null, wait = 0; const tr = [], days = {};
@@ -102,8 +149,12 @@ function run(c, r, from, to, liq, fee) {
         if (x.l <= stop) close(Math.min(stop, x.o) * 0.99, x.t); else if (x.h >= tp) close(Math.max(tp, x.o), x.t); else if (r.mh && i - pos.at >= r.mh) close(x.c, x.t);
         if (!pos) wait = i + 6;
       } else if (i >= wait) {
-        if (r.kind === 'dip') {
-          let hi = 0; for (let k = i - (r.win || DAY); k < i; k++) hi = Math.max(hi, c[k].h);
+        const up1h = c[i - 1].c > c[i - 13].c, up1d = c[i - 1].c > c[i - 1 - DAY].c;
+        if (r.trend === 'up' && !(up1h && up1d)) { /* skip */ } else if (r.trend === 'down' && up1d) { /* skip */ } else
+        if (r.kind === 'hcup') {
+          if (hourSignals(c, r.W).has(i)) { const e = x.o; pos = r.trail ? {entry: e, peak: e, trail: r.trail, hard: e * (1 - r.trail), tp: Infinity, at: i} : {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i}; }
+        } else if (r.kind === 'dip') {
+          const hi = highs(c, r.win || DAY)[i];
           const lim = hi * (1 - r.dip);
           if (x.l <= lim) { const e = Math.min(lim, x.o); pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i}; }
         } else {
