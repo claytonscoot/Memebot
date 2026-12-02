@@ -7,7 +7,7 @@ permissions:
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,17 +23,18 @@ jobs:
         env:
           QUERY: steady
           PRICE_HINT: "0.000143"
-      - name: Momentum test on screened coins
+      - name: Wide scan: more coins, three strategies
         run: |
           git fetch --depth 1 origin steady-results
           git show FETCH_HEAD:scan.json > out/scan.json
           git show FETCH_HEAD:results.json > out/results.json
-          node backtest/momentum.mjs out/scan.json out/momentum.json
-        timeout-minutes: 22
+          git show FETCH_HEAD:momentum.json > out/momentum.json
+          BUDGET_MIN=26 MAX_COINS=80 node backtest/wide.mjs out/wide.json
+        timeout-minutes: 38
         continue-on-error: true
       - name: Save results
         run: |
           cd out
-          git add results.json scan.json momentum.json
+          git add results.json scan.json momentum.json wide.json
           git commit -qm "Steady backtest results"
           git push -f origin steady-results

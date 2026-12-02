@@ -1,0 +1,147 @@
+// Wide scan: many more coins, three strategy families, full cost model, stop on every buy.
+// Read-only public price data. No wallet, no trades.
+import fs from 'node:fs';
+const JUP = 'https://lite-api.jup.ag', GT = 'https://api.geckoterminal.com/api/v2';
+const OUT = process.argv[2] || 'wide.json';
+const MAX_COINS = Number(process.env.MAX_COINS || 70), BUDGET = Number(process.env.BUDGET_MIN || 24) * 60e3;
+const T0 = Date.now();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function j(url, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    try { const r = await fetch(url, {headers: {accept: 'application/json'}}); if (r.status === 429) { await sleep(8000); continue; } if (!r.ok) throw new Error(r.status); return await r.json(); }
+    catch (e) { if (i === tries - 1) throw e; await sleep(2000); }
+  }
+  throw new Error('rate limited');
+}
+const out = {at: new Date().toISOString(), skipped: {}, lists: {}};
+const skip = r => out.skipped[r] = (out.skipped[r] || 0) + 1;
+
+// 1. candidates from every Jupiter list we can reach
+const pool = new Map();
+for (const l of ['toptrending', 'toporganicscore', 'toptraded']) for (const w of ['1h', '6h', '24h']) {
+  try { const a = await j(`${JUP}/tokens/v2/${l}/${w}?limit=100`); out.lists[l + '/' + w] = a.length; for (const t of a) pool.set(t.id, t); } catch (e) { out.lists[l + '/' + w] = 'err ' + e.message; }
+}
+try { const a = await j(`${JUP}/tokens/v2/recent?limit=100`); out.lists.recent = a.length; for (const t of a) pool.set(t.id, t); } catch (e) { out.lists.recent = 'err ' + e.message; }
+out.scanned = pool.size;
+const STABLE = /^(USDC|USDT|SOL|WSOL|JUP|JITOSOL|MSOL|BSOL|USDS|PYUSD|WBTC|CBBTC|ETH|WETH|JLP|INF|USD1|EURC)$/i;
+const vol = t => (t.stats24h?.buyVolume || 0) + (t.stats24h?.sellVolume || 0);
+const safe = [];
+for (const t of pool.values()) {
+  const age = (Date.now() - Date.parse(t.firstPool?.createdAt || t.createdAt || 0)) / 864e5;
+  if (STABLE.test(t.symbol || '')) { skip('Not a memecoin'); continue; }
+  if ((t.liquidity || 0) < 20000) { skip('Liquidity under $20K'); continue; }
+  if ((t.holderCount || 0) < 500) { skip('Under 500 holders'); continue; }
+  if (!(age >= 2)) { skip('Under 2 days old (not enough history)'); continue; }
+  if (age > 180) { skip('Older than 6 months'); continue; }
+  if ((t.audit?.topHoldersPercentage ?? 100) > 40) { skip('Top 10 wallets hold over 40%'); continue; }
+  if (!(t.audit?.mintAuthorityDisabled && t.audit?.freezeAuthorityDisabled)) { skip('Mint or freeze still on'); continue; }
+  if (String(t.organicScoreLabel || '').toLowerCase() === 'low') { skip('Mostly bot trading'); continue; }
+  if ((t.mcap || 0) > 100e6) { skip('Over $100M market cap'); continue; }
+  safe.push({mint: t.id, symbol: t.symbol, mcap: Math.round(t.mcap || 0), liq: Math.round(t.liquidity || 0), holders: t.holderCount, ageDays: +age.toFixed(1), vol24h: Math.round(vol(t)), verified: !!t.isVerified});
+}
+out.safeCount = safe.length;
+const picked = [];
+for (const c of safe.sort((a, b) => b.vol24h - a.vol24h)) {
+  if (picked.length >= MAX_COINS) break;
+  try {
+    const twins = (await j(`${JUP}/tokens/v2/search?query=${encodeURIComponent(c.symbol)}`)).filter(o => o.id !== c.mint && String(o.symbol).toUpperCase() === String(c.symbol).toUpperCase());
+    if (twins.find(o => (o.liquidity || 0) > c.liq || o.isVerified && !c.verified)) { skip('Copycat of a bigger coin'); continue; }
+  } catch (e) {}
+  picked.push(c); await sleep(250);
+}
+console.log('scanned', out.scanned, 'safe', safe.length, 'picked', picked.length, JSON.stringify(out.skipped));
+
+// 2. candles
+const data = [];
+for (const k of picked) {
+  if (Date.now() - T0 > BUDGET) { skip('Out of time'); continue; }
+  try {
+    const p = await j(`${GT}/networks/solana/tokens/${k.mint}/pools?page=1`); await sleep(2100);
+    const addr = p.data?.[0]?.attributes?.address; if (!addr) { skip('No price history'); continue; }
+    let raw = [], before = null;
+    for (let pg = 0; pg < 3; pg++) {
+      const d = await j(`${GT}/networks/solana/pools/${addr}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=base` + (before ? `&before_timestamp=${before}` : ''));
+      const l = d.data?.attributes?.ohlcv_list || []; if (!l.length) break; raw.push(...l); before = l.at(-1)[0]; await sleep(2100); if (l.length < 1000) break;
+    }
+    const c = [...new Map(raw.map(x => [x[0], x])).values()].sort((a, b) => a[0] - b[0]).map(([t, o, h, l, cl, v]) => ({t, o, h, l, c: cl, v}));
+    if (c.length < 576) { skip('Under 2 days of candles'); continue; }
+    data.push({...k, c}); console.log('got', k.symbol, c.length);
+  } catch (e) { skip('Price data error'); }
+}
+
+// 3. strategies. Costs per side: swap fee + 0.3% slippage + pool price impact. $0.04 network per swap, $0.30 rent per coin.
+const SIZE = 5, NET = 0.04, RENT = 0.30, DAY = 288;
+const MODE = {jupiter: 0, phantom: 0.0085};
+const RULES = [];
+for (const dip of [0.2, 0.3, 0.4, 0.5]) for (const tp of [0.15, 0.3, 0.5]) for (const sl of [0.15, 0.25]) RULES.push({kind: 'dip', dip, tp, sl});
+for (const K of [3, 5, 10]) for (const trail of [0.15, 0.25]) for (const tp of [0, 0.3]) RULES.push({kind: 'volup', K, trail, tp});
+for (const K of [5, 10]) for (const drop of [0.05, 0.1]) for (const tp of [0.15, 0.3]) RULES.push({kind: 'climax', K, drop, tp, sl: 0.15});
+const label = r => r.kind === 'dip' ? `limit buy ${r.dip * 100}% below the 24h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%`
+  : r.kind === 'volup' ? `volume spike ${r.K}× normal on a green candle, trailing stop ${r.trail * 100}%` + (r.tp ? `, sell +${r.tp * 100}%` : '')
+  : `panic-sell candle (down ${r.drop * 100}%+ on ${r.K}× volume), buy the bounce, sell +${r.tp * 100}%, stop −${r.sl * 100}%`;
+function run(c, r, from, to, liq, fee) {
+  const SIDE = fee + 0.003 + SIZE / (Math.max(liq || 0, 5000) / 2 + SIZE);
+  let pos = null, wait = 0; const tr = [], days = {};
+  const close = (px, t) => { const p = SIZE * (1 - SIDE) / pos.entry * px * (1 - SIDE) - SIZE - 2 * NET; tr.push(p); const d = new Date(t * 1000).toISOString().slice(0, 10); days[d] = (days[d] || 0) + p; pos = null; };
+  let vsum = 0; const vwin = DAY; // rolling 24h average volume
+  for (let i = Math.max(0, from - vwin); i < from; i++) vsum += c[i].v || 0;
+  for (let i = from; i < to; i++) {
+    const x = c[i];
+    if (i >= DAY + 1) {
+      if (pos) {
+        pos.peak = Math.max(pos.peak, x.h);
+        const stop = pos.trail ? Math.max(pos.peak * (1 - pos.trail), pos.hard) : pos.hard, tp = pos.tp;
+        if (x.l <= stop) close(Math.min(stop, x.o) * 0.99, x.t); else if (x.h >= tp) close(Math.max(tp, x.o), x.t);
+        if (!pos) wait = i + 6;
+      } else if (i >= wait) {
+        if (r.kind === 'dip') {
+          let hi = 0; for (let k = i - DAY; k < i; k++) hi = Math.max(hi, c[k].h);
+          const lim = hi * (1 - r.dip);
+          if (x.l <= lim) { const e = Math.min(lim, x.o); pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp)}; }
+        } else {
+          const p = c[i - 1], avg = vsum / vwin;
+          const spike = avg > 0 && (p.v || 0) > r.K * avg;
+          if (r.kind === 'volup' && spike && p.c > p.o * 1.03) { const e = x.o; pos = {entry: e, peak: e, trail: r.trail, hard: e * (1 - r.trail), tp: r.tp ? e * (1 + r.tp) : Infinity}; }
+          if (r.kind === 'climax' && spike && p.c < p.o * (1 - r.drop)) { const e = x.o; pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp)}; }
+        }
+      }
+    }
+    vsum += (x.v || 0) - (c[i - vwin]?.v || 0);
+  }
+  if (pos) close(c[to - 1].c, c[to - 1].t);
+  if (tr.length) tr[0] -= RENT;
+  return {pnl: tr.reduce((a, b) => a + b, 0), n: tr.length, w: tr.filter(t => t > 0).length, days};
+}
+out.size = SIZE; out.costs = 'per side: swap fee (0 Jupiter / 0.85% Phantom) + 0.3% slippage + pool price impact; $0.04 network per swap; $0.30 token-account rent per coin; stops fill 1% worse';
+out.coins = data.map(d => ({symbol: d.symbol, mint: d.mint, liq: d.liq, holders: d.holders, ageDays: d.ageDays, vol24h: d.vol24h, days: +(d.c.length / DAY).toFixed(1)}));
+out.modes = {};
+const r2 = v => +v.toFixed(2);
+for (const [m, fee] of Object.entries(MODE)) {
+  const res = RULES.map(r => {
+    const a = {pnl: 0, n: 0, w: 0}, b = {pnl: 0, n: 0, w: 0}, per = [], days = {};
+    for (const d of data) {
+      const h = Math.floor(d.c.length / 2), x = run(d.c, r, DAY + 1, h, d.liq, fee), y = run(d.c, r, h, d.c.length, d.liq, fee);
+      for (const k of ['pnl', 'n', 'w']) { a[k] += x[k]; b[k] += y[k]; }
+      for (const s of [x, y]) for (const [dd, v] of Object.entries(s.days)) days[dd] = (days[dd] || 0) + v;
+      per.push({symbol: d.symbol, mint: d.mint, first: r2(x.pnl), second: r2(y.pnl), n1: x.n, n2: y.n});
+    }
+    // pick coins on the first half only (made money there with 2+ trades), then grade those coins on the second half
+    const chosen = per.filter(p => p.first > 0 && p.n1 >= 2);
+    const chosenSecond = chosen.reduce((s, p) => s + p.second, 0);
+    const dv = Object.values(days);
+    return {rule: label(r), kind: r.kind, first: {pnl: r2(a.pnl), trades: a.n, wins: a.w}, second: {pnl: r2(b.pnl), trades: b.n, wins: b.w},
+      worstDay: r2(Math.min(0, ...dv)), perDayAvg: r2(dv.reduce((s, v) => s + v, 0) / Math.max(1, dv.length)),
+      coinPick: {coins: chosen.length, secondHalf: r2(chosenSecond), stillPositive: chosen.filter(p => p.second > 0).length, list: chosen.map(p => p.symbol)}, per};
+  });
+  const both = r => r.first.pnl > 0 && r.second.pnl > 0;
+  res.sort((x, y) => (both(y) - both(x)) || ((y.first.pnl + y.second.pnl) - (x.first.pnl + x.second.pnl)));
+  const pick = [...res].sort((x, y) => y.first.pnl - x.first.pnl)[0];
+  out.modes[m] = {pickedOnFirstHalf: pick.rule, itsSecondHalf: pick.second, positiveBothHalves: res.filter(both).map(r => r.rule),
+    coinPickPositive: res.filter(r => r.coinPick.secondHalf > 0).map(r => ({rule: r.rule, ...r.coinPick, list: undefined})), results: res};
+  // per coin: which coins made money in both halves under at least 3 rules (robust coins)
+  const cs = {};
+  for (const r of res) for (const p of r.per) { const s = cs[p.symbol] ||= {symbol: p.symbol, mint: p.mint, bothRules: 0}; if (p.first > 0 && p.second > 0 && p.n1 + p.n2 >= 3) s.bothRules++; }
+  out.modes[m].robustCoins = Object.values(cs).filter(s => s.bothRules >= 3).sort((a, b) => b.bothRules - a.bothRules);
+  console.log(m, 'pick', pick.rule, JSON.stringify(pick.second), 'both', out.modes[m].positiveBothHalves.length);
+}
+fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
