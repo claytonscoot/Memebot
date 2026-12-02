@@ -37,8 +37,9 @@ async function load() {
   // whole-wallet value measured in one go by whichever bot checked most recently (SOL + every coin held)
   const fresh = live.filter(b => b.S.walletTotalUsd != null).sort((a, b) => b.S.walletTotalAt - a.S.walletTotalAt)[0];
   const wallet = fresh ? fresh.S.walletTotalUsd : null;
-  const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name})));
-  const livePnl = live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
+  const hist = bots.filter(b => b.S.liveHistory).map(b => ({...b.S.liveHistory, name: b.name}));
+  const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))));
+  const livePnl = hist.reduce((a, h) => a + (h.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
   $('tag').textContent = live.length ? 'LIVE: ' + live.map(b => b.name).join(' + ') : 'PRACTICE ONLY';
   const newest = Math.max(...bots.map(b => b.S.updated || 0));
   $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
@@ -70,7 +71,7 @@ async function load() {
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       <div class="now"><a href="${b.page}">Details</a></div></section>`;
   }).join('');
-  const all = bots.filter(b => b.key !== 'scalper').flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name + (b.S.mode === 'live' ? '' : ' (practice)')}))).sort((a, b) => b.at - a.at).slice(0, 100);
+  const all = bots.filter(b => b.key !== 'scalper').flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name + (b.S.mode === 'live' ? '' : ' (practice)')}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
   $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
   $('tradesE').hidden = all.length > 0;
 }

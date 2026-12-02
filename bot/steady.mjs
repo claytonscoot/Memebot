@@ -96,6 +96,7 @@ const paper = {
 // ---------- live trading (only if switched on) ----------
 let live = null;
 async function setupLive() {
+  if (cfg.paperOnly) { S.setup = 'This coin is set to fake money only (paperOnly in its config).'; return null; }
   const sw = (process.env.LIVE_TRADING || '').trim().toLowerCase();
   if (sw !== 'on') { S.setup = process.env.BOT_PRIVATE_KEY ? 'Secret phrase found. Live switch is ' + (sw ? '"' + sw + '"' : 'not set') + ', so trading fake money.' : 'No secret phrase set. Trading fake money.'; return null; }
   S.setup = 'Live switch on and secret found.';
@@ -332,6 +333,10 @@ live = await setupLive().catch(e => { log('LIVE setup refused: ' + e.message); S
 if (live && S.mode !== 'live') { // first live run: start a clean record so paper results don't mix in
   const keepLog = S.log; S = fresh(); S.log = keepLog; S.mode = 'live';
   log('LIVE trading switched on with bot wallet ' + live.addr);
+}
+if (!live && S.mode === 'live' && cfg.paperOnly && !S.pos) { // moved off real money: keep the real record, restart on fake money
+  const hist = {totalPnl: S.totalPnl, closed: S.closed, endedAt: now()}; const keepLog = S.log; S = fresh(); S.log = keepLog; S.liveHistory = hist;
+  log('Moved to fake money. Real-money record kept: ' + sgn(hist.totalPnl) + ' over ' + hist.closed.length + ' trades.');
 }
 if (!live && S.mode === 'live') { log('Live trading is off now. Not trading (paper results were reset when live started).'); }
 S.wallet = live?.addr || null;
