@@ -22,7 +22,7 @@ const NEVER = new Set(['3L2oWkSGAiA7pG52cHw1aFfuGSxoiHRRfuSsEr1Vpump']); // know
 
 // ---- backtest one rule on 15-minute candles, $5 a trade, all costs ----
 const SIDE = 0.0035, SWAP = 0.04, STOP_WORSE = 0.01, SIZE = 5;
-function backtest(c, r) {
+function backtest(c, r, extra = 0) {
   const trades = []; let pos = null, waitUntil = 0, rearm = 0;
   for (let i = 96; i < c.length; i++) {
     const b = c[i];
@@ -32,7 +32,7 @@ function backtest(c, r) {
       if (b.l <= stop) exit = Math.min(stop, b.o) * (1 - STOP_WORSE), pos.why = 'stop';
       else if (b.h >= tp) exit = tp;
       if (exit) {
-        const out = pos.qty * exit * (1 - SIDE) - SWAP;
+        const out = pos.qty * exit * (1 - SIDE - extra) - SWAP;
         trades.push({t: b.t, pnl: out - SIZE - SWAP});
         pos = null; continue;
       }
@@ -47,23 +47,29 @@ function backtest(c, r) {
 }
 const RULES = [];
 for (const dip of [20, 30, 40]) for (const tp of [30, 50]) for (const sl of [15, 25]) RULES.push({dip, tp, sl});
+// Strict pass test (from the backtest thread): a lucky single rule isn't enough.
 function evaluate(c) {
-  const mid = c[Math.floor((c.length + 96) / 2)].t;
+  const mid = c[Math.floor((c.length + 96) / 2)].t, recent = c[Math.max(96, c.length - 288)].t; // last 3 days
+  const sum = xs => xs.reduce((p, x) => p + x.pnl, 0);
   const res = RULES.map(r => {
     const t = backtest(c, r), a = t.filter(x => x.t < mid), b = t.filter(x => x.t >= mid);
-    const s = xs => xs.reduce((p, x) => p + x.pnl, 0);
-    return {r, n1: a.length, n2: b.length, p1: s(a), p2: s(b)};
+    const win = t.filter(x => x.pnl > 0).reduce((p, x) => p + x.pnl, 0), loss = -t.filter(x => x.pnl < 0).reduce((p, x) => p + x.pnl, 0);
+    return {r, n1: a.length, n2: b.length, p1: sum(a), p2: sum(b), pf: loss ? win / loss : (win ? 99 : 0),
+      pExtra: sum(backtest(c, r, 0.005)), pRecent: sum(t.filter(x => x.t >= recent))};
   });
-  const pass = res.filter(x => x.n1 >= 3 && x.n2 >= 3 && x.p1 > 0 && x.p2 > 0);
-  pass.sort((x, y) => Math.min(y.p1, y.p2) - Math.min(x.p1, x.p2));
-  return {best: pass[0] || null, passing: pass.length, of: RULES.length};
+  const both = res.filter(x => x.p1 > 0 && x.p2 > 0);
+  const ok = both.filter(x => x.n1 >= 3 && x.n2 >= 3 && x.n1 + x.n2 >= 8 && x.pf >= 1.3 && x.pExtra > 0 && x.pRecent > 0);
+  ok.sort((x, y) => Math.min(y.p1, y.p2) - Math.min(x.p1, x.p2));
+  const robust = both.length >= 4;
+  const why = !robust ? `only ${both.length} of ${RULES.length} dip rules made money in both halves (needs 4+)` : !ok.length ? 'no rule had 8+ trades, profit factor 1.3+, profit with extra fees, and profit in the last 3 days' : '';
+  return {best: robust && ok.length ? ok[0] : null, passing: both.length, of: RULES.length, why};
 }
 
 // ---- pick candidates from the screener ----
 let scr;
 try { scr = await j('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + Date.now()); } catch (e) { console.log('No screener list yet: ' + e.message); process.exit(0); }
 const have = new Set([...coins.map(x => x.mint), ...manual]);
-const cands = (scr.coins || []).filter(x => x.safe && !x.isNew && (x.ageHours ?? 0) >= 72 && !have.has(x.mint) && !NEVER.has(x.mint)
+const cands = (scr.coins || []).filter(x => x.safe && !x.isNew && (x.ageHours ?? 0) >= 168 && (x.holders ?? 0) >= 2000 && (x.liq ?? 0) >= 50000 && (x.top10Pct ?? 100) <= 35 && !have.has(x.mint) && !NEVER.has(x.mint)
   && !(checked[x.mint] && Date.now() - checked[x.mint].at < 12 * 3.6e6))
   .sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, MAX_CHECKS);
 console.log(cands.length + ' coins to test');
@@ -75,13 +81,35 @@ for (const x of cands) {
     const c = (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl]) => ({t, o: +o, h: +h, l: +l, c: +cl})).sort((a, b) => a.t - b.t);
     if (c.length < 400) { checked[x.mint] = {at: Date.now(), pass: false, why: 'not enough chart history (' + c.length + ' bars)'}; continue; }
     const ev = evaluate(c);
-    if (!ev.best) { checked[x.mint] = {at: Date.now(), pass: false, why: `no dip rule made money in both halves (0 of ${ev.of})`, symbol: x.symbol}; console.log(x.symbol, 'fail'); continue; }
+    if (!ev.best) { checked[x.mint] = {at: Date.now(), pass: false, why: ev.why, symbol: x.symbol}; console.log(x.symbol, 'fail:', ev.why); continue; }
     const r = ev.best.r;
     checked[x.mint] = {at: Date.now(), pass: true, symbol: x.symbol, rule: r, result: ev.best, passing: ev.passing};
     coins.push({mint: x.mint, symbol: x.symbol, name: x.name, pool, addedAt: Date.now(), rule: r,
-      test: `${ev.passing} of ${ev.of} dip rules passed. Best: +$${ev.best.p1.toFixed(2)} on ${ev.best.n1} trades, then +$${ev.best.p2.toFixed(2)} on ${ev.best.n2} ($5 a trade, all costs, ${(c.length / 96).toFixed(1)} days)`});
+      test: `${ev.passing} of ${ev.of} dip rules made money in both halves. Trading the steadiest one: +$${ev.best.p1.toFixed(2)} on ${ev.best.n1} trades, then +$${ev.best.p2.toFixed(2)} on ${ev.best.n2} ($5 a trade, all costs, ${(c.length / 96).toFixed(1)} days)`});
     console.log('ADDED', x.symbol, JSON.stringify(r));
   } catch (e) { console.log(x.symbol, 'check failed:', e.message); }
+}
+// Demotion: drop a coin after 3 stop-outs in a row, or if its daily re-test fails (only when it isn't holding).
+for (const x of [...coins]) {
+  const key = x.mint.slice(0, 8);
+  let S = null; try { S = JSON.parse(fs.readFileSync(`${DIR}/${key}.json`, 'utf8')); } catch (e) {}
+  if (S?.pos) continue;
+  const last3 = (S?.closed || []).slice(0, 3);
+  let drop = last3.length === 3 && last3.every(t => /Stop/.test(t.why)) ? '3 stop-outs in a row' : null;
+  if (!drop && Date.now() - (x.testedAt || x.addedAt) > 24 * 3.6e6) {
+    try {
+      const d = await j(`${GT}/networks/solana/pools/${x.pool}/ohlcv/minute?aggregate=15&limit=1000&currency=usd&token=base`); await sleep(2500);
+      const c = (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl]) => ({t, o: +o, h: +h, l: +l, c: +cl})).sort((a, b) => a.t - b.t);
+      const ev = evaluate(c); x.testedAt = Date.now();
+      if (!ev.best) drop = 'daily re-test failed: ' + ev.why; else { x.rule = ev.best.r; }
+    } catch (e) { console.log(x.symbol, 're-test failed:', e.message); }
+  }
+  if (drop) {
+    coins.splice(coins.indexOf(x), 1);
+    checked[x.mint] = {at: Date.now(), pass: false, symbol: x.symbol, why: 'Removed from real money: ' + drop};
+    try { fs.unlinkSync(`${DIR}/${key}-config.json`); } catch (e) {}
+    console.log('REMOVED', x.symbol, drop);
+  }
 }
 fs.writeFileSync(DIR + '/coins.json', JSON.stringify(coins, null, 1));
 fs.writeFileSync(DIR + '/checked.json', JSON.stringify(checked));
