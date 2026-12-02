@@ -64,7 +64,7 @@ function coinList() {
 // ---- bounce watch list (owner, Dec 2: "more tickers"). bot/bounce-coins.json holds rug-checked coins. The server watches
 // all of them cheaply (price + chart lines) and only runs a full bot for the ones sitting near a support line, because
 // each running bot takes memory. A bot is retired again once it holds nothing and the price has moved well away. ----
-const MAX_BOUNCE = +(process.env.MAX_BOUNCE || 2);
+const MAX_BOUNCE = +(process.env.MAX_BOUNCE ?? 0); // memory: 9 bots + 2 bounce bots ran out of the 512MB plan (crashed 23:30, 23:40)
 const watch = {}; // mint -> {lines, at, pool, farSince}
 async function bounceWatch() {
   if (!started) return;
@@ -90,7 +90,11 @@ async function bounceWatch() {
     const {sup} = levelsAt(w.lines, p), off = sup ? (p / sup.v - 1) * 100 : -1;
     if (off >= 0 && off <= 10) { w.farSince = 0; continue; }
     w.farSince ||= now();
-    if (now() - w.farSince > 30 * 60e3) { fs.unlinkSync(`${dir}/${a.f}`); changed = true; say(`[bounce] ${a.cfg.coinName} moved away from support, stopped watching it closely`); }
+    if (now() - w.farSince > 30 * 60e3) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true; say(`[bounce] ${a.cfg.coinName} moved away from support, stopped watching it closely`); }
+  }
+  for (const a of active.slice(MAX_BOUNCE)) {
+    let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
+    if (!st.pos && fs.existsSync(`${dir}/${a.f}`)) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true; say(`[bounce] ${a.cfg.coinName}: over the limit of ${MAX_BOUNCE} running bounce bots, stopped`); }
   }
   let slots = MAX_BOUNCE - fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).length;
   const near = [];
@@ -136,7 +140,9 @@ async function priceLoop() {
 
 // ---- bots ----
 const bots = new Map(); // id -> {proc, cfgText, coin}
+const restarting = new Set();
 function startBot(c) {
+  const old = bots.get(c.id); if (old?.proc) { try { old.proc.terminate(); } catch (e) {} } // never two copies of one bot (it double-bought Jellykit at 23:22)
   const cfgText = fs.readFileSync(c.cfg, 'utf8'), mint = JSON.parse(cfgText).contract;
   mints.add(mint);
   const dir = branchDir(c.branch);
@@ -158,8 +164,9 @@ function reconcile() {
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
   for (const c of list) {
     const b = bots.get(c.id), text = fs.readFileSync(c.cfg, 'utf8');
+    if (restarting.has(c.id)) continue;
     if (!b) startBot(c);
-    else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); setTimeout(() => startBot(c), 3000); }
+    else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }
     else if (!b.proc) startBot(c);
   }
 }
