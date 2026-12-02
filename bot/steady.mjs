@@ -213,7 +213,7 @@ function noteHigh(price) {
   S.hi = S.hi || [];
   const last = S.hi[S.hi.length - 1];
   if (last && last[0] === b) last[1] = Math.max(last[1], price); else S.hi.push([b, price]);
-  S.hi = S.hi.filter(([t]) => t >= now() - 24 * 3.6e6);
+  S.hi = S.hi.filter(([t]) => t >= now() - 25 * 3.6e6); // 25h kept so the 24h-change check can see 24h ago
 }
 function high24() {
   const h = (S.hi || []).filter(([t]) => t >= now() - 24 * 3.6e6);
@@ -227,7 +227,7 @@ async function seedHistory() {
     const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/minute?aggregate=5&limit=300&currency=usd&token=base');
     const rows = d?.data?.attributes?.ohlcv_list || [];
     S.hi = S.hi || [];
-    for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 24 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
+    for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
     S.hist.sort((a, b) => a[0] - b[0]);
     S.hi.sort((a, b) => a[0] - b[0]);
     if (rows.length) { S.seeded = true; log('Loaded ' + rows.length + ' price candles. 24h high is $' + Math.max(...S.hi.map(x => x[1])).toPrecision(4)); }
@@ -286,6 +286,20 @@ function chartFlags(price) {
   if (price < top * 0.7) f.push('price is ' + Math.round((1 - price / top) * 100) + '% under its 20-min high');
   return f.length ? f : null;
 }
+// Price about 24h ago (from the 1-minute/5-minute high buckets). null if history is too short.
+function price24hAgo() {
+  const h = (S.hi || []).filter(([t]) => t <= now() - 23.75 * 3.6e6 && t >= now() - 24.5 * 3.6e6);
+  return h.length ? h[h.length - 1][1] : null;
+}
+// Latest confirmed 1-hour swing high: an hourly bar whose high beats the 2 bars on each side.
+function swingHigh1h() {
+  const bars = new Map();
+  for (const [t, v] of S.hi || []) { const k = Math.floor(t / 3.6e6); bars.set(k, Math.max(bars.get(k) || 0, v)); }
+  const ks = [...bars.keys()].sort((a, b) => a - b), cur = Math.floor(now() / 3.6e6);
+  const hs = ks.filter(k => k < cur).map(k => bars.get(k));
+  for (let i = hs.length - 3; i >= 2; i--) if (hs[i] > hs[i - 1] && hs[i] > hs[i - 2] && hs[i] > hs[i + 1] && hs[i] > hs[i + 2]) return hs[i];
+  return null;
+}
 function canBuy(price, info) {
   if (S.pos) return 'Already holding (never adds to a position)';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
@@ -304,10 +318,15 @@ function canBuy(price, info) {
   if (now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
   if (cfg.dipFromHighPct) {
     if (S.needRecover && !S.lastStopPrice && S.closed?.[0]?.exit) S.lastStopPrice = S.closed[0].exit;
-    if (S.needRecover && S.lastStopPrice) { // after a stop: don't buy the same falling knife again
+    if (cfg.rearmPct && S.needRecover && S.lastStopPrice) { // after a stop: don't buy the same falling knife again
       const back = S.lastStopPrice * (1 + cfg.rearmPct / 100);
       if (price < back) return 'After a stop loss: waiting for the price to climb back ' + cfg.rearmPct + '% (to $' + back.toPrecision(4) + ') before buying again';
       S.needRecover = false; log('Price recovered ' + cfg.rearmPct + '% from the stop. Buying is back on.');
+    }
+    if (cfg.require24hUp) {
+      const ago = price24hAgo();
+      if (!ago) return 'Collecting 24 hours of prices for the daily trend check';
+      if (price <= ago) return '1-day trend down (price under where it was 24h ago)';
     }
     if (cfg.requireUptrend1h) {
       const up = uptrend1h(price);
@@ -340,7 +359,7 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
   if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
-  if (ch >= cfg.takeProfitPct) return ['Take profit'];
+  if (p.tp ? price >= p.tp : ch >= cfg.takeProfitPct) return [p.tpWhy || 'Take profit'];
   if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
   // rising stop: once up trailStartPct, the stop follows trailPct under the highest price since buying
   if (cfg.trailStartPct && (p.peak / p.entry - 1) * 100 >= cfg.trailStartPct && (1 - price / p.peak) * 100 >= cfg.trailPct) return ['Rising stop (locked in gain)'];
@@ -393,6 +412,11 @@ async function step() {
     const limit = Math.min(S.buyAt || Infinity, px.coin * (1 + BUY_SLIP() / 100));
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin};
+    if (cfg.tpAtSwingHigh) { // sell at the last 1h swing high (resistance) if it comes before the % target
+      const sw = swingHigh1h(), tgt = r.entry * (1 + cfg.takeProfitPct / 100);
+      S.pos.tp = sw && sw > r.entry * 1.02 && sw < tgt ? sw : tgt;
+      S.pos.tpWhy = S.pos.tp === tgt ? 'Take profit' : 'Take profit at resistance (last 1h swing high)';
+    }
     S.day.buys++;
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
   } catch (e) { log('Buy skipped: ' + e.message); }

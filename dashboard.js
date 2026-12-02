@@ -65,8 +65,8 @@ async function load() {
 function plain(b, S) {
   const c = S.cfg || {};
   if (!c.dipFromHighPct) return '';
-  const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${px(S.buyAt)}.` : '');
-  const sell = `Sells at +${c.takeProfitPct}% profit, or cuts the loss at −${c.stopLossPct}%.` + (c.rugGuard ? ' Sells right away on rug warning signs (liquidity pulled, dev selling, big sell-off).' : '') + (c.rearmPct ? ` After a stop it waits for a ${c.rearmPct}% bounce before buying again.` : '');
+  const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.require24hUp ? ', only while it is higher than 24 hours ago' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${px(S.buyAt)}.` : '');
+  const sell = `Sells at +${c.takeProfitPct}% profit${c.tpAtSwingHigh ? ' (or sooner at the last 1-hour high, if that comes first)' : ''}, or cuts the loss at −${c.stopLossPct}%.` + (c.rugGuard ? ' Sells right away on rug warning signs (liquidity pulled, dev selling, big sell-off).' : '') + (c.rearmPct ? ` After a stop it waits for a ${c.rearmPct}% bounce before buying again.` : '');
   return `<div class="now"><b>When it buys:</b> ${esc(buy)}<br><b>When it sells:</b> ${esc(sell)}</div>`;
 }
 function card(b) {
@@ -74,7 +74,7 @@ function card(b) {
     let posHtml = '<div class="now">No open position.</div>';
     if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
     else if (p) {
-      const v = p.value ?? p.cost, trailing = c.trailStartPct && p.peak / p.entry - 1 >= c.trailStartPct / 100, stop = trailing ? p.peak * (1 - c.trailPct / 100) : c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
+      const v = p.value ?? p.cost, trailing = c.trailStartPct && p.peak / p.entry - 1 >= c.trailStartPct / 100, stop = trailing ? p.peak * (1 - c.trailPct / 100) : c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = p.tp ? p.tp : c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
       posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${px(p.entry)}</div><div><span>Price now</span>${px(S.price)}</div><div><span>Sells at (take profit)</span>${px(tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${px(stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
