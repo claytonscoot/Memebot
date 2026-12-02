@@ -236,6 +236,7 @@ function canBuy(price, info) {
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
   if (now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
   if (cfg.dipFromHighPct) {
+    if (S.needRecover && !S.lastStopPrice && S.closed?.[0]?.exit) S.lastStopPrice = S.closed[0].exit;
     if (S.needRecover && S.lastStopPrice) { // after a stop: don't buy the same falling knife again
       const back = S.lastStopPrice * (1 + cfg.rearmPct / 100);
       if (price < back) return 'After a stop loss: waiting for the price to climb back ' + cfg.rearmPct + '% (to $' + back.toPrecision(4) + ') before buying again';
