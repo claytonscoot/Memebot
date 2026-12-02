@@ -24,5 +24,8 @@
   "withdrawTo": "",
   "trailStartPct": 0,
   "trailPct": 20,
-  "_trailNote": "Dec 2 2026 test on 14 days of JOB (7 trades): every rising-stop version did worse than plain +30% take profit / -20% stop in at least one half (it sold winners on pullbacks before +30%). Rising stop is off (trailStartPct 0). Best total was +50% TP with a 20% trail after +20% (+$23.89), but it lost in the first half."
+  "_trailNote": "Dec 2 2026 test on 14 days of JOB (7 trades): every rising-stop version did worse than plain +30% take profit / -20% stop in at least one half (it sold winners on pullbacks before +30%). Rising stop is off (trailStartPct 0). Best total was +50% TP with a 20% trail after +20% (+$23.89), but it lost in the first half.",
+  "rugGuard": true,
+  "maxTop10Pct": 40,
+  "_rugNote": "rugGuard: before a buy, watch 20 min and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away."
 }

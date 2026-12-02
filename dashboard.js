@@ -5,6 +5,7 @@ const BOTS = [
   {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html', fresh: true},
   {key: 'job', name: 'JOB', src: 'job-data/job.json', page: 'steady.html?coin=job', fresh: true},
   {key: 'si', name: 'SI', src: 'si-data/si.json', page: 'steady.html?coin=si', fresh: true},
+  {key: 'lean', name: 'LEAN', src: 'lean-data/lean.json', page: 'steady.html?coin=lean', fresh: true},
   {key: 'jimmy', name: 'JIMMY', src: 'jimmy-data/jimmy.json', page: 'jimmy.html'},
   {key: 'scalper', name: 'Practice scalper', src: 'data/state.json', page: 'index.html'}
 ];

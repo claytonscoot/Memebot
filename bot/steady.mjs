@@ -67,7 +67,9 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
     if (!t) return null;
     const mc = num(t.mcap ?? t.fdv), up = num(t.usdPrice);
     return {symbol: t.symbol, liq: num(t.liquidity), mcap: mc, supply: mc && up ? mc / up : null, holders: num(t.holderCount), decimals: num(t.decimals),
-      mintOff: t.audit?.mintAuthorityDisabled, freezeOff: t.audit?.freezeAuthorityDisabled};
+      mintOff: t.audit?.mintAuthorityDisabled, freezeOff: t.audit?.freezeAuthorityDisabled,
+      top10: num(t.audit?.topHoldersPercentage), devPct: num(t.audit?.devBalancePercentage), sus: t.audit?.isSus === true,
+      organic: t.organicScoreLabel || null, buy5m: num(t.stats5m?.buyVolume), sell5m: num(t.stats5m?.sellVolume)};
   }
 };
 
@@ -238,11 +240,50 @@ function uptrend1h(price) {
 }
 const mcapOf = (price, info) => info?.supply ? price * info.supply : null;
 const k = v => '$' + Math.round(v / 1000) + 'K';
+
+// ---------- rug-pull guard (cfg.rugGuard) ----------
+// Watches the coin's own on-chain stats from Jupiter every 15-30 seconds and keeps the last 2 hours.
+// A check is skipped only when Jupiter doesn't report that number.
+function noteRug(info) {
+  if (!info) return;
+  S.rug = (S.rug || []).filter(r => r[0] >= now() - 2 * 3.6e6);
+  S.rug.push([now(), info.liq ?? null, info.holders ?? null, info.top10 ?? null, info.devPct ?? null]);
+}
+const rugAt = mins => { const t = now() - mins * 60e3; return (S.rug || []).filter(r => r[0] >= t); };
+const maxOf = (rows, i) => Math.max(...rows.map(r => r[i]).filter(Number.isFinite));
+const minOf = (rows, i) => Math.min(...rows.map(r => r[i]).filter(Number.isFinite));
+function rugFlags(info, holding) {
+  if (!cfg.rugGuard || !info) return null;
+  const f = [], h1 = rugAt(60), m10 = rugAt(10);
+  if (info.mintOff === false) f.push('mint authority is on (more coins can be printed)');
+  if (info.freezeOff === false) f.push('freeze authority is on');
+  if (info.sus) f.push('Jupiter marks the coin as suspicious');
+  if (!holding && String(info.organic || '').toLowerCase() === 'low') f.push('mostly bot trading');
+  const liqHi = maxOf(holding ? rugAt(holding) : h1, 1), liqHi10 = maxOf(m10, 1);
+  if (Number.isFinite(info.liq) && Number.isFinite(liqHi) && info.liq < liqHi * (1 - (cfg.rugLiqDropPct ?? 30) / 100)) f.push('liquidity pulled ' + Math.round((1 - info.liq / liqHi) * 100) + '%');
+  else if (Number.isFinite(info.liq) && Number.isFinite(liqHi10) && info.liq < liqHi10 * 0.8) f.push('liquidity fell ' + Math.round((1 - info.liq / liqHi10) * 100) + '% in 10 min');
+  if (!holding && Number.isFinite(info.top10) && info.top10 > (cfg.maxTop10Pct ?? 40)) f.push('top 10 wallets hold ' + Math.round(info.top10) + '%');
+  const t10lo = minOf(h1, 3);
+  if (Number.isFinite(info.top10) && Number.isFinite(t10lo) && info.top10 - t10lo >= 8) f.push('big wallets piling up (+' + Math.round(info.top10 - t10lo) + ' pts of supply in 1h)');
+  const devHi = maxOf(h1, 4);
+  if (Number.isFinite(info.devPct) && Number.isFinite(devHi) && devHi - info.devPct >= 1) f.push('dev wallet selling (' + devHi.toFixed(1) + '% → ' + info.devPct.toFixed(1) + '%)');
+  const hLo = minOf(h1, 2), hHi = maxOf(h1, 2);
+  if (Number.isFinite(info.holders) && Number.isFinite(hLo) && hLo > 0 && info.holders > hLo * 1.5 && !holding) f.push('holders jumped ' + Math.round((info.holders / hLo - 1) * 100) + '% in 1h (possible fake wallets)');
+  if (Number.isFinite(info.holders) && Number.isFinite(hHi) && info.holders < hHi * 0.9) f.push('holders dropped ' + Math.round((1 - info.holders / hHi) * 100) + '% in 1h');
+  if (Number.isFinite(info.sell5m) && Number.isFinite(info.buy5m) && info.sell5m > 1000 && info.sell5m > (holding ? 5 : 3) * Math.max(info.buy5m, 1)) f.push('heavy selling (5-min sells ' + (info.sell5m / Math.max(info.buy5m, 1)).toFixed(1) + 'x buys)');
+  return f.length ? f : null;
+}
 function canBuy(price, info) {
   if (S.pos) return 'Already holding (never adds to a position)';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
+  if (cfg.rugGuard) {
+    if (rugAt(60).length < 3 || (S.rug[0][0] > now() - 20 * 60e3)) return 'Rug check: watching the coin for 20 minutes before the first buy';
+    const red = rugFlags(info, 0);
+    if (red) { S.rugBlockedAt = now(); return 'Rug check failed: ' + red.join('; '); }
+    if (now() - (S.rugBlockedAt || 0) < 60 * 60e3) return 'Rug check: waiting an hour after the last red flag';
+  }
   if (S.totalPnl <= -cfg.totalLossLimit) return 'Total loss limit hit (' + usd(cfg.totalLossLimit, 0) + '). Bot stopped buying';
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
@@ -283,6 +324,8 @@ function exitReason(p, price, prev, info) {
   p.peak = Math.max(p.peak, price);
   if (prev && price / prev - 1 <= -0.4) return ['Crashed ' + Math.round((1 - price / prev) * 100) + '% in 15 seconds (rug?)', true];
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
+  const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
+  if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
   if (ch >= cfg.takeProfitPct) return ['Take profit'];
   if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
   // rising stop: once up trailStartPct, the stop follows trailPct under the highest price since buying
@@ -295,7 +338,8 @@ function exitReason(p, price, prev, info) {
 let info = S.info || null, infoAt = 0;
 async function step() {
   if (dayKey(now()) !== S.day.key) S.day = {key: dayKey(now()), pnl: 0, buys: 0};
-  if (now() - infoAt > 5 * 60e3) { try { info = await market.info(); infoAt = now(); S.info = info; } catch (e) { log('Couldn\'t refresh coin info: ' + e.message); } }
+  const infoEvery = cfg.rugGuard ? (S.pos ? 15e3 : 30e3) : 5 * 60e3;
+  if (now() - infoAt >= infoEvery) { try { info = await market.info(); infoAt = now(); S.info = info; noteRug(info); } catch (e) { log('Couldn\'t refresh coin info: ' + e.message); if (cfg.rugGuard && S.pos && now() - infoAt > 2 * 60e3) log('Rug check: no fresh coin data for 2 min while holding'); } }
   const px = await market.prices();
   if (!px.coin || !px.sol) throw new Error('No price from Jupiter');
   const prev = S.hist.length ? S.hist[S.hist.length - 1][1] : null;
@@ -315,7 +359,7 @@ async function step() {
         S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
         S.closed = S.closed.slice(0, 500);
         S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now();
-        if (/Stop|Crash|Freeze/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
+        if (/Stop|Crash|Freeze|Rug/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
         S.pos = null; S.lastExitAt = now();
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
       } catch (e) { log('Sell failed, will retry: ' + e.message); }

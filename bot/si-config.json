@@ -23,5 +23,8 @@
   "withdrawTo": "",
   "trailStartPct": 0,
   "trailPct": 20,
-  "paperOnly": true
+  "paperOnly": true,
+  "rugGuard": true,
+  "maxTop10Pct": 40,
+  "_rugNote": "rugGuard: before a buy, watch 20 min and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away."
 }
