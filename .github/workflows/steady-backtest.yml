@@ -23,7 +23,7 @@ jobs:
         env:
           QUERY: steady
           PRICE_HINT: "0.000143"
-      - name: Wide scan: more coins, three strategies
+      - name: Wide scan of more coins and three strategies
         run: |
           git fetch --depth 1 origin steady-results
           git show FETCH_HEAD:scan.json > out/scan.json
