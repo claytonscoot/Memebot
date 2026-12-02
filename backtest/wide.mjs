@@ -79,11 +79,14 @@ const RULES = [];
 for (const dip of [0.2, 0.3, 0.4, 0.5]) for (const tp of [0.15, 0.3, 0.5]) for (const sl of [0.15, 0.25]) RULES.push({kind: 'dip', dip, tp, sl});
 for (const K of [3, 5, 10]) for (const trail of [0.15, 0.25]) for (const tp of [0, 0.3]) RULES.push({kind: 'volup', K, trail, tp});
 for (const K of [5, 10]) for (const drop of [0.05, 0.1]) for (const tp of [0.15, 0.3]) RULES.push({kind: 'climax', K, drop, tp, sl: 0.15});
-for (const r of [...RULES]) for (const mh of [24, 72]) RULES.push({...r, mh});
+for (const r of [...RULES]) for (const mh of [4, 24, 72]) RULES.push({...r, mh});
+// quick scalps: in and out within 20 minutes, fixed small target and stop
+for (const K of [3, 5, 10]) for (const tp of [0.05, 0.1, 0.2]) for (const sl of [0.05, 0.1]) RULES.push({kind: 'volup', K, tp, sl, mh: 4, fixed: true});
+for (const dip of [0.1, 0.15, 0.2]) for (const tp of [0.05, 0.1]) for (const sl of [0.05, 0.1]) RULES.push({kind: 'dip', dip, tp, sl, mh: 4, win: 12});
 const label0 = r => r.kind === 'dip' ? `limit buy ${r.dip * 100}% below the 24h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%`
   : r.kind === 'volup' ? `volume spike ${r.K}× normal on a green candle, trailing stop ${r.trail * 100}%` + (r.tp ? `, sell +${r.tp * 100}%` : '')
   : `panic-sell candle (down ${r.drop * 100}%+ on ${r.K}× volume), buy the bounce, sell +${r.tp * 100}%, stop −${r.sl * 100}%`;
-const label = r => label0(r) + (r.mh ? `, sell anyway after ${r.mh / 12}h` : '');
+const label = r => (r.fixed ? `volume spike ${r.K}× normal on a green candle, sell +${r.tp * 100}%, stop −${r.sl * 100}%` : r.win ? `limit buy ${r.dip * 100}% below the 1h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%` : label0(r)) + (r.mh ? `, sell anyway after ${r.mh < 12 ? r.mh * 5 + " min" : r.mh / 12 + "h"}` : "");
 function run(c, r, from, to, liq, fee) {
   const SIDE = fee + 0.003 + SIZE / (Math.max(liq || 0, 5000) / 2 + SIZE);
   let pos = null, wait = 0; const tr = [], days = {};
@@ -100,13 +103,13 @@ function run(c, r, from, to, liq, fee) {
         if (!pos) wait = i + 6;
       } else if (i >= wait) {
         if (r.kind === 'dip') {
-          let hi = 0; for (let k = i - DAY; k < i; k++) hi = Math.max(hi, c[k].h);
+          let hi = 0; for (let k = i - (r.win || DAY); k < i; k++) hi = Math.max(hi, c[k].h);
           const lim = hi * (1 - r.dip);
           if (x.l <= lim) { const e = Math.min(lim, x.o); pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i}; }
         } else {
           const p = c[i - 1], avg = vsum / vwin;
           const spike = avg > 0 && (p.v || 0) > r.K * avg;
-          if (r.kind === 'volup' && spike && p.c > p.o * 1.03) { const e = x.o; pos = {entry: e, peak: e, trail: r.trail, hard: e * (1 - r.trail), tp: r.tp ? e * (1 + r.tp) : Infinity, at: i}; }
+          if (r.kind === 'volup' && spike && p.c > p.o * 1.03) { const e = x.o; pos = r.fixed ? {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i} : {entry: e, peak: e, trail: r.trail, hard: e * (1 - r.trail), tp: r.tp ? e * (1 + r.tp) : Infinity, at: i}; }
           if (r.kind === 'climax' && spike && p.c < p.o * (1 - r.drop)) { const e = x.o; pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i}; }
         }
       }
