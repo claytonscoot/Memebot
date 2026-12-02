@@ -35,8 +35,12 @@ async function get(b) {
   try { const r = await fetch(RAW + b.src + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return null; return await r.json(); } catch (e) { return null; }
 }
 async function load() {
-  const data = await Promise.all(BOTS.map(get));
-  const bots = BOTS.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
+  // auto-added coins (from the screener, after passing their own backtest)
+  let auto = [];
+  try { const r = await fetch(RAW + 'auto-data/coins.json?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) auto = await r.json(); } catch (e) {}
+  const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})));
+  const data = await Promise.all(LIST.map(get));
+  const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');
   // shared wallet: newest SOL reading + every live open position
   // whole-wallet value measured in one go by whichever bot checked most recently (SOL + every coin held)
@@ -85,7 +89,7 @@ function card(b) {
     const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.pullbackPct ? `Buys ${c.pullbackPct}%+ pullbacks · half off at +${c.partialTpPct}% · runner rides · stop −${c.stopLossPct}% · ${usd(c.buySize,0)} a buy` : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
     return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
       <div class="note" style="margin:0">${esc(rule)}</div>
-      ${plain(b, S)}
+      ${plain(b, S)}${b.test ? '<div class="now">Why it was added: ' + esc(b.test) + '</div>' : ''}
       <div class="kv"><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
       ${posHtml}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>

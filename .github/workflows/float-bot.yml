@@ -1,6 +1,6 @@
-name: FLOAT bot (practice)
+name: FLOAT bot
 
-# FLOAT dip bot: practice only for now ($12 a buy planned, config bot/float-config.json), same engine as STEADY and JOB.
+# FLOAT dip bot: real money ($12 a buy, config bot/float-config.json), same engine as STEADY and JOB.
 
 on:
   schedule:

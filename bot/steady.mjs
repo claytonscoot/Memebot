@@ -440,7 +440,7 @@ async function step() {
   const why = canBuy(px.coin, info);
   S.waiting = why || 'Buying';
   if (why) return;
-  const bal = await T.balanceUsd(px.sol);
+  const bal = Math.max(0, (await T.balanceUsd(px.sol)) - (cfg.reserveUsd || 0)); // reserveUsd: always leave this much in the wallet
   const room = Math.min(HARD_CAP_USD, cfg.budget + Math.min(0, S.totalPnl)); // never put more than the budget (minus losses) to work
   const spend = Math.min(cfg.buySize, bal, room);
   if (spend < 3) { S.waiting = 'Not enough money left for a buy'; return; }

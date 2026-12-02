@@ -1,6 +1,6 @@
-name: STANK bot (practice)
+name: STANK bot
 
-# STANK dip bot: practice only for now ($12 a buy planned, config bot/stank-config.json), same engine as STEADY and JOB.
+# STANK dip bot: real money ($12 a buy, config bot/stank-config.json), same engine as STEADY and JOB.
 
 on:
   schedule:

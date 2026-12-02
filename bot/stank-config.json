@@ -1,5 +1,5 @@
 {
-  "_note": "Rules for the SI dip bot (engine bot/steady.mjs). PRACTICE ONLY (paperOnly) until the owner says yes to real money; planned size $12 a buy.",
+  "_note": "Rules for the SI dip bot (engine bot/steady.mjs). REAL MONEY: $12 a buy (owner said yes Dec 2 2026 20:49 UTC).",
   "_history": "Dec 2 2026 second wide scan (31 safe coins, ~10.4 days each): 34 days old, 4,288 holders, $73K liquidity. 20% under the 24h high, +50%, -15%, 1h wait: +$3.22/7 trades then +$3.51/8 at $5. 10 of 24 dip rules passed both halves. Picked per coin, so not proven.",
   "coinName": "STANK",
   "contract": "5wsjHxT5nW5jQuVupXUNnYszF3WoWCfGGk9LMcsCJzY8",
@@ -25,6 +25,5 @@
   "trailPct": 20,
   "rugGuard": true,
   "maxTop10Pct": 40,
-  "_rugNote": "rugGuard: before a buy, look back over the last 20 min of chart and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away.",
-  "paperOnly": true
+  "_rugNote": "rugGuard: before a buy, look back over the last 20 min of chart and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away."
 }
