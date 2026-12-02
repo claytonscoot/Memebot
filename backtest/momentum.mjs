@@ -1,0 +1,75 @@
+// Momentum backtest on the safety-screened coins from scan.json. Read-only, no trades.
+// Entry: price up ENTRY_MIN..ENTRY_MAX over the last hour and the last 5-min candle closed green.
+// Exit: trailing stop TRAIL below the highest price since entry (also the initial stop). No time limit.
+// Costs: Jupiter API route, ~0.3% slippage per side, $0.02 network per side. Fills at next candle open.
+import fs from 'node:fs';
+const GT = 'https://api.geckoterminal.com/api/v2';
+const [, , SCAN = 'scan.json', OUT = 'momentum.json'] = process.argv;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function j(url, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    try { const r = await fetch(url); if (r.status === 429) { await sleep(8000); continue; } if (!r.ok) throw new Error(r.status); return await r.json(); }
+    catch (e) { if (i === tries - 1) throw e; await sleep(2000); }
+  }
+  throw new Error('rate limited');
+}
+const coins = JSON.parse(fs.readFileSync(SCAN, 'utf8')).coins;
+const SIZE = 20, SIDE = 0.003, NET = 0.02, HOUR = 12;
+const RULES = [];
+for (const [lo, hi] of [[0.05, 0.15], [0.05, 0.10], [0.10, 0.20], [0.15, 0.30]]) for (const trail of [0.1, 0.15, 0.2, 0.25]) for (const tp of [0, 0.3]) RULES.push({lo, hi, trail, tp});
+const label = r => `enter after +${r.lo * 100}–${r.hi * 100}% in 1h, trail ${r.trail * 100}%` + (r.tp ? `, take profit +${r.tp * 100}%` : ', no take profit');
+function run(c, r, from, to) {
+  let pos = null, wait = 0; const tr = [];
+  for (let i = Math.max(from, HOUR + 1); i < to; i++) {
+    const x = c[i];
+    if (pos) {
+      pos.peak = Math.max(pos.peak, x.h);
+      const stop = pos.peak * (1 - r.trail), tp = r.tp ? pos.entry * (1 + r.tp) : Infinity;
+      let exit = 0;
+      if (x.l <= stop) exit = Math.min(stop, x.o) * 0.99; // stops slip 1% more
+      else if (x.h >= tp) exit = Math.max(tp, x.o);
+      if (exit) { tr.push(SIZE * (1 - SIDE) / pos.entry * exit * (1 - SIDE) - SIZE - 2 * NET); pos = null; wait = i + 6; }
+      continue;
+    }
+    if (i < wait) continue;
+    const prev = c[i - 1], ch = prev.c / c[i - 1 - HOUR].c - 1;
+    if (ch >= r.lo && ch <= r.hi && prev.c > prev.o) pos = {entry: x.o, peak: x.o};
+  }
+  if (pos) tr.push(SIZE * (1 - SIDE) / pos.entry * c[to - 1].c * (1 - SIDE) - SIZE - 2 * NET);
+  let eq = 0, peak = 0, dd = 0; for (const t of tr) { eq += t; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq); }
+  return {pnl: tr.reduce((a, b) => a + b, 0), n: tr.length, w: tr.filter(t => t > 0).length, worst: Math.min(0, ...tr), dd};
+}
+const data = [];
+for (const k of coins) {
+  try {
+    const p = await j(`${GT}/networks/solana/tokens/${k.mint}/pools?page=1`); await sleep(2200);
+    const addr = p.data?.[0]?.attributes?.address; if (!addr) continue;
+    let raw = [], before = null;
+    for (let pg = 0; pg < 3; pg++) {
+      const d = await j(`${GT}/networks/solana/pools/${addr}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=base` + (before ? `&before_timestamp=${before}` : ''));
+      const l = d.data?.attributes?.ohlcv_list || []; if (!l.length) break; raw.push(...l); before = l.at(-1)[0]; await sleep(2200); if (l.length < 1000) break;
+    }
+    const c = [...new Map(raw.map(x => [x[0], x])).values()].sort((a, b) => a[0] - b[0]).map(([t, o, h, l, cl]) => ({t, o, h, l, c: cl}));
+    if (c.length > 600) { data.push({symbol: k.symbol, mint: k.mint, c}); console.log('got', k.symbol, c.length); }
+  } catch (e) { console.log('fail', k.symbol, e.message); }
+}
+// per rule: pooled across all coins, first half (pick) vs second half (test)
+const res = RULES.map(r => {
+  let a = {pnl: 0, n: 0, w: 0}, b = {pnl: 0, n: 0, w: 0}, worst = 0, maxDD = 0, losingCoins = 0;
+  const per = [];
+  for (const d of data) {
+    const h = Math.floor(d.c.length / 2), x = run(d.c, r, 0, h), y = run(d.c, r, h, d.c.length);
+    for (const k of ['pnl', 'n', 'w']) { a[k] += x[k]; b[k] += y[k]; }
+    const all = run(d.c, r, 0, d.c.length); worst = Math.min(worst, all.worst); maxDD = Math.max(maxDD, all.dd); if (all.pnl < 0) losingCoins++;
+    per.push({symbol: d.symbol, first: +x.pnl.toFixed(2), second: +y.pnl.toFixed(2), trades: x.n + y.n});
+  }
+  return {rule: label(r), worstTrade: +worst.toFixed(2), worstCoinDrawdown: +maxDD.toFixed(2), losingCoins, first: {pnl: +a.pnl.toFixed(2), trades: a.n, wins: a.w}, second: {pnl: +b.pnl.toFixed(2), trades: b.n, wins: b.w}, per};
+});
+// rank: positive in both halves first, then smallest drawdown, then total
+const both = r => r.first.pnl > 0 && r.second.pnl > 0;
+res.sort((x, y) => (both(y) - both(x)) || (x.worstCoinDrawdown - y.worstCoinDrawdown) || ((y.first.pnl + y.second.pnl) - (x.first.pnl + x.second.pnl)));
+const pick = [...res].sort((x, y) => y.first.pnl - x.first.pnl)[0];
+const out = {at: new Date().toISOString(), coins: data.map(d => d.symbol), days: data.map(d => +(d.c.length / 288).toFixed(1)), size: SIZE, results: res,
+  pickedOnFirstHalf: pick.rule, itsSecondHalf: pick.second, positiveBothHalves: res.filter(r => r.first.pnl > 0 && r.second.pnl > 0).map(r => r.rule)};
+fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
+console.log(JSON.stringify(res.slice(0, 8).map(r => [r.rule, r.first, r.second, r.worstCoinDrawdown])));

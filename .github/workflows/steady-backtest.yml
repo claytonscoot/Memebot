@@ -19,18 +19,21 @@ jobs:
           git config user.email "paper-bot@users.noreply.github.com"
           git worktree add --orphan -b steady-results out
       - name: Run backtest
-        run: node backtest/steady.mjs out/results.json
-        continue-on-error: true
+        run: echo skip steady rerun
         env:
           QUERY: steady
           PRICE_HINT: "0.000143"
-      - name: Scan other coins
-        run: node backtest/scan.mjs out/scan.json
+      - name: Momentum test on screened coins
+        run: |
+          git fetch --depth 1 origin steady-results
+          git show FETCH_HEAD:scan.json > out/scan.json
+          git show FETCH_HEAD:results.json > out/results.json
+          node backtest/momentum.mjs out/scan.json out/momentum.json
         timeout-minutes: 22
         continue-on-error: true
       - name: Save results
         run: |
           cd out
-          git add results.json scan.json || git add results.json
+          git add results.json scan.json momentum.json
           git commit -qm "Steady backtest results"
           git push -f origin steady-results
