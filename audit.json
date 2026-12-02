@@ -1,0 +1,298 @@
+{
+ "at": 1796250410221,
+ "wallet": "8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra",
+ "solNow": 1.060092466,
+ "solPriceNow": 71.63,
+ "deposits": [
+  {
+   "sig": "22WEzFXw8cCGKutY7uXYXSWu2QBji8RsAeijweGAFaDqNdL6gGrUd7io9eHfp3wQ8mTDbvchfTKHny5ZxCV5PFex",
+   "at": 1796238566000,
+   "err": false,
+   "dSol": 0.277883826,
+   "fee": 0,
+   "kind": "deposit",
+   "tokChanges": {},
+   "created": 0,
+   "closed": 0,
+   "solPrice": 72.38
+  },
+  {
+   "sig": "2AUSTLrXmAgcp2Z8gWKEdTf3iSokAAdHGQBzX9nWGKqiPdw13eC61TsDcKh5Cf52EFkT4XFR94TPMPt1k9Bq2ebv",
+   "at": 1796243791000,
+   "err": false,
+   "dSol": 0.894619163,
+   "fee": 0,
+   "kind": "deposit",
+   "tokChanges": {},
+   "created": 0,
+   "closed": 0,
+   "solPrice": 72.72
+  }
+ ],
+ "fees": 0.000163667,
+ "nTx": 15,
+ "failedTx": 0,
+ "swaps": 13,
+ "others": [],
+ "accounts": [
+  {
+   "acct": "8zcGDw4qNw4YhPaJ7C7MtSjCDnut3uRwfB3YoVa5pbAc",
+   "mint": "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4",
+   "ui": 113.587934,
+   "lamports": 0.00148844,
+   "usd": 6.104520713744957
+  },
+  {
+   "acct": "FNZ1vjZ5uuMRFZ43PQ2Nbed1HE65Uh8i7skqiNRiitb8",
+   "mint": "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT",
+   "ui": 0,
+   "lamports": 0.00148844,
+   "usd": 0
+  },
+  {
+   "acct": "GFtXX6FykxjCMj8CmDg1RzPn5rYnqjF4RKdZwVSSMRVD",
+   "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+   "ui": 0,
+   "lamports": 0.00148844,
+   "usd": 0
+  },
+  {
+   "acct": "HWNX8VrkGk9mAPZtW2jPoebsnvRL8JSfVf8oMzqBc7Bn",
+   "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+   "ui": 0,
+   "lamports": 0.00148844,
+   "usd": 0
+  },
+  {
+   "acct": "BteCyxwHsxj4Kv7L3heARQMpDxXffaSHKPXDnS4ACmZx",
+   "mint": "Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x",
+   "ui": 0,
+   "lamports": 0.00155956,
+   "usd": 0
+  },
+  {
+   "acct": "CNG71da7C274QQskvr2pbusSe9Ep9QpMDkARCvmYj5SU",
+   "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+   "ui": 0,
+   "lamports": 0.00155956,
+   "usd": 0
+  },
+  {
+   "acct": "Dh1eV3G8e4n97v5sRojJRKM6vQMeyCqEsaFaYPcoRGKD",
+   "mint": "As3rxG4S3zAfWiKfxdJmZNP2YERkif94yio9MZ7Jpump",
+   "ui": 0,
+   "lamports": 0.00151384,
+   "usd": 0
+  },
+  {
+   "acct": "EmWuSopMtGfrTAqiQKLpfJ7bs7yBfU6Bw67u12NknpCn",
+   "mint": "DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP",
+   "ui": 0,
+   "lamports": 0.0015748,
+   "usd": 0
+  }
+ ],
+ "rentLocked": 0.01216152,
+ "txs": [
+  {
+   "sig": "22WEzFXw8cCGKutY7uXYXSWu2QBji8RsAeijweGAFaDqNdL6gGrUd7io9eHfp3wQ8mTDbvchfTKHny5ZxCV5PFex",
+   "at": 1796238566000,
+   "err": false,
+   "dSol": 0.277883826,
+   "fee": 0,
+   "kind": "deposit",
+   "tokChanges": {},
+   "created": 0,
+   "closed": 0,
+   "solPrice": 72.38
+  },
+  {
+   "sig": "2bX2KpbCj6sUKnwKPRECM2HrRZPAdiqGApVF1MPqvzgPvkDxPc9ggd4t7kU89pWkv6WFz8WzinmaLv77E2JDydhB",
+   "at": 1796238574000,
+   "err": false,
+   "dSol": -0.139903485,
+   "fee": 0.000005047,
+   "kind": "swap",
+   "tokChanges": {
+    "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT": 70612.426166
+   },
+   "created": 4,
+   "closed": 1
+  },
+  {
+   "sig": "3zz51yhujjVHNSo4KkDpwSVrnY7UP1yVGKM7u8qLod4PAHDuF1cXfoKrFThHVXbmDkYGd4scwPdaxXvvx4cniZYg",
+   "at": 1796238805000,
+   "err": false,
+   "dSol": 0.11480864,
+   "fee": 0.000005752,
+   "kind": "swap",
+   "tokChanges": {
+    "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT": -70612.426166
+   },
+   "created": 2,
+   "closed": 1
+  },
+  {
+   "sig": "3FAXuELvr1YawC4bQrHHAGWTRAdCbp1USEwUVjBWmozi3RHo96KY3G7ocNttehM9Bqfmix46GrrwoW4EXTsSVnTS",
+   "at": 1796243320000,
+   "err": false,
+   "dSol": -0.056559852,
+   "fee": 0.000007074,
+   "kind": "swap",
+   "tokChanges": {
+    "DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP": 252.274782
+   },
+   "created": 4,
+   "closed": 1
+  },
+  {
+   "sig": "2YDYYMbi3S7CKQTbsNg4KsuvpDYD3uWNPVvMVDH8BZ8UibJnGYtFs8h8ENyu8XgFpURAKckK3mkpReodmU9KXJYD",
+   "at": 1796243714000,
+   "err": false,
+   "dSol": -0.055084134,
+   "fee": 0.0000058,
+   "kind": "swap",
+   "tokChanges": {
+    "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT": 32884.177359
+   },
+   "created": 2,
+   "closed": 1
+  },
+  {
+   "sig": "2AUSTLrXmAgcp2Z8gWKEdTf3iSokAAdHGQBzX9nWGKqiPdw13eC61TsDcKh5Cf52EFkT4XFR94TPMPt1k9Bq2ebv",
+   "at": 1796243791000,
+   "err": false,
+   "dSol": 0.894619163,
+   "fee": 0,
+   "kind": "deposit",
+   "tokChanges": {},
+   "created": 0,
+   "closed": 0,
+   "solPrice": 72.72
+  },
+  {
+   "sig": "53Tj1SyMYPqDHsqzH9rxCerJDGyJUPLYY8UthYa6i2MBtMDc9UgL3W8ezX7ehUjoq1dq8sV2wmHh5KRyEttHMhcz",
+   "at": 1796243899000,
+   "err": false,
+   "dSol": 0.063392551,
+   "fee": 0.000014118,
+   "kind": "swap",
+   "tokChanges": {
+    "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh": 0,
+    "DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP": -252.274782,
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 0
+   },
+   "created": 6,
+   "closed": 1
+  },
+  {
+   "sig": "2r5FvghMS7g9aN3ZV2uKcnHRtQu87MxYw7t4anvkWWtTiWicZQWyNbamLDytahxJ9Y1YXNw9uCPrV1g3niqs6Jm6",
+   "at": 1796245612000,
+   "err": false,
+   "dSol": 0.045555184,
+   "fee": 0.000006028,
+   "kind": "swap",
+   "tokChanges": {
+    "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT": -32884.177359
+   },
+   "created": 2,
+   "closed": 1
+  },
+  {
+   "sig": "3aigmvx2sqXQ4fEj6U685EU1S8L4i6uQECNZf8vC9j621Lz321U877eJncBk2E9yXDtoMnc4AaGn5mKovh96DW2D",
+   "at": 1796245905000,
+   "err": false,
+   "dSol": -0.07064679,
+   "fee": 0.000006411,
+   "kind": "swap",
+   "tokChanges": {
+    "As3rxG4S3zAfWiKfxdJmZNP2YERkif94yio9MZ7Jpump": 8355.978555
+   },
+   "created": 4,
+   "closed": 1
+  },
+  {
+   "sig": "cmoNdJSWpNJMfCvDwoiVRKQ4uTEvCWhLjX2KtQJvWTiud7Gb1H4gbd1U67DF1AxwW9gHCTTPmag3tK3p6SvEgX3",
+   "at": 1796246338000,
+   "err": false,
+   "dSol": -0.070748567,
+   "fee": 0.000013225,
+   "kind": "swap",
+   "tokChanges": {
+    "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4": 93.931287,
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 0
+   },
+   "created": 4,
+   "closed": 1
+  },
+  {
+   "sig": "37mUe6kwzF2GLAPu879xPG57ZhbnnPWEdByRsBXbWJapCacyD33oucD8LkAbB5VwPZVGzjZfQsmTPAPCzAXDvVaH",
+   "at": 1796246589000,
+   "err": false,
+   "dSol": 0.070499773,
+   "fee": 0.000005441,
+   "kind": "swap",
+   "tokChanges": {
+    "As3rxG4S3zAfWiKfxdJmZNP2YERkif94yio9MZ7Jpump": -8355.978555
+   },
+   "created": 2,
+   "closed": 1
+  },
+  {
+   "sig": "4gewRfof95vssKYREK2FsKnyUJjzUYaxLcawr4Gmd7ZC5r1j3c3jfUo7mDjhwvLjJSfKqDNBRLxiRjbNLuaq3dsm",
+   "at": 1796247602000,
+   "err": false,
+   "dSol": 0.036240375,
+   "fee": 0.000013168,
+   "kind": "swap",
+   "tokChanges": {
+    "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4": -46.965643,
+    "Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x": 0,
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 0
+   },
+   "created": 4,
+   "closed": 1
+  },
+  {
+   "sig": "2sKCCHH1C9xi28hedtARfrJn8PQJ5nzabCBSmg7VZYDp8i6apQgRPqPbSL6M5ZPvYD9qd3xGNSxbMqyLXjFYXwer",
+   "at": 1796247957000,
+   "err": false,
+   "dSol": 0.035391275,
+   "fee": 0.000015553,
+   "kind": "swap",
+   "tokChanges": {
+    "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4": -46.965644
+   },
+   "created": 2,
+   "closed": 1
+  },
+  {
+   "sig": "5DEFWUkhBcjnW6koYTA9e4GadoawTRfdATD4Heww3jcwL2zbJMzBNgWvxPkoKPtya4d4dmdyRTGFWTsFmYEVQXRe",
+   "at": 1796250190000,
+   "err": false,
+   "dSol": -0.041875988,
+   "fee": 0.000005063,
+   "kind": "swap",
+   "tokChanges": {
+    "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4": 58.024037
+   },
+   "created": 2,
+   "closed": 1
+  },
+  {
+   "sig": "5am7f6VcqX8FmUqnotmVn94YhPk3XfpwDN7NhJP7BBNviqaRyT63TJveC8o34qqFyjMUK4mzox4P4zws6JwB9XQv",
+   "at": 1796250313000,
+   "err": false,
+   "dSol": -0.043479505,
+   "fee": 0.000060987,
+   "kind": "swap",
+   "tokChanges": {
+    "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4": 55.563897000000004,
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": 0,
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": 0
+   },
+   "created": 4,
+   "closed": 1
+  }
+ ]
+}
