@@ -1,1 +1,12 @@
-[]
+[
+ {
+  "mint": "As3rxG4S3zAfWiKfxdJmZNP2YERkif94yio9MZ7Jpump",
+  "symbol": "Jellykit",
+  "name": "Jellykit",
+  "pool": "",
+  "ageHours": 14,
+  "addedAt": 1796245233852,
+  "kind": "new",
+  "test": "Brand-new coin (14 hours old): too new to backtest, so it uses the new-coin pullback rule. It passed every safety check (5193 holders, $93K liquidity, top 10 hold 15%, mint and freeze off, no copycat)"
+ }
+]
