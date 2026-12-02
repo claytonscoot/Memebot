@@ -132,7 +132,7 @@ http.createServer((req, res) => {
     res.writeHead(200, hdr); return res.end(JSON.stringify(stateFiles()));
   }
   res.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'});
-  res.end(JSON.stringify({ok: true, started, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
+  res.end(JSON.stringify({ok: true, started, walletOk, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
     bots: [...bots.values()].map(b => ({id: b.c.id, running: !!b.proc})), log: logs.slice(0, 80)}, null, 1));
 }).listen(PORT, () => say('Listening on ' + PORT));
 
@@ -183,8 +183,27 @@ async function keepLock() {
   } catch (e) { say('lock check failed: ' + e.message); }
 }
 
+// ---- wallet check: the key in Render must open the bot wallet (only the public address is ever logged) ----
+const BOT_WALLET = '8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra';
+let walletOk = null;
+async function checkWallet() {
+  const raw = (process.env.BOT_PRIVATE_KEY || '').trim();
+  if (!raw) { walletOk = null; return say('Wallet check: no BOT_PRIVATE_KEY set yet.'); }
+  try {
+    const {Keypair} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default, crypto = await import('node:crypto');
+    let kp = null;
+    try { kp = raw.startsWith('[') ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw))) : (bs58.decode(raw).length === 64 ? Keypair.fromSecretKey(bs58.decode(raw)) : null); } catch (e) {}
+    if (!kp) kp = Keypair.fromSeed(crypto.scryptSync(raw, 'memebot-steady-wallet-v1', 32, {N: 2 ** 17, r: 8, p: 1, maxmem: 512 * 1024 * 1024}));
+    const a = kp.publicKey.toBase58();
+    walletOk = a === BOT_WALLET;
+    say(`Wallet check: key opens ${a.slice(0, 4)}…${a.slice(-4)}, ${walletOk ? 'MATCHES the bot wallet' : 'DOES NOT match the bot wallet ' + BOT_WALLET.slice(0, 4) + '…' + BOT_WALLET.slice(-4)}.`);
+  } catch (e) { walletOk = false; say('Wallet check failed: ' + e.message); }
+}
+
 // ---- start ----
 setup();
+await checkWallet();
+if (LIVE && walletOk !== true) { say('Live trading is ON but the wallet check did not pass, so no bot will start. Fix BOT_PRIVATE_KEY in Render.'); await new Promise(() => {}); }
 say(`Bots starting. Live trading: ${LIVE ? 'ON' : 'off (practice)'}. Memory: ${process.env.KV_URL ? 'on' : 'off'}. Saving to GitHub: ${PUSH ? 'on' : 'off'}.`);
 priceLoop();
 if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a restart would forget open trades.');
