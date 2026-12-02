@@ -160,7 +160,8 @@ load(); setInterval(load, 75e3);
 
 // ---------- Where the money went (from the wallet's own on-chain history, refreshed every 30 min) ----------
 async function loadMoney() {
-  let A; try { const r = await fetch(RAW + 'audit-data/audit.json?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return; A = await r.json(); } catch (e) { return; }
+  let A = await fromServer('audit-data/audit.json');
+  if (!A) { try { const r = await fetch(RAW + 'audit-data/audit.json?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return; A = await r.json(); } catch (e) { return; } }
   const p = A.solPriceNow, sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
   const D = sum(A.deposits, d => d.dSol), X = sum(A.deposits, d => d.dSol * (d.solPrice || p));
   const swaps = A.txs.filter(t => t.kind === 'swap'), others = A.txs.filter(t => t.kind === 'other');
@@ -179,4 +180,4 @@ async function loadMoney() {
     + `<tr><td><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
   $('moneyNote').textContent = 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Real-money P&L" above only counts closed trades.';
 }
-loadMoney(); setInterval(loadMoney, 5 * 60e3);
+loadMoney(); setInterval(loadMoney, 60e3);

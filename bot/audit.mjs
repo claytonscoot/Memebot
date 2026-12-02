@@ -2,6 +2,10 @@
 import fs from 'node:fs';
 const W = '8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra', RPC = 'https://api.mainnet-beta.solana.com';
 const SOL = 'So11111111111111111111111111111111111111112';
+const OUT = process.env.AUDIT_OUT || 'out/audit.json';
+// Incremental: reuse transactions already looked up last time, only fetch the new ones (the server runs this every 2 min)
+let prev = null; try { prev = JSON.parse(fs.readFileSync(OUT, 'utf8')); } catch (e) {}
+const known = new Map((prev?.txs || []).map(t => [t.sig, t]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function rpc(method, params) {
   for (let i = 0; i < 8; i++) {
@@ -16,8 +20,8 @@ async function solPriceAt(ms) {
 }
 const sigs = [];
 let before;
-for (;;) { const r = await rpc('getSignaturesForAddress', [W, {limit: 1000, before}]); sigs.push(...r); if (r.length < 1000) break; before = r[r.length - 1].signature; }
-const txs = [];
+for (;;) { const r = await rpc('getSignaturesForAddress', [W, {limit: known.size ? 100 : 1000, before}]); const i = r.findIndex(x => known.has(x.signature)); if (i >= 0) { sigs.push(...r.slice(0, i)); break; } sigs.push(...r); if (r.length < (known.size ? 100 : 1000)) break; before = r[r.length - 1].signature; }
+const txs = [...known.values()];
 for (const s of sigs.reverse()) {
   const t = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0}]); await sleep(150);
   if (!t) continue;
@@ -34,7 +38,7 @@ for (const s of sigs.reverse()) {
   txs.push({sig: s.signature, at: t.blockTime * 1000, err: !!t.meta.err, dSol, fee: feePayer ? t.meta.fee / 1e9 : 0, kind, tokChanges, created, closed});
 }
 const deposits = txs.filter(x => x.kind === 'deposit');
-for (const d of deposits) d.solPrice = await solPriceAt(d.at);
+for (const d of deposits) if (!d.solPrice) d.solPrice = await solPriceAt(d.at);
 const nowPrice = await solPriceAt(Date.now() - 120e3);
 const bal = (await rpc('getBalance', [W])).value / 1e9;
 const accts = [];
@@ -48,5 +52,5 @@ if (mints.length) { try { px = await (await fetch('https://lite-api.jup.ag/price
 for (const a of accts) a.usd = a.ui * (Number(px[a.mint]?.usdPrice) || 0);
 const out = {at: Date.now(), wallet: W, solNow: bal, solPriceNow: nowPrice, deposits, fees: txs.reduce((s, x) => s + x.fee, 0), nTx: txs.length, failedTx: txs.filter(x => x.err).length,
   swaps: txs.filter(x => x.kind === 'swap').length, others: txs.filter(x => x.kind === 'other'), accounts: accts, rentLocked: accts.reduce((s, a) => s + a.lamports, 0), txs};
-fs.mkdirSync('out', {recursive: true}); fs.writeFileSync('out/audit.json', JSON.stringify(out, null, 1));
+fs.mkdirSync(OUT.replace(/\/[^/]+$/, ''), {recursive: true}); fs.writeFileSync(OUT + '.tmp', JSON.stringify(out)); fs.renameSync(OUT + '.tmp', OUT);
 console.log(JSON.stringify({solNow: bal, solPriceNow: nowPrice, deposits: deposits.map(d => [new Date(d.at).toISOString(), d.dSol, d.solPrice]), fees: out.fees, nTx: out.nTx, failed: out.failedTx, accounts: accts.length, rentLocked: out.rentLocked}, null, 1));

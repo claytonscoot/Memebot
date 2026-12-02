@@ -186,6 +186,15 @@ function pushAll() {
 function pullMain() {
   try { git(['fetch', '-q', '--depth', '1', 'origin', 'main']); git(['reset', '-q', '--hard', 'origin/main']); } catch (e) { say('pull main failed: ' + String(e.stderr || e.message).slice(0, 200)); }
 }
+// "Where the money went" panel: refresh the wallet audit here every 2 min (was a GitHub job every 30 min)
+let auditBusy = false;
+function runAudit() {
+  if (auditBusy) return; auditBusy = true;
+  const p = spawn('node', [`${ROOT}/bot/audit.mjs`], {cwd: ROOT, env: {...process.env, AUDIT_OUT: `${branchDir('audit-data')}/audit.json`}, stdio: ['ignore', 'ignore', 'pipe']});
+  p.stderr.on('data', d => say('[audit] ' + String(d).trim().slice(0, 200)));
+  const t = setTimeout(() => p.kill(), 5 * 60e3);
+  p.on('exit', () => { clearTimeout(t); auditBusy = false; });
+}
 function runAuto() {
   const p = spawn('node', [`${ROOT}/bot/auto.mjs`, branchDir('auto-data')], {cwd: ROOT, env: {...process.env, MAX_CHECKS: '3'}, stdio: ['ignore', 'pipe', 'pipe']});
   p.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say('[auto] ' + l)));
@@ -325,7 +334,7 @@ if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a rest
 if (process.env.KV_URL) { kv = createClient({url: process.env.KV_URL}); kv.on('error', e => say('memory error: ' + e.message)); await kv.connect(); }
 await takeLock();
 if (kv && !LIVE && (await kv.get('mode')) === 'live') { await kv.del('mode'); say('Live trading is off here, so saved memory was cleared (GitHub results are used next time it goes live).'); }
-for (const b of ['auto-data', 'bounce-data']) branchDir(b);
+for (const b of ['auto-data', 'bounce-data', 'audit-data']) branchDir(b);
 await restoreKV();
 started = true;
 reconcile();
@@ -337,6 +346,7 @@ setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && runAuto(), 5 * 60e3);
+setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);
 setInterval(() => bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
 process.on('SIGTERM', () => {
   say('Stopping: saving everything first.'); started = started && 'stopping';
