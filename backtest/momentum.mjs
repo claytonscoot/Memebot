@@ -16,10 +16,10 @@ async function j(url, tries = 4) {
 const coins = JSON.parse(fs.readFileSync(SCAN, 'utf8')).coins;
 const SIZE = 20, SIDE = 0.003, NET = 0.02, HOUR = 12;
 const RULES = [];
-for (const [lo, hi] of [[0.05, 0.15], [0.05, 0.10], [0.10, 0.20], [0.15, 0.30]]) for (const trail of [0.1, 0.15, 0.2, 0.25]) for (const tp of [0, 0.3]) RULES.push({lo, hi, trail, tp});
+for (const [lo, hi] of [[0.05, 0.15], [0.05, 0.10], [0.10, 0.20], [0.15, 0.30]]) for (const trail of [0.1, 0.15, 0.2, 0.25]) for (const tp of [0, 0.3, 0.5, 1.0]) RULES.push({lo, hi, trail, tp});
 const label = r => `enter after +${r.lo * 100}–${r.hi * 100}% in 1h, trail ${r.trail * 100}%` + (r.tp ? `, take profit +${r.tp * 100}%` : ', no take profit');
 function run(c, r, from, to) {
-  let pos = null, wait = 0; const tr = [];
+  let pos = null, wait = 0; const tr = [], days = {};
   for (let i = Math.max(from, HOUR + 1); i < to; i++) {
     const x = c[i];
     if (pos) {
@@ -28,7 +28,7 @@ function run(c, r, from, to) {
       let exit = 0;
       if (x.l <= stop) exit = Math.min(stop, x.o) * 0.99; // stops slip 1% more
       else if (x.h >= tp) exit = Math.max(tp, x.o);
-      if (exit) { tr.push(SIZE * (1 - SIDE) / pos.entry * exit * (1 - SIDE) - SIZE - 2 * NET); pos = null; wait = i + 6; }
+      if (exit) { const p = SIZE * (1 - SIDE) / pos.entry * exit * (1 - SIDE) - SIZE - 2 * NET; tr.push(p); const d = new Date(x.t * 1000).toISOString().slice(0, 10); days[d] = (days[d] || 0) + p; pos = null; wait = i + 6; }
       continue;
     }
     if (i < wait) continue;
@@ -37,7 +37,7 @@ function run(c, r, from, to) {
   }
   if (pos) tr.push(SIZE * (1 - SIDE) / pos.entry * c[to - 1].c * (1 - SIDE) - SIZE - 2 * NET);
   let eq = 0, peak = 0, dd = 0; for (const t of tr) { eq += t; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq); }
-  return {pnl: tr.reduce((a, b) => a + b, 0), n: tr.length, w: tr.filter(t => t > 0).length, worst: Math.min(0, ...tr), dd};
+  return {pnl: tr.reduce((a, b) => a + b, 0), n: tr.length, w: tr.filter(t => t > 0).length, worst: Math.min(0, ...tr), dd, days};
 }
 const data = [];
 for (const k of coins) {
@@ -55,15 +55,16 @@ for (const k of coins) {
 }
 // per rule: pooled across all coins, first half (pick) vs second half (test)
 const res = RULES.map(r => {
-  let a = {pnl: 0, n: 0, w: 0}, b = {pnl: 0, n: 0, w: 0}, worst = 0, maxDD = 0, losingCoins = 0;
+  let a = {pnl: 0, n: 0, w: 0}, b = {pnl: 0, n: 0, w: 0}, worst = 0, maxDD = 0, losingCoins = 0; const days = {};
   const per = [];
   for (const d of data) {
     const h = Math.floor(d.c.length / 2), x = run(d.c, r, 0, h), y = run(d.c, r, h, d.c.length);
     for (const k of ['pnl', 'n', 'w']) { a[k] += x[k]; b[k] += y[k]; }
-    const all = run(d.c, r, 0, d.c.length); worst = Math.min(worst, all.worst); maxDD = Math.max(maxDD, all.dd); if (all.pnl < 0) losingCoins++;
+    const all = run(d.c, r, 0, d.c.length); worst = Math.min(worst, all.worst); maxDD = Math.max(maxDD, all.dd); if (all.pnl < 0) losingCoins++; for (const [d, v] of Object.entries(all.days)) days[d] = (days[d] || 0) + v;
     per.push({symbol: d.symbol, first: +x.pnl.toFixed(2), second: +y.pnl.toFixed(2), trades: x.n + y.n});
   }
-  return {rule: label(r), worstTrade: +worst.toFixed(2), worstCoinDrawdown: +maxDD.toFixed(2), losingCoins, first: {pnl: +a.pnl.toFixed(2), trades: a.n, wins: a.w}, second: {pnl: +b.pnl.toFixed(2), trades: b.n, wins: b.w}, per};
+  const dv = Object.values(days), nDays = Math.max(1, ...data.map(d => d.c.length / 288));
+  return {rule: label(r), perDayAvg: +(dv.reduce((x, y) => x + y, 0) / nDays).toFixed(2), worstDay: +Math.min(0, ...dv).toFixed(2), bestDay: +Math.max(0, ...dv).toFixed(2), worstTrade: +worst.toFixed(2), worstCoinDrawdown: +maxDD.toFixed(2), losingCoins, first: {pnl: +a.pnl.toFixed(2), trades: a.n, wins: a.w}, second: {pnl: +b.pnl.toFixed(2), trades: b.n, wins: b.w}, per};
 });
 // rank: positive in both halves first, then smallest drawdown, then total
 const both = r => r.first.pnl > 0 && r.second.pnl > 0;
