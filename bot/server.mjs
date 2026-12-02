@@ -1,0 +1,136 @@
+// Always-on server (Render): runs every live bot without the 5-minute GitHub Actions restarts.
+//  - one bot/steady.mjs process per coin (manual configs in bot/*-config.json + auto-added coins), restarted if it stops
+//  - one shared Jupiter price feed (every 3 s) for all coins
+//  - pulls main every minute: new coins and config changes restart that coin's bot
+//  - saves every coin's results to its GitHub data branch every 60 s, so the dashboard keeps working
+//  - runs the auto-adder (bot/auto.mjs) every 5 minutes
+// Secrets come only from environment variables: BOT_PRIVATE_KEY (the bot wallet passphrase), GH_TOKEN (push access), RPC_URL.
+import fs from 'node:fs';
+import http from 'node:http';
+import {spawn, execFileSync} from 'node:child_process';
+
+const PORT = Number(process.env.PORT || 10000);
+const REPO = 'claytonscoot/Memebot';
+const ROOT = process.env.WORK_DIR || '/tmp/memebot';
+const JUP = 'https://lite-api.jup.ag', SOL = 'So11111111111111111111111111111111111111112';
+const PUSH = process.env.PUSH_STATE === 'on';
+const TICK_MS = process.env.TICK_MS || '5000';
+const now = () => Date.now();
+const logs = [];
+const say = m => { const l = new Date().toISOString().slice(11, 19) + ' ' + m; console.log(l); logs.unshift(l); logs.length = Math.min(logs.length, 300); };
+const git = (args, cwd = ROOT) => execFileSync('git', args, {cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60e3}).toString().trim();
+const remote = () => process.env.GH_TOKEN ? `https://x-access-token:${process.env.GH_TOKEN}@github.com/${REPO}.git` : `https://github.com/${REPO}.git`;
+
+// ---- code + data branches ----
+function setup() {
+  if (!fs.existsSync(ROOT + '/.git')) { git(['clone', '-q', '--depth', '1', remote(), ROOT], '/tmp'); }
+  git(['config', 'user.name', 'render-bots']); git(['config', 'user.email', 'render-bots@users.noreply.github.com']);
+  execFileSync('npm', ['install', '--no-audit', '--no-fund', '--silent'], {cwd: ROOT, stdio: 'ignore'});
+}
+function branchDir(branch) {
+  const d = `${ROOT}/.data/${branch}`;
+  if (!fs.existsSync(d)) {
+    fs.mkdirSync(`${ROOT}/.data`, {recursive: true});
+    try { git(['fetch', '-q', '--depth', '1', 'origin', `${branch}:refs/remotes/origin/${branch}`]); git(['worktree', 'add', '-q', '-B', branch, d, `origin/${branch}`]); }
+    catch (e) { git(['worktree', 'add', '-q', '--orphan', '-b', branch, d]); }
+  }
+  return d;
+}
+// The coins to run: manual bots (bot/<name>-config.json with a contract) + auto-added ones (auto-data/<key>-config.json)
+function coinList() {
+  const out = [];
+  for (const f of fs.readdirSync(ROOT + '/bot').filter(f => f.endsWith('-config.json') && f !== 'jimmy-config.json')) {
+    const name = f.replace('-config.json', '');
+    try { const c = JSON.parse(fs.readFileSync(`${ROOT}/bot/${f}`, 'utf8')); if (c.contract && !c.paperOnly) out.push({id: name, cfg: `${ROOT}/bot/${f}`, branch: `${name}-data`, file: `${name}.json`}); } catch (e) {}
+  }
+  const ad = branchDir('auto-data');
+  for (const f of fs.readdirSync(ad).filter(f => f.endsWith('-config.json'))) {
+    const key = f.replace('-config.json', '');
+    out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
+  }
+  return out;
+}
+
+// ---- shared price feed ----
+let prices = {}, priceAt = 0, mints = new Set();
+async function priceLoop() {
+  for (;;) {
+    try {
+      const ids = [SOL, ...mints].slice(0, 50).join(',');
+      const r = await fetch(`${JUP}/price/v3?ids=${ids}`, {signal: AbortSignal.timeout(8000)});
+      if (r.ok) { prices = await r.json(); priceAt = now(); }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+
+// ---- bots ----
+const bots = new Map(); // id -> {proc, cfgText, coin}
+function startBot(c) {
+  const cfgText = fs.readFileSync(c.cfg, 'utf8'), mint = JSON.parse(cfgText).contract;
+  mints.add(mint);
+  const dir = branchDir(c.branch);
+  const proc = spawn('node', [`${ROOT}/bot/steady.mjs`, `${dir}/${c.file}`], {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+    env: {...process.env, CONFIG_FILE: c.cfg, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, GH_TOKEN: ''}});
+  proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
+  proc.stderr.on('data', d => say(`[${c.id}] ERR ${String(d).trim().slice(0, 300)}`));
+  proc.on('exit', code => { say(`[${c.id}] stopped (${code})`); const b = bots.get(c.id); if (b && b.proc === proc) b.proc = null; });
+  bots.set(c.id, {proc, cfgText, c});
+  say(`[${c.id}] started`);
+}
+function stopBot(id) { const b = bots.get(id); if (b?.proc) b.proc.kill('SIGTERM'); bots.delete(id); }
+function reconcile() {
+  const list = coinList(), ids = new Set(list.map(c => c.id));
+  for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
+  for (const c of list) {
+    const b = bots.get(c.id), text = fs.readFileSync(c.cfg, 'utf8');
+    if (!b) startBot(c);
+    else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); setTimeout(() => startBot(c), 3000); }
+    else if (!b.proc) startBot(c);
+  }
+}
+
+// ---- save results to GitHub (dashboard reads them there) ----
+function pushAll() {
+  if (!PUSH) return;
+  for (const branch of new Set([...bots.values()].map(b => b.c.branch).concat('auto-data'))) {
+    const d = branchDir(branch);
+    try {
+      git(['add', '-A'], d);
+      try { git(['commit', '-q', '-m', 'Render bots update'], d); } catch (e) { continue; } // nothing new
+      git(['push', '-q', '-f', 'origin', `HEAD:${branch}`], d);
+    } catch (e) { say(`push ${branch} failed: ${String(e.stderr || e.message).slice(0, 200)}`); }
+  }
+}
+function pullMain() {
+  try { git(['fetch', '-q', '--depth', '1', 'origin', 'main']); git(['reset', '-q', '--hard', 'origin/main']); } catch (e) { say('pull main failed: ' + String(e.stderr || e.message).slice(0, 200)); }
+}
+function runAuto() {
+  const p = spawn('node', [`${ROOT}/bot/auto.mjs`, branchDir('auto-data')], {cwd: ROOT, env: {...process.env, MAX_CHECKS: '3'}, stdio: ['ignore', 'pipe', 'pipe']});
+  p.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say('[auto] ' + l)));
+  const t = setTimeout(() => p.kill(), 4 * 60e3);
+  p.on('exit', () => { clearTimeout(t); reconcile(); });
+}
+
+// ---- HTTP: price feed for the bots + health page ----
+http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/prices') {
+    const id = u.searchParams.get('ids'); mints.add(id);
+    res.writeHead(200, {'content-type': 'application/json'});
+    return res.end(JSON.stringify(now() - priceAt < 20e3 ? {[id]: prices[id], [SOL]: prices[SOL]} : {}));
+  }
+  res.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'});
+  res.end(JSON.stringify({ok: true, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
+    bots: [...bots.values()].map(b => ({id: b.c.id, running: !!b.proc})), log: logs.slice(0, 80)}, null, 1));
+}).listen(PORT, () => say('Listening on ' + PORT));
+
+// ---- start ----
+setup();
+say(`Bots starting. Live trading: ${/^on$/i.test(process.env.LIVE_TRADING || '') ? 'ON' : 'off (practice)'}. Saving to GitHub: ${PUSH ? 'on' : 'off'}.`);
+priceLoop();
+setTimeout(reconcile, 4000);
+setInterval(() => { pullMain(); try { git(['fetch', '-q', '--depth', '1', 'origin', 'auto-data:refs/remotes/origin/auto-data']); } catch (e) {} reconcile(); }, 60e3);
+setInterval(pushAll, 60e3);
+setInterval(runAuto, 5 * 60e3);
+process.on('SIGTERM', () => { for (const id of [...bots.keys()]) stopBot(id); setTimeout(() => { pushAll(); process.exit(0); }, 3000); });

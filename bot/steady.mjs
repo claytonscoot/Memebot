@@ -58,7 +58,8 @@ async function getJSON(url, opts = {}) {
 }
 const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET)).default : {
   async prices() {
-    const j = await getJSON(JUP + '/price/v3?ids=' + MINT + ',' + SOL);
+    // On the always-on server, one shared price feed serves every coin (fewer calls to Jupiter)
+    const j = process.env.PRICE_FEED ? await getJSON(process.env.PRICE_FEED + '?ids=' + MINT) : await getJSON(JUP + '/price/v3?ids=' + MINT + ',' + SOL);
     return {coin: num(j?.[MINT]?.usdPrice), sol: num(j?.[SOL]?.usdPrice)};
   },
   async info() {
