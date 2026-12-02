@@ -1,6 +1,8 @@
 // View-only page for the STEADY bot. It cannot trade.
 {
-const SRC = 'https://raw.githubusercontent.com/claytonscoot/Memebot/steady-data/steady.json';
+const COIN = (new URLSearchParams(location.search).get('coin') || 'steady').replace(/[^a-z0-9]/g, '');
+const SRC = 'https://raw.githubusercontent.com/claytonscoot/Memebot/' + COIN + '-data/' + COIN + '.json';
+document.title = COIN.toUpperCase() + ' Bot'; document.querySelector('h1').firstChild.textContent = COIN.toUpperCase() + ' Bot ';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const usd = (v, d=2) => v == null || !isFinite(v) ? '–' : (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -39,7 +41,7 @@ function render(S) {
   $('closedT').innerHTML = S.closed.slice(0, 100).map(t => `<tr><td>${esc(when(t.at))}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
   $('closedE').hidden = S.closed.length > 0;
   const K = v => v ? '$' + Math.round(v / 1000) + 'K' : 'not set';
-  const R = [['Most it will ever risk', '$20 (hard limit)'], ['Each buy', usd(c.buySize,0)], ['Buys when market cap drops to', K(c.buyAtMcap)], ['Sells at', '+' + c.takeProfitPct + '% from its buy price'], ['Hard stop', '-' + c.stopLossPct + '% from its buy price'], ['After a stop', 'waits for market cap back over ' + K(c.buyAtMcap * (1 + c.rearmPct / 100))], ['Max slippage', c.maxSlippagePct + '%'], ['Stops for good after losing', usd(c.totalLossLimit,0)], ['Max buys a day', c.maxBuysPerDay]];
+  const R = [['Most it will ever risk', usd(c.budget,0) + ' (all bots together: $20)'], ['Each buy', usd(c.buySize,0)], c.dipFromHighPct ? ['Buys when price is', c.dipFromHighPct + '% under its 24h high'] : ['Buys when market cap drops to', K(c.buyAtMcap)], ['Sells at', '+' + c.takeProfitPct + '% from its buy price'], ['Hard stop', '-' + c.stopLossPct + '% from its buy price'], ['After any sell', 'waits ' + c.waitAfterSellMin + ' min'], ['Max slippage', c.maxSlippagePct + '%'], ['Stops for good after losing', usd(c.totalLossLimit,0)], ['Max buys a day', c.maxBuysPerDay]];
   $('rules').innerHTML = R.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join('');
   $('log').textContent = (S.log || []).slice(0, 60).map(([t, m]) => new Date(t).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + '  ' + m).join('\n');
   chart(S.hist || []);

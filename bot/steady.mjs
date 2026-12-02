@@ -19,7 +19,7 @@
 import fs from 'node:fs';
 
 const STATE_FILE = process.argv[2] || 'steady.json';
-const CONFIG_FILE = process.env.CONFIG_FILE || new URL('./steady-config.json', import.meta.url);
+const CONFIG_FILE = process.env.CONFIG_FILE || new URL('./steady-config.json', import.meta.url); // other coins: CONFIG_FILE=bot/<coin>-config.json
 const RUN_SECONDS = Number(process.env.RUN_SECONDS ?? 270); // 0 = run forever (always-on server)
 const TICK_MS = Number(process.env.TICK_MS || 15000);
 const JUP = process.env.JUP_API || 'https://lite-api.jup.ag';
@@ -194,8 +194,9 @@ function high24() {
   return Math.max(...h.map(x => x[1]));
 }
 async function seedHistory() {
-  if (S.seeded || !cfg.pool || process.env.MOCK_MARKET) { if (process.env.MOCK_MARKET) S.seeded = true; return; }
+  if (S.seeded || process.env.MOCK_MARKET) { if (process.env.MOCK_MARKET) S.seeded = true; return; }
   try {
+    if (!cfg.pool) { const p = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/tokens/' + MINT + '/pools?page=1'); cfg.pool = p?.data?.[0]?.attributes?.address; if (!cfg.pool) throw new Error('no pool found'); }
     const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/minute?aggregate=5&limit=300&currency=usd&token=base');
     const rows = d?.data?.attributes?.ohlcv_list || [];
     S.hi = S.hi || [];

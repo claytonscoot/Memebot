@@ -7,8 +7,8 @@
   "contract": "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT",
   "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
 
-  "budget": 20,
-  "buySize": 20,
+  "budget": 10,
+  "buySize": 10,
 
   "dipFromHighPct": 60,
   "buyAtMcap": null,
@@ -21,8 +21,8 @@
   "maxSlippagePct": 2,
   "maxPriceImpactPct": 3,
 
-  "dailyLossLimit": 20,
-  "totalLossLimit": 20,
+  "dailyLossLimit": 10,
+  "totalLossLimit": 10,
   "maxBuysPerDay": 4,
 
   "minLiquidity": 15000,
