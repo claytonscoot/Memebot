@@ -80,6 +80,18 @@ const cands = (scr.coins || []).filter(x => x.safe && !x.isNew && (x.ageHours ??
   && !(checked[x.mint] && Date.now() - checked[x.mint].at < 12 * 3.6e6))
   .sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, MAX_CHECKS);
 console.log(cands.length + ' coins to test');
+// Brand-new coins (owner: "no limit, new coins are where the quick money is"): too new to backtest, so they get the
+// WARREN-style pullback rule. Every safety check except age must pass: mint/freeze off, 1,000+ holders, $50K+ liquidity,
+// top 10 under 35%, not mostly bot trading, no copycat. Plus the live rug guard on every buy.
+const NEW_OK = f => f.every(m => /Under 3 days old/.test(m));
+const fresh = (scr.coins || []).filter(x => (x.isNew || (x.ageHours ?? 0) < 72) && !x.safe && NEW_OK(x.safeFails || []) && (x.liq ?? 0) >= 50000 && (x.top10Pct ?? 100) <= 35
+  && !have.has(x.mint) && !NEVER.has(x.mint) && !(checked[x.mint] && Date.now() - checked[x.mint].at < 12 * 3.6e6));
+for (const x of fresh) {
+  checked[x.mint] = {at: Date.now(), pass: true, symbol: x.symbol, kind: 'new'};
+  coins.push({mint: x.mint, symbol: x.symbol, name: x.name, pool: '', ageHours: x.ageHours, addedAt: Date.now(), kind: 'new',
+    test: `Brand-new coin (${Math.round(x.ageHours ?? 0)} hours old): too new to backtest, so it uses the new-coin pullback rule. It passed every safety check (${x.holders} holders, $${Math.round((x.liq || 0) / 1000)}K liquidity, top 10 hold ${Math.round(x.top10Pct)}%, mint and freeze off, no copycat)`});
+  console.log('ADDED NEW', x.symbol);
+}
 for (const x of cands) {
   try {
     const p = await j(`${GT}/networks/solana/tokens/${x.mint}/pools?page=1`); await sleep(2500);
@@ -102,7 +114,7 @@ for (const x of [...coins]) {
   if (S?.pos) continue;
   const last3 = (S?.closed || []).slice(0, 3);
   let drop = last3.length === 3 && last3.every(t => /Stop/.test(t.why)) ? '3 stop-outs in a row' : null;
-  if (!drop && Date.now() - (x.testedAt || x.addedAt) > 24 * 3.6e6) {
+  if (!drop && x.kind !== 'new' && Date.now() - (x.testedAt || x.addedAt) > 24 * 3.6e6) {
     try {
       const c = await candles(x.pool, x.ageHours);
       const ev = evaluate(c); x.testedAt = Date.now();
@@ -121,6 +133,17 @@ fs.writeFileSync(DIR + '/checked.json', JSON.stringify(checked));
 // one engine config per auto coin
 for (const x of coins) {
   const key = x.mint.slice(0, 8);
+  if (x.kind === 'new') {
+    fs.writeFileSync(`${DIR}/${key}-config.json`, JSON.stringify({
+      _note: `AUTO-ADDED NEW COIN ${new Date(x.addedAt).toISOString().slice(0, 16)} UTC. ${x.test}. Real money, $5 a buy.`,
+      coinName: x.symbol, contract: x.mint, pool: '', auto: true, kind: 'new',
+      budget: 5, buySize: 5, dipFromHighPct: 0, pullbackPct: 10, maxPullbackPct: 35, pullbackWindowMin: 60, bouncePct: 2,
+      partialTpPct: 7, partialFrac: 0.5, runTrailPct: 15, takeProfitPct: 0, stopLossPct: 20,
+      waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5,
+      dailyLossLimit: 5, totalLossLimit: 10, maxBuysPerDay: 6, minLiquidity: 40000, solReserve: 0.02, reserveUsd: 20,
+      rugGuard: true, maxTop10Pct: 35, withdrawTo: ''}, null, 1));
+    continue;
+  }
   const cfg = {
     _note: `AUTO-ADDED ${new Date(x.addedAt).toISOString().slice(0, 16)} UTC from the screener. ${x.test}. Real money, $5 a buy.`,
     coinName: x.symbol, contract: x.mint, pool: x.pool, auto: true,
