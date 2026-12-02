@@ -29,7 +29,7 @@ const HARD_CAP_USD = 25; // most real money one bot will ever put into one trade
 
 const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
 cfg.buySize = Math.min(cfg.buySize, HARD_CAP_USD); cfg.budget = Math.min(cfg.budget, HARD_CAP_USD);
-cfg.totalLossLimit = Math.min(cfg.totalLossLimit, HARD_CAP_USD);
+cfg.totalLossLimit = Math.max(cfg.totalLossLimit, HARD_CAP_USD); // % sizing (Dec 2): per-bot loss stop at least $25
 const MINT = cfg.contract;
 if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(MINT || '')) { console.log('No valid contract address in steady-config.json yet. Not trading.'); process.exit(0); }
 
@@ -485,6 +485,7 @@ function canBuy(price, info) {
   return own && S.bounceWhy && cfg.bounceRule !== false ? own + '. Bounce rule: ' + S.bounceWhy : own;
 }
 function ruleCheck(price, info) {
+  if (cfg.bounceOnly) return 'Bounce rule only';
   if (cfg.pullbackPct) { // small pullback in a runner: X% under the recent high, then a bounce off the low
     const win = (cfg.pullbackWindowMin ?? 60) * 60e3, h = S.hist.filter(([t]) => t >= now() - win);
     if (h.length < 3 || h[0][0] > now() - win * 0.5) return 'Collecting recent prices';
@@ -626,20 +627,22 @@ async function step() {
   const why = canBuy(px.coin, info);
   S.waiting = why || 'Buying';
   if (why) return;
-  const bal = Math.max(0, (await T.balanceUsd(px.sol)) - (cfg.reserveUsd || 0)); // reserveUsd: always leave this much in the wallet
-  const room = Math.min(HARD_CAP_USD, cfg.budget + Math.min(0, S.totalPnl)); // never put more than the budget (minus losses) to work
-  let spend = Math.min(S.downMarket ? Math.max(3, cfg.buySize * 0.5) : cfg.buySize, bal, room); // half size (at least $3) when buying against a down market
-  // Owner (Dec 2): "If there's a strong buy signal with one of them but not the others, don't limit the buy to $5,
-  // make it 25% of the available balance." Strong = this coin's buy rule passed AND rug check clean AND the market
-  // isn't down AND buyers outweigh sellers over the last 5 minutes AND no other bot is holding a trade right now.
-  // Not for brand-new coins (too easy to rug). Always leaves $20 in the wallet. Stop loss still applies.
-  const strong = strongSignal(info);
-  if (strong) {
-    const wallet = await T.balanceUsd(px.sol); // cash (SOL) available in the bot wallet
-    const big = Math.max(0, Math.min(wallet * 0.25, wallet - Math.max(20, cfg.reserveUsd || 0)));
-    if (big > spend) { spend = big; S.strongBuy = strong; }
-  }
-  if (spend < 3) { S.waiting = spend >= bal - 0.01 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the reserve)' : spend >= room - 0.01 ? 'Budget used up: losses so far (' + usd(S.totalPnl) + ') leave only ' + usd(room) + ' of its ' + usd(cfg.budget) + ' budget' : 'Buy size ' + usd(spend) + ' is under the $3 minimum'; return; }
+  // Owner (Dec 2): no fixed dollar buys. Every buy is a share of the TOTAL balance (SOL + coins held in the bot wallet):
+  // 10% normally, 25% on a strong signal, half in a down market. Never under $3, and always leaves $20 cash in the wallet.
+  // It grows automatically as the balance grows.
+  const cash = await T.balanceUsd(px.sol);
+  const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
+  const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
+  const pct = cfg.buyPct ?? 10;
+  let spend = total * pct / 100;
+  // Strong = this coin's buy rule passed AND rug check clean AND the market isn't down AND buyers outweigh sellers over
+  // the last 5 minutes AND no other bot is holding a trade right now. Not for brand-new coins.
+  const strong = S.downMarket ? null : strongSignal(info);
+  if (strong && total * 0.25 > spend) { spend = total * 0.25; S.strongBuy = strong; }
+  if (S.downMarket) spend *= 0.5;
+  spend = Math.min(spend, bal);
+  if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the $20 reserve)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (S.downMarket ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
+  S.buyPlan = usd(spend) + ' = ' + (S.strongBuy ? 25 : pct) + '% of the ' + usd(total) + ' balance' + (S.downMarket ? ', halved for the down market' : '');
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     const limit = Math.min(S.buyAt || Infinity, px.coin * (1 + BUY_SLIP() / 100));
@@ -656,7 +659,7 @@ async function step() {
     S.day.buys++;
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
     if (S.strongBuy) { log('STRONG BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
-    log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
+    log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' (' + (S.buyPlan || '') + ')' + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
   } catch (e) { log('Buy skipped: ' + e.message); }
 }
 
