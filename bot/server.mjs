@@ -239,7 +239,7 @@ async function closeEmptyAccounts() {
       }
     }
     if (n) say(`Closed ${n} empty coin accounts and got back ${sol.toFixed(5)} SOL of deposits.`); else say('No empty coin accounts to close.');
-  } catch (e) { say('Empty-account cleanup skipped: ' + e.message.slice(0, 150)); }
+  } catch (e) { say('Empty-account cleanup skipped (will retry in 10 min): ' + e.message.slice(0, 150)); setTimeout(closeEmptyAccounts, 10 * 60e3); }
 }
 
 // ---- start ----
