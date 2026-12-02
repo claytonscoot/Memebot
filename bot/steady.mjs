@@ -320,6 +320,24 @@ function own1h(price) {
   const h = S.hist.filter(([t]) => t >= now() - 65 * 60e3);
   return h.length && h[0][0] <= now() - 50 * 60e3 ? (price / h[0][1] - 1) * 100 : null;
 }
+// Is any other bot holding a trade right now? (server runs every bot side by side; their result files sit together)
+function othersHolding() {
+  const root = process.env.STATE_ROOT; if (!root) return null;
+  const me = new URL('file://' + STATE_FILE).pathname, out = [];
+  try {
+    for (const b of fs.readdirSync(root)) for (const f of fs.readdirSync(root + '/' + b).filter(f => f.endsWith('.json'))) {
+      const p = root + '/' + b + '/' + f; if (p === me) continue;
+      try { const o = JSON.parse(fs.readFileSync(p, 'utf8')); if (o.mode === 'live' && o.pos) out.push(o.cfg?.coinName || f); } catch (e) {}
+    }
+  } catch (e) { return null; }
+  return out;
+}
+function strongSignal(info) {
+  if (cfg.kind === 'new' || S.downMarket || !live) return null;
+  if (!(info?.buy5m > info?.sell5m)) return null;
+  const others = othersHolding(); if (others == null || others.length) return null;
+  return `strong signal: buyers ${Math.round(info.buy5m)} vs sellers ${Math.round(info.sell5m)} (5 min), market OK, no other trade open`;
+}
 function canBuy(price, info) {
   if (S.pos) return 'Already holding (never adds to a position)';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
@@ -468,7 +486,17 @@ async function step() {
   if (why) return;
   const bal = Math.max(0, (await T.balanceUsd(px.sol)) - (cfg.reserveUsd || 0)); // reserveUsd: always leave this much in the wallet
   const room = Math.min(HARD_CAP_USD, cfg.budget + Math.min(0, S.totalPnl)); // never put more than the budget (minus losses) to work
-  const spend = Math.min(cfg.buySize * (S.downMarket ? 0.5 : 1), bal, room); // half size when buying against a down market
+  let spend = Math.min(cfg.buySize * (S.downMarket ? 0.5 : 1), bal, room); // half size when buying against a down market
+  // Owner (Dec 2): "If there's a strong buy signal with one of them but not the others, don't limit the buy to $5,
+  // make it 25% of the available balance." Strong = this coin's buy rule passed AND rug check clean AND the market
+  // isn't down AND buyers outweigh sellers over the last 5 minutes AND no other bot is holding a trade right now.
+  // Not for brand-new coins (too easy to rug). Always leaves $20 in the wallet. Stop loss still applies.
+  const strong = strongSignal(info);
+  if (strong) {
+    const wallet = await T.balanceUsd(px.sol); // cash (SOL) available in the bot wallet
+    const big = Math.max(0, Math.min(wallet * 0.25, wallet - Math.max(20, cfg.reserveUsd || 0)));
+    if (big > spend) { spend = big; S.strongBuy = strong; }
+  }
   if (spend < 3) { S.waiting = 'Not enough money left for a buy'; return; }
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
@@ -482,6 +510,7 @@ async function step() {
     }
     S.day.buys++;
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
+    if (S.strongBuy) { log('STRONG BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
   } catch (e) { log('Buy skipped: ' + e.message); }
 }

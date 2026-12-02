@@ -74,7 +74,7 @@ function startBot(c) {
   mints.add(mint);
   const dir = branchDir(c.branch);
   const proc = spawn('node', [`${ROOT}/bot/steady.mjs`, `${dir}/${c.file}`], {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {...process.env, CONFIG_FILE: c.cfg, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, GH_TOKEN: ''}});
+    env: {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, GH_TOKEN: ''}});
   proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
   proc.stderr.on('data', d => say(`[${c.id}] ERR ${String(d).trim().slice(0, 300)}`));
   proc.on('exit', code => { say(`[${c.id}] stopped (${code})`); const b = bots.get(c.id); if (b && b.proc === proc) b.proc = null; });
