@@ -1,0 +1,21 @@
+name: Coin lookup (read-only)
+on:
+  workflow_dispatch:
+    inputs:
+      query: {description: "Coin name, ticker or contract", required: true}
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - run: node bot/lookup.mjs
+        env: {QUERY: "${{ inputs.query }}"}
+      - run: |
+          git config user.name lookup; git config user.email lookup@users.noreply.github.com
+          git fetch --depth 1 origin lookup-data && git worktree add d origin/lookup-data && (cd d && git checkout -B lookup-data) || git worktree add --orphan -b lookup-data d
+          cp out/lookup.json d/ && cd d && git add lookup.json && git commit -qm lookup && git push -q origin lookup-data
