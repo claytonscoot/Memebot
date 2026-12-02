@@ -59,11 +59,11 @@ async function load() {
     let posHtml = '<div class="now">No open position.</div>';
     if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
     else if (p) {
-      const v = p.value ?? p.cost, stop = c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
-      posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${px(p.entry)}</div><div><span>Price now</span>${px(S.price)}</div><div><span>Sells at (take profit)</span>${px(tp)}</div><div><span>Stop</span>${px(stop)}</div></div>`;
+      const v = p.value ?? p.cost, trailing = c.trailStartPct && p.peak / p.entry - 1 >= c.trailStartPct / 100, stop = trailing ? p.peak * (1 - c.trailPct / 100) : c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
+      posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${px(p.entry)}</div><div><span>Price now</span>${px(S.price)}</div><div><span>Sells at (take profit)</span>${px(tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${px(stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
-    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}% · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
+    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
     return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
       <div class="note" style="margin:0">${esc(rule)}</div>
       <div class="kv"><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>

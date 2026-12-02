@@ -270,6 +270,8 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   if (ch >= cfg.takeProfitPct) return ['Take profit'];
   if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
+  // rising stop: once up trailStartPct, the stop follows trailPct under the highest price since buying
+  if (cfg.trailStartPct && (p.peak / p.entry - 1) * 100 >= cfg.trailStartPct && (1 - price / p.peak) * 100 >= cfg.trailPct) return ['Rising stop (locked in gain)'];
   if (cfg.maxHoldHours && (now() - p.at) / 3.6e6 >= cfg.maxHoldHours) return ['Held too long'];
   return null;
 }

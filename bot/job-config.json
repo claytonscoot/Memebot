@@ -21,5 +21,8 @@
   "minLiquidity": 50000,
   "solReserve": 0.02,
   "_withdrawNote": "To cash out: put your Phantom address in withdrawTo. The bot sells any STEADY, sends all its SOL there, and stops.",
-  "withdrawTo": ""
+  "withdrawTo": "",
+  "trailStartPct": 20,
+  "trailPct": 20,
+  "_trailNote": "Rising stop: once up 20%, the stop follows 20% under the highest price since buying (memecoins swing a lot, so it gets room). Take profit +30% and hard stop -20% unchanged."
 }
