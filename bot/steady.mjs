@@ -301,6 +301,24 @@ function swingHigh1h() {
   for (let i = hs.length - 3; i >= 2; i--) if (hs[i] > hs[i - 1] && hs[i] > hs[i - 2] && hs[i] > hs[i + 1] && hs[i] > hs[i + 2]) return hs[i];
   return null;
 }
+// ---------- whole-market check (owner: when the market is down, almost everything falls) ----------
+let mktAt = 0;
+async function refreshMarket() {
+  if (cfg.marketFilter === false || process.env.MOCK_MARKET || now() - mktAt < 5 * 60e3) return;
+  mktAt = now();
+  try {
+    const j = await getJSON('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now());
+    const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h));
+    if (cs.length < 10 || now() - j.updated > 60 * 60e3) { S.market = null; return; }
+    const v = cs.map(c => c.ch1h).sort((a, b) => a - b);
+    S.market = {up1h: cs.filter(c => c.ch1h > 0).length / cs.length, med1h: v[v.length >> 1], n: cs.length, at: now()};
+  } catch (e) { /* no reading: trade normally */ }
+}
+// Coin's own change over about the last hour, in %
+function own1h(price) {
+  const h = S.hist.filter(([t]) => t >= now() - 65 * 60e3);
+  return h.length && h[0][0] <= now() - 50 * 60e3 ? (price / h[0][1] - 1) * 100 : null;
+}
 function canBuy(price, info) {
   if (S.pos) return 'Already holding (never adds to a position)';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
@@ -318,6 +336,12 @@ function canBuy(price, info) {
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
+  S.downMarket = false;
+  if (S.market && S.market.up1h < (cfg.downMarketBreadth ?? 0.35)) {
+    const mine = own1h(price), bar = Math.max(0, S.market.med1h) + 2;
+    if (mine == null || mine < bar) return `Market is down (only ${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up this hour). Only buying coins that beat the market (this one: ${mine == null ? '?' : mine.toFixed(1) + '%'} vs ${bar.toFixed(1)}% needed)`;
+    S.downMarket = true; // rising against a falling market: allowed, at half size
+  }
   if (cfg.buyNowId && S.buyNowDone !== cfg.buyNowId) { S.buyAt = price * 1.01; S.buyNow = true; return null; } // owner asked for a one-time buy now
   if (cfg.pullbackPct) { // small pullback in a runner: X% under the recent high, then a bounce off the low
     const win = (cfg.pullbackWindowMin ?? 60) * 60e3, h = S.hist.filter(([t]) => t >= now() - win);
@@ -437,12 +461,13 @@ async function step() {
     S.waiting = S.pos ? 'Holding' : 'Just sold';
     return;
   }
+  await refreshMarket();
   const why = canBuy(px.coin, info);
   S.waiting = why || 'Buying';
   if (why) return;
   const bal = Math.max(0, (await T.balanceUsd(px.sol)) - (cfg.reserveUsd || 0)); // reserveUsd: always leave this much in the wallet
   const room = Math.min(HARD_CAP_USD, cfg.budget + Math.min(0, S.totalPnl)); // never put more than the budget (minus losses) to work
-  const spend = Math.min(cfg.buySize, bal, room);
+  const spend = Math.min(cfg.buySize * (S.downMarket ? 0.5 : 1), bal, room); // half size when buying against a down market
   if (spend < 3) { S.waiting = 'Not enough money left for a buy'; return; }
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
