@@ -19,7 +19,7 @@ const pool = new Map();
 for (const l of ['toptrending/1h', 'toptrending/6h', 'toptrending/24h', 'toptraded/1h', 'toptraded/24h', 'toporganicscore/1h', 'recent']) {
   try { for (const t of await j(`${JUP}/tokens/v2/${l}?limit=100`)) pool.set(t.id, t); } catch (e) { console.log('list fail', l, e.message); }
 }
-const STABLE = /^(USDC|USDT|SOL|WSOL|JUP|JITOSOL|MSOL|BSOL|USDS|PYUSD|WBTC|CBBTC|ETH|WETH|JLP|INF|USD1|EURC)$/i;
+const STABLE = /^(USDC|USDT|SOL|WSOL|JUP|JITOSOL|MSOL|BSOL|USDS|PYUSD|WBTC|CBBTC|ETH|WETH|JLP|INF|USD1|EURC|USDG|USDE|FDUSD|BUSD|DAI|PAXG|XAUT)$/i;
 const vol = t => (t.stats24h?.buyVolume || 0) + (t.stats24h?.sellVolume || 0);
 const ageH = t => (Date.now() - Date.parse(t.firstPool?.createdAt || t.createdAt || 0)) / 36e5;
 const all = [...pool.values()].filter(t => !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= 5000);
