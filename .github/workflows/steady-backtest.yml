@@ -29,12 +29,12 @@ jobs:
           git show FETCH_HEAD:scan.json > out/scan.json
           git show FETCH_HEAD:results.json > out/results.json
           git show FETCH_HEAD:momentum.json > out/momentum.json
-          BUDGET_MIN=26 MAX_COINS=80 node backtest/wide.mjs out/wide.json
+          CACHE=out/candles.json BUDGET_MIN=26 MAX_COINS=80 node backtest/wide.mjs out/wide.json
         timeout-minutes: 38
         continue-on-error: true
       - name: Save results
         run: |
           cd out
-          git add results.json scan.json momentum.json wide.json
+          git add results.json scan.json momentum.json wide.json candles.json
           git commit -qm "Steady backtest results"
           git push -f origin steady-results

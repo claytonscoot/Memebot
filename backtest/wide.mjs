@@ -51,8 +51,10 @@ for (const c of safe.sort((a, b) => b.vol24h - a.vol24h)) {
 }
 console.log('scanned', out.scanned, 'safe', safe.length, 'picked', picked.length, JSON.stringify(out.skipped));
 
-// 2. candles
-const data = [];
+// 2. candles (cached between runs)
+const CACHE = process.env.CACHE || 'candles.json';
+let data = [];
+if (fs.existsSync(CACHE)) { data = JSON.parse(fs.readFileSync(CACHE, 'utf8')); picked.length = 0; console.log('using cached candles', data.length); }
 for (const k of picked) {
   if (Date.now() - T0 > BUDGET) { skip('Out of time'); continue; }
   try {
@@ -69,6 +71,7 @@ for (const k of picked) {
   } catch (e) { skip('Price data error'); }
 }
 
+fs.writeFileSync(CACHE, JSON.stringify(data));
 // 3. strategies. Costs per side: swap fee + 0.3% slippage + pool price impact. $0.04 network per swap, $0.30 rent per coin.
 const SIZE = 5, NET = 0.04, RENT = 0.30, DAY = 288;
 const MODE = {jupiter: 0, phantom: 0.0085};
@@ -76,9 +79,11 @@ const RULES = [];
 for (const dip of [0.2, 0.3, 0.4, 0.5]) for (const tp of [0.15, 0.3, 0.5]) for (const sl of [0.15, 0.25]) RULES.push({kind: 'dip', dip, tp, sl});
 for (const K of [3, 5, 10]) for (const trail of [0.15, 0.25]) for (const tp of [0, 0.3]) RULES.push({kind: 'volup', K, trail, tp});
 for (const K of [5, 10]) for (const drop of [0.05, 0.1]) for (const tp of [0.15, 0.3]) RULES.push({kind: 'climax', K, drop, tp, sl: 0.15});
-const label = r => r.kind === 'dip' ? `limit buy ${r.dip * 100}% below the 24h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%`
+for (const r of [...RULES]) for (const mh of [24, 72]) RULES.push({...r, mh});
+const label0 = r => r.kind === 'dip' ? `limit buy ${r.dip * 100}% below the 24h high, sell +${r.tp * 100}%, stop −${r.sl * 100}%`
   : r.kind === 'volup' ? `volume spike ${r.K}× normal on a green candle, trailing stop ${r.trail * 100}%` + (r.tp ? `, sell +${r.tp * 100}%` : '')
   : `panic-sell candle (down ${r.drop * 100}%+ on ${r.K}× volume), buy the bounce, sell +${r.tp * 100}%, stop −${r.sl * 100}%`;
+const label = r => label0(r) + (r.mh ? `, sell anyway after ${r.mh / 12}h` : '');
 function run(c, r, from, to, liq, fee) {
   const SIDE = fee + 0.003 + SIZE / (Math.max(liq || 0, 5000) / 2 + SIZE);
   let pos = null, wait = 0; const tr = [], days = {};
@@ -91,18 +96,18 @@ function run(c, r, from, to, liq, fee) {
       if (pos) {
         pos.peak = Math.max(pos.peak, x.h);
         const stop = pos.trail ? Math.max(pos.peak * (1 - pos.trail), pos.hard) : pos.hard, tp = pos.tp;
-        if (x.l <= stop) close(Math.min(stop, x.o) * 0.99, x.t); else if (x.h >= tp) close(Math.max(tp, x.o), x.t);
+        if (x.l <= stop) close(Math.min(stop, x.o) * 0.99, x.t); else if (x.h >= tp) close(Math.max(tp, x.o), x.t); else if (r.mh && i - pos.at >= r.mh) close(x.c, x.t);
         if (!pos) wait = i + 6;
       } else if (i >= wait) {
         if (r.kind === 'dip') {
           let hi = 0; for (let k = i - DAY; k < i; k++) hi = Math.max(hi, c[k].h);
           const lim = hi * (1 - r.dip);
-          if (x.l <= lim) { const e = Math.min(lim, x.o); pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp)}; }
+          if (x.l <= lim) { const e = Math.min(lim, x.o); pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i}; }
         } else {
           const p = c[i - 1], avg = vsum / vwin;
           const spike = avg > 0 && (p.v || 0) > r.K * avg;
-          if (r.kind === 'volup' && spike && p.c > p.o * 1.03) { const e = x.o; pos = {entry: e, peak: e, trail: r.trail, hard: e * (1 - r.trail), tp: r.tp ? e * (1 + r.tp) : Infinity}; }
-          if (r.kind === 'climax' && spike && p.c < p.o * (1 - r.drop)) { const e = x.o; pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp)}; }
+          if (r.kind === 'volup' && spike && p.c > p.o * 1.03) { const e = x.o; pos = {entry: e, peak: e, trail: r.trail, hard: e * (1 - r.trail), tp: r.tp ? e * (1 + r.tp) : Infinity, at: i}; }
+          if (r.kind === 'climax' && spike && p.c < p.o * (1 - r.drop)) { const e = x.o; pos = {entry: e, peak: e, hard: e * (1 - r.sl), tp: e * (1 + r.tp), at: i}; }
         }
       }
     }
@@ -130,7 +135,7 @@ for (const [m, fee] of Object.entries(MODE)) {
     const chosenSecond = chosen.reduce((s, p) => s + p.second, 0);
     const dv = Object.values(days);
     return {rule: label(r), kind: r.kind, first: {pnl: r2(a.pnl), trades: a.n, wins: a.w}, second: {pnl: r2(b.pnl), trades: b.n, wins: b.w},
-      worstDay: r2(Math.min(0, ...dv)), perDayAvg: r2(dv.reduce((s, v) => s + v, 0) / Math.max(1, dv.length)),
+      worstDay: r2(Math.min(0, ...dv)), tradesPerDay: +((a.n + b.n) / Math.max(1, dv.length ? Object.keys(days).length : 1)).toFixed(1), perDayAvg: r2(dv.reduce((s, v) => s + v, 0) / Math.max(1, dv.length)),
       coinPick: {coins: chosen.length, secondHalf: r2(chosenSecond), stillPositive: chosen.filter(p => p.second > 0).length, list: chosen.map(p => p.symbol)}, per};
   });
   const both = r => r.first.pnl > 0 && r.second.pnl > 0;
