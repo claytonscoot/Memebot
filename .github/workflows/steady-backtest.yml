@@ -1,0 +1,31 @@
+name: Steady backtest (no trading)
+on:
+  push:
+    branches: [steady-backtest]
+permissions:
+  contents: write
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Prepare results branch
+        run: |
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          git worktree add --orphan -b steady-results out
+      - name: Run backtest
+        run: node backtest/steady.mjs out/results.json
+        env:
+          QUERY: steady
+          PRICE_HINT: "0.000143"
+      - name: Save results
+        run: |
+          cd out
+          git add results.json
+          git commit -qm "Steady backtest results"
+          git push -f origin steady-results
