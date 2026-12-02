@@ -87,8 +87,8 @@ const paper = {
     S.cash -= spendUsd + NET_FEE; S.fees += NET_FEE; S.slip += spendUsd * worse / (1 + worse);
     return {cost: spendUsd + NET_FEE, qty: spendUsd / fill, entry: fill};
   },
-  async sell(pos, price, info, urgent) {
-    const gross = pos.qty * price, worse = Math.min(0.9, impact(gross, info?.liq) + noise());
+  async sell(pos, price, info, urgent, solPrice, frac = 1) {
+    const gross = pos.qty * frac * price, worse = Math.min(0.9, impact(gross, info?.liq) + noise());
     if (!urgent && worse * 100 > cfg.maxSlippagePct) throw new Error('Sell would cost ' + (worse * 100).toFixed(2) + '% in slippage, waiting');
     const out = Math.max(0, gross * (1 - worse) - NET_FEE);
     S.cash += out; S.fees += NET_FEE; S.slip += gross * worse;
@@ -174,11 +174,12 @@ async function setupLive() {
       if (qty <= 0) throw new Error('Swap confirmed but no JIMMY arrived. Check ' + sig);
       return {cost, qty, entry: cost / qty, sig};
     },
-    async sell(pos, price, info, urgent, solPrice) {
+    async sell(pos, price, info, urgent, solPrice, frac = 1) {
       const sol0 = await solBal(), tok = await tokBal();
-      if (tok.raw === 0n) return {out: 0, note: 'no JIMMY left in the wallet'};
-      const sig = await swap(MINT, SOL, tok.raw.toString(), q => {
-        const gotUsd = Number(q.outAmount) / 1e9 * solPrice, worse = 1 - gotUsd / (tok.ui * price);
+      if (tok.raw === 0n) return {out: 0, note: 'no coins left in the wallet'};
+      const amt = frac >= 1 ? tok.raw : tok.raw * BigInt(Math.round(frac * 1e6)) / 1000000n, amtUi = Number(amt) / 10 ** tok.dec;
+      const sig = await swap(MINT, SOL, amt.toString(), q => {
+        const gotUsd = Number(q.outAmount) / 1e9 * solPrice, worse = 1 - gotUsd / (amtUi * price);
         if (!urgent && worse * 100 > cfg.maxPriceImpactPct) throw new Error('Sell quote is ' + (worse * 100).toFixed(2) + '% under market, waiting for a better one');
       });
       const sol1 = await solBal();
@@ -316,6 +317,20 @@ function canBuy(price, info) {
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
   if (now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
+  if (cfg.pullbackPct) { // small pullback in a runner: X% under the recent high, then a bounce off the low
+    const win = (cfg.pullbackWindowMin ?? 60) * 60e3, h = S.hist.filter(([t]) => t >= now() - win);
+    if (h.length < 3 || h[0][0] > now() - win * 0.5) return 'Collecting recent prices';
+    let hiI = 0; h.forEach((x, i) => { if (x[1] >= h[hiI][1]) hiI = i; });
+    const top = h[hiI][1], low = Math.min(...h.slice(hiI).map(x => x[1])), off = (1 - price / top) * 100;
+    S.buyAt = top * (1 - cfg.pullbackPct / 100);
+    if (S.needRecover && price < (S.lastStopPrice || 0) * 1.1) return 'After a stop: waiting for a 10% bounce first';
+    S.needRecover = false;
+    if (off > (cfg.maxPullbackPct ?? 35)) return 'Dropped ' + Math.round(off) + '% from its recent high, too deep (could be dumping)';
+    if (off < cfg.pullbackPct) return 'Waiting for a ' + cfg.pullbackPct + '-' + (cfg.maxPullbackPct ?? 35) + '% pullback from the recent high (now ' + Math.max(0, off).toFixed(1) + '%)';
+    if (price < low * (1 + (cfg.bouncePct ?? 2) / 100)) return 'Pulled back ' + off.toFixed(1) + '%, waiting for a ' + (cfg.bouncePct ?? 2) + '% bounce off the low';
+    S.buyAt = price * 1.01;
+    return null;
+  }
   if (cfg.dipFromHighPct) {
     if (S.needRecover && !S.lastStopPrice && S.closed?.[0]?.exit) S.lastStopPrice = S.closed[0].exit;
     if (cfg.rearmPct && S.needRecover && S.lastStopPrice) { // after a stop: don't buy the same falling knife again
@@ -359,6 +374,17 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
   if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
+  if (cfg.partialTpPct) { // sell part at a quick gain, then let the rest run with a stop that never goes under break-even
+    if (!p.half && ch >= cfg.partialTpPct) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
+    if (p.half) {
+      const stop = Math.max(p.entry * 1.005, p.peak * (1 - (cfg.runTrailPct ?? 15) / 100));
+      if (price <= stop) return [price <= p.entry * 1.01 ? 'Runner stopped at break-even' : 'Runner stop hit (locked in gain)'];
+      if (cfg.takeProfitPct && ch >= cfg.takeProfitPct) return ['Take profit'];
+      return null;
+    }
+    if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
+    return null;
+  }
   if (p.tp ? price >= p.tp : ch >= cfg.takeProfitPct) return [p.tpWhy || 'Take profit'];
   if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
   // rising stop: once up trailStartPct, the stop follows trailPct under the highest price since buying
@@ -387,7 +413,15 @@ async function step() {
     const ex = exitReason(p, px.coin, prev, info);
     if (ex) {
       try {
-        const r = await T.sell(p, px.coin, info, !!ex[1], px.sol);
+        const frac = ex[2] || 1;
+        const r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac);
+        if (frac < 1) { // partial sale: book that slice, keep the rest open
+          const part = p.cost * frac, pnl = r.out - part;
+          S.closed.unshift({cost: part, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
+          S.day.pnl += pnl; S.totalPnl += pnl; p.cost -= part; p.qty *= 1 - frac; p.half = true;
+          log('SOLD part of ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl) + '. The rest rides with the stop at break-even or better.');
+          S.waiting = 'Holding the runner'; return;
+        }
         const pnl = r.out - p.cost;
         S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
         S.closed = S.closed.slice(0, 500);

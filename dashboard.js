@@ -6,6 +6,7 @@ const BOTS = [
   {key: 'job', name: 'JOB', src: 'job-data/job.json', page: 'steady.html?coin=job', fresh: true},
   {key: 'si', name: 'SI', src: 'si-data/si.json', page: 'steady.html?coin=si', fresh: true},
   {key: 'lean', name: 'LEAN', src: 'lean-data/lean.json', page: 'steady.html?coin=lean', fresh: true},
+  {key: 'warren', name: 'WARREN', src: 'warren-data/warren.json', page: 'steady.html?coin=warren', fresh: true},
   {key: 'stank', name: 'STANK', src: 'stank-data/stank.json', page: 'steady.html?coin=stank', fresh: true},
   {key: 'float', name: 'FLOAT', src: 'float-data/float.json', page: 'steady.html?coin=float', fresh: true},
   {key: 'jimmy', name: 'JIMMY', src: 'jimmy-data/jimmy.json', page: 'jimmy.html'},
@@ -66,6 +67,7 @@ async function load() {
 // Plain-English "when it buys / sells" note for each dip bot
 function plain(b, S) {
   const c = S.cfg || {};
+  if (c.pullbackPct) return `<div class="now"><b>When it buys:</b> ${esc(`On a small pullback: ${c.pullbackPct}-${c.maxPullbackPct ?? 35}% under its high of the last hour, once it bounces ${c.bouncePct ?? 2}% off the low` + (c.rugGuard ? ', and only if the rug check is clean.' : '.'))}<br><b>When it sells:</b> ${esc(`Sells half at +${c.partialTpPct}%. The rest rides with a stop at break-even that follows ${c.runTrailPct ?? 15}% under the highest price. Before that, the stop is −${c.stopLossPct}%. Sells right away on rug warning signs.`)}</div>`;
   if (!c.dipFromHighPct) return '';
   const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.require24hUp ? ', only while it is higher than 24 hours ago' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${px(S.buyAt)}.` : '');
   const sell = `Sells at +${c.takeProfitPct}% profit${c.tpAtSwingHigh ? ' (or sooner at the last 1-hour high, if that comes first)' : ''}, or cuts the loss at −${c.stopLossPct}%.` + (c.rugGuard ? ' Sells right away on rug warning signs (liquidity pulled, dev selling, big sell-off).' : '') + (c.rearmPct ? ` After a stop it waits for a ${c.rearmPct}% bounce before buying again.` : '');
@@ -80,7 +82,7 @@ function card(b) {
       posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${px(p.entry)}</div><div><span>Price now</span>${px(S.price)}</div><div><span>Sells at (take profit)</span>${px(tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${px(stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
-    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
+    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.pullbackPct ? `Buys ${c.pullbackPct}%+ pullbacks · half off at +${c.partialTpPct}% · runner rides · stop −${c.stopLossPct}% · ${usd(c.buySize,0)} a buy` : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
     return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
       <div class="note" style="margin:0">${esc(rule)}</div>
       ${plain(b, S)}
