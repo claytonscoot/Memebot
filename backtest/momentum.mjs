@@ -14,11 +14,16 @@ async function j(url, tries = 4) {
   throw new Error('rate limited');
 }
 const coins = JSON.parse(fs.readFileSync(SCAN, 'utf8')).coins;
-const SIZE = 20, SIDE = 0.003, NET = 0.02, HOUR = 12;
+const SIZE = Number(process.env.SIZE || 5), NET = 0.04, RENT = 0.30, HOUR = 12;
+const MODE = {jupiter: 0, phantom: 0.0085}; // swap fee per side
+let FEE = 0; // set per mode below
+// cost per side = swap fee + 0.3% slippage + price impact from pool liquidity
+const side = liq => FEE + 0.003 + SIZE / (Math.max(liq || 0, 5000) / 2 + SIZE);
 const RULES = [];
-for (const [lo, hi] of [[0.05, 0.15], [0.05, 0.10], [0.10, 0.20], [0.15, 0.30]]) for (const trail of [0.1, 0.15, 0.2, 0.25]) for (const tp of [0, 0.3, 0.5, 1.0]) RULES.push({lo, hi, trail, tp});
+for (const [lo, hi] of [[0.05, 0.15], [0.05, 0.10], [0.10, 0.20], [0.15, 0.30]]) for (const trail of [0.1, 0.15, 0.2, 0.25]) for (const tp of [0, 0.3, 0.5, 1.0]) RULES.push({lo, hi, trail, tp}); // all TPs >= 30%, far above the ~1-3% round trip
 const label = r => `enter after +${r.lo * 100}–${r.hi * 100}% in 1h, trail ${r.trail * 100}%` + (r.tp ? `, take profit +${r.tp * 100}%` : ', no take profit');
-function run(c, r, from, to) {
+function run(c, r, from, to, liq) {
+  const SIDE = side(liq);
   let pos = null, wait = 0; const tr = [], days = {};
   for (let i = Math.max(from, HOUR + 1); i < to; i++) {
     const x = c[i];
@@ -36,6 +41,7 @@ function run(c, r, from, to) {
     if (ch >= r.lo && ch <= r.hi && prev.c > prev.o) pos = {entry: x.o, peak: x.o};
   }
   if (pos) tr.push(SIZE * (1 - SIDE) / pos.entry * c[to - 1].c * (1 - SIDE) - SIZE - 2 * NET);
+  if (tr.length) tr[0] -= RENT; // one-time token account on the first buy of each coin
   let eq = 0, peak = 0, dd = 0; for (const t of tr) { eq += t; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq); }
   return {pnl: tr.reduce((a, b) => a + b, 0), n: tr.length, w: tr.filter(t => t > 0).length, worst: Math.min(0, ...tr), dd, days};
 }
@@ -50,17 +56,20 @@ for (const k of coins) {
       const l = d.data?.attributes?.ohlcv_list || []; if (!l.length) break; raw.push(...l); before = l.at(-1)[0]; await sleep(2200); if (l.length < 1000) break;
     }
     const c = [...new Map(raw.map(x => [x[0], x])).values()].sort((a, b) => a[0] - b[0]).map(([t, o, h, l, cl]) => ({t, o, h, l, c: cl}));
-    if (c.length > 600) { data.push({symbol: k.symbol, mint: k.mint, c}); console.log('got', k.symbol, c.length); }
+    if (c.length > 600) { data.push({symbol: k.symbol, mint: k.mint, liq: k.liq, c}); console.log('got', k.symbol, c.length); }
   } catch (e) { console.log('fail', k.symbol, e.message); }
 }
+const out = {at: new Date().toISOString(), size: SIZE, costs: 'swap fee (0 Jupiter or 0.85% Phantom) + 0.3% slippage + pool price impact per side, $0.04 network per swap, $0.30 rent per coin', modes: {}};
+for (const [m, f] of Object.entries(MODE)) {
+FEE = f;
 // per rule: pooled across all coins, first half (pick) vs second half (test)
 const res = RULES.map(r => {
   let a = {pnl: 0, n: 0, w: 0}, b = {pnl: 0, n: 0, w: 0}, worst = 0, maxDD = 0, losingCoins = 0; const days = {};
   const per = [];
   for (const d of data) {
-    const h = Math.floor(d.c.length / 2), x = run(d.c, r, 0, h), y = run(d.c, r, h, d.c.length);
+    const h = Math.floor(d.c.length / 2), x = run(d.c, r, 0, h, d.liq), y = run(d.c, r, h, d.c.length, d.liq);
     for (const k of ['pnl', 'n', 'w']) { a[k] += x[k]; b[k] += y[k]; }
-    const all = run(d.c, r, 0, d.c.length); worst = Math.min(worst, all.worst); maxDD = Math.max(maxDD, all.dd); if (all.pnl < 0) losingCoins++; for (const [d, v] of Object.entries(all.days)) days[d] = (days[d] || 0) + v;
+    const all = run(d.c, r, 0, d.c.length, d.liq); worst = Math.min(worst, all.worst); maxDD = Math.max(maxDD, all.dd); if (all.pnl < 0) losingCoins++; for (const [d, v] of Object.entries(all.days)) days[d] = (days[d] || 0) + v;
     per.push({symbol: d.symbol, first: +x.pnl.toFixed(2), second: +y.pnl.toFixed(2), trades: x.n + y.n});
   }
   const dv = Object.values(days), nDays = Math.max(1, ...data.map(d => d.c.length / 288));
@@ -68,9 +77,12 @@ const res = RULES.map(r => {
 });
 // rank: positive in both halves first, then smallest drawdown, then total
 const both = r => r.first.pnl > 0 && r.second.pnl > 0;
-res.sort((x, y) => (both(y) - both(x)) || (x.worstCoinDrawdown - y.worstCoinDrawdown) || ((y.first.pnl + y.second.pnl) - (x.first.pnl + x.second.pnl)));
+const enough = r => (r.first.trades + r.second.trades) >= 5;
+res.sort((x, y) => (both(y) - both(x)) || (enough(y) - enough(x)) || (x.worstCoinDrawdown - y.worstCoinDrawdown) || ((y.first.pnl + y.second.pnl) - (x.first.pnl + x.second.pnl)));
 const pick = [...res].sort((x, y) => y.first.pnl - x.first.pnl)[0];
-const out = {at: new Date().toISOString(), coins: data.map(d => d.symbol), days: data.map(d => +(d.c.length / 288).toFixed(1)), size: SIZE, results: res,
+const one = {at: new Date().toISOString(), coins: data.map(d => d.symbol), days: data.map(d => +(d.c.length / 288).toFixed(1)), size: SIZE, results: res,
   pickedOnFirstHalf: pick.rule, itsSecondHalf: pick.second, positiveBothHalves: res.filter(r => r.first.pnl > 0 && r.second.pnl > 0).map(r => r.rule)};
+out.modes[m] = one;
+console.log(m);
+}
 fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
-console.log(JSON.stringify(res.slice(0, 8).map(r => [r.rule, r.first, r.second, r.worstCoinDrawdown])));
