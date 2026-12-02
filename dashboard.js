@@ -40,8 +40,8 @@ async function load() {
   const hist = bots.filter(b => b.S.liveHistory).map(b => ({...b.S.liveHistory, name: b.name}));
   const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))));
   const livePnl = hist.reduce((a, h) => a + (h.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
-  $('tag').textContent = live.length ? 'LIVE: ' + live.map(b => b.name).join(' + ') : 'PRACTICE ONLY';
-  const newest = Math.max(...bots.map(b => b.S.updated || 0));
+  $('tag').textContent = 'REAL MONEY';
+  const newest = Math.max(0, ...live.map(b => b.S.updated || 0));
   $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
   $('wallet').textContent = wallet != null ? usd(wallet) : '–';
   $('pnl').textContent = wallet != null ? 'in the bot wallet' : 'waiting for the first live reading';
@@ -54,7 +54,7 @@ async function load() {
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
   $('progT').textContent = usd(Math.max(0, livePnl)) + ' of $' + GOAL + ' won back (' + (prog * 100).toFixed(1) + '%).';
   $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
-  $('bots').innerHTML = bots.map(b => {
+  $('bots').innerHTML = (live.length ? live : []).map(b => {
     const S = b.S, c = S.cfg || {}, p = S.pos, isLive = S.mode === 'live';
     let posHtml = '<div class="now">No open position.</div>';
     if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
@@ -71,7 +71,7 @@ async function load() {
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       <div class="now"><a href="${b.page}">Details</a></div></section>`;
   }).join('');
-  const all = bots.filter(b => b.key !== 'scalper').flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name + (b.S.mode === 'live' ? '' : ' (practice)')}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
+  const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
   $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
   $('tradesE').hidden = all.length > 0;
 }
