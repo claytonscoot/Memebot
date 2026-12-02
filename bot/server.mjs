@@ -133,7 +133,12 @@ function handle(req, res) {
   const m = u.pathname.match(/^\/state\/([a-z0-9-]+)\/([A-Za-z0-9_-]+\.json)$/);
   if (m || u.pathname === '/state-all') {
     const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
-    if (!LIVE || !started) { res.writeHead(404, hdr); return res.end('{}'); }
+    if (!LIVE) { res.writeHead(404, hdr); return res.end('{}'); }
+    if (!started) { // a new copy is waiting to take over: serve the trading copy's latest saved results from memory
+      if (!kv || !m) { res.writeHead(404, hdr); return res.end('{}'); }
+      kv.get('f:' + m[1] + '/' + m[2]).then(t => { if (t) { res.writeHead(200, hdr); res.end(t); } else { res.writeHead(404, hdr); res.end('{}'); } }).catch(() => { try { res.writeHead(404, hdr); res.end('{}'); } catch (e) {} });
+      return;
+    }
     if (m) { let body; try { body = fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } res.writeHead(200, hdr); return res.end(body); }
     res.writeHead(200, hdr); return res.end(JSON.stringify(stateFiles()));
   }
