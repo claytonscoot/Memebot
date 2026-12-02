@@ -34,9 +34,9 @@ async function load() {
   const bots = BOTS.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');
   // shared wallet: newest SOL reading + every live open position
-  const fresh = live.filter(b => b.S.walletUsd != null).sort((a, b) => b.S.updated - a.S.updated)[0];
-  const posVal = live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) : 0), 0);
-  const wallet = fresh ? fresh.S.walletUsd + posVal : null;
+  // whole-wallet value measured in one go by whichever bot checked most recently (SOL + every coin held)
+  const fresh = live.filter(b => b.S.walletTotalUsd != null).sort((a, b) => b.S.walletTotalAt - a.S.walletTotalAt)[0];
+  const wallet = fresh ? fresh.S.walletTotalUsd : null;
   const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name})));
   const livePnl = live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
   $('tag').textContent = live.length ? 'LIVE: ' + live.map(b => b.name).join(' + ') : 'PRACTICE ONLY';

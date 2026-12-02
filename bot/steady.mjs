@@ -177,7 +177,24 @@ async function setupLive() {
       return {out: (sol1 - sol0) * solPrice, sig};
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBal()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
-    tokBal
+    tokBal,
+    // Whole wallet value: all SOL plus every token it holds, priced by Jupiter. One snapshot, so it never double counts.
+    async walletTotal(solPrice) {
+      let usdTotal = (await conn.getBalance(kp.publicKey)) / 1e9 * solPrice;
+      const held = {};
+      for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+        try {
+          const r = await conn.getParsedTokenAccountsByOwner(kp.publicKey, {programId: new PublicKey(prog)});
+          for (const a of r.value) { const i = a.account.data.parsed.info; const ui = Number(i.tokenAmount.uiAmount || 0); if (ui > 0) held[i.mint] = (held[i.mint] || 0) + ui; }
+        } catch (e) {}
+      }
+      const mints = Object.keys(held);
+      if (mints.length) {
+        const j = await getJSON(JUP + '/price/v3?ids=' + mints.join(','));
+        for (const m of mints) usdTotal += held[m] * (num(j?.[m]?.usdPrice) || 0);
+      }
+      return usdTotal;
+    }
   };
 }
 
@@ -300,6 +317,7 @@ async function step() {
 async function equity() {
   if (!live) return S.cash + (S.pos ? S.pos.qty * (S.price || S.pos.entry) : 0);
   S.walletUsd = (await live.balanceUsd(S.solPrice)) + (cfg.solReserve + 0.002) * S.solPrice; // all SOL in the shared bot wallet
+  if (!S.walletTotalAt || now() - S.walletTotalAt > 60e3) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
   return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }
 const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE, JSON.stringify(S)); };
