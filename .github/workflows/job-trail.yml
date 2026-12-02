@@ -1,4 +1,4 @@
-name: JOB trailing stop test (no trading)
+name: Established-token scan (no trading)
 on:
   push:
     branches: [job-trail]
@@ -7,18 +7,19 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: Run
-        run: node backtest/picks.mjs job.json
+        run: MODE=big CACHE=big-candles.json BUDGET_MIN=28 MAX_COINS=80 node backtest/wide.mjs job.json
+        timeout-minutes: 38
+        continue-on-error: true
       - name: Save
         run: |
           git config user.name "paper-bot"
           git config user.email "paper-bot@users.noreply.github.com"
           git worktree add --orphan -b job-results out
-          cp job.json out/
-          cd out && git add job.json && git commit -qm "Phantom trending picks" && git push -f origin job-results
+          cp job.json big-candles.json out/ 2>/dev/null; cd out && git add -A && git commit -qm "Established-token scan" && git push -f origin job-results
