@@ -1,0 +1,45 @@
+name: Coin screener (read-only)
+
+# Refreshes screener.json on the screener-data branch about every 10 minutes for the dashboard.
+# Public price data only: no wallet, no keys, no trades.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: screener
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Scan every 10 minutes for about 5.5 hours
+        run: |
+          git config user.name "screener"
+          git config user.email "screener@users.noreply.github.com"
+          git worktree add --orphan -b screener-data out
+          END=$(( $(date +%s) + 330*60 ))
+          while [ $(date +%s) -lt $END ]; do
+            START=$(date +%s)
+            if timeout 9m node bot/screener.mjs out/screener.json; then
+              (cd out && git add screener.json && git commit -q --amend -m "Screener update" 2>/dev/null || git commit -q -m "Screener update"; git push -q -f origin screener-data) || echo "push failed"
+            fi
+            WAIT=$(( 600 - ($(date +%s) - START) )); [ $WAIT -gt 0 ] && sleep $WAIT
+          done
+      - name: Start the next run
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run screener.yml --ref main -R ${{ github.repository }}
