@@ -549,12 +549,16 @@ if (!live && S.mode === 'live' && cfg.paperOnly && !S.pos) { // moved off real m
 if (!live && S.mode === 'live') { log('Live trading is off now. Not trading (paper results were reset when live started).'); }
 S.wallet = live?.addr || null;
 S.blocked = null;
-if (live && !S.pos) {
+let walletCheckAt = 0;
+async function walletCheck() {
+  walletCheckAt = now(); S.blocked = null;
+  if (!live || S.pos) return;
   try {
     const t = await live.tokBal();
-    if (t.ui > 0) { S.blocked = 'The bot wallet holds JIMMY it didn\'t buy. It won\'t trade until that\'s sold.'; log(S.blocked); }
-  } catch (e) { S.blocked = 'Couldn\'t read the bot wallet (' + e.message + '). Not trading this run.'; log(S.blocked); }
+    if (t.ui > 0) { S.blocked = 'The bot wallet holds ' + cfg.coinName + ' it didn\'t buy. It won\'t trade until that\'s sold.'; log(S.blocked); }
+  } catch (e) { S.blocked = 'Couldn\'t read the bot wallet (' + e.message + '). Trying again in a minute.'; log(S.blocked); }
 }
+await walletCheck();
 
 await seedHistory();
 S.runs = (S.runs || 0) + 1;
@@ -570,7 +574,7 @@ while (now() < end) {
       S.waiting = 'Cashed out to ' + cfg.withdrawTo.slice(0, 4) + '…' + cfg.withdrawTo.slice(-4) + '. Not trading.';
     }
     else if (S.mode === 'live' && !live) S.waiting = 'Live is switched off';
-    else if (S.blocked) S.waiting = S.blocked;
+    else if (S.blocked) { S.waiting = S.blocked; if (/^Couldn't read/.test(S.blocked) && now() - walletCheckAt > 60e3) await walletCheck(); }
     else await step();
     S.lastError = null;
   } catch (e) { S.lastError = e.message; log('Check failed: ' + e.message); }
