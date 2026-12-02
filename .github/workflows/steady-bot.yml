@@ -45,8 +45,15 @@ jobs:
             git worktree add --orphan -b steady-data data
           fi
 
-      - name: Run the bot for about 4.5 minutes
-        run: node bot/steady.mjs data/steady.json
+      - name: Run the bot for about 4.5 minutes (saving results every minute)
+        run: |
+          node bot/steady.mjs data/steady.json &
+          BOT=$!
+          while kill -0 $BOT 2>/dev/null; do
+            sleep 60
+            (cd data && git add steady.json && git commit -q -m "STEADY bot update" && git push -q origin steady-data 2>/dev/null) || true
+          done
+          wait $BOT
         env:
           RUN_SECONDS: "270"
           LIVE_TRADING: ${{ vars.STEADY_LIVE }}
