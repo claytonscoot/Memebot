@@ -308,15 +308,17 @@ function canBuy(price, info) {
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
-    // plus the coin's current safety numbers. Only waits 20 more minutes if something looked risky.
+    // plus the coin's current safety numbers. After a red flag it pauses 2 min, then buys if everything is clean again.
     const red = rugFlags(info, 0) || chartFlags(price);
-    if (red) { S.rugBlockedAt = now(); return 'Rug check failed: ' + red.join('; ') + '. Checking again in 20 min'; }
-    if (now() - (S.rugBlockedAt || 0) < 20 * 60e3) return 'Rug check: waiting 20 min after the last red flag';
+    if (red) { S.rugBlockedAt = now(); return 'Rug check failed: ' + red.join('; ') + '. Checking again in 2 min'; }
+    // owner's rule (Dec 2): only a short pause; if every signal is clean again after 2 min (false alarm), it can buy
+    if (now() - (S.rugBlockedAt || 0) < (cfg.rugPauseMin ?? 2) * 60e3) return 'Rug check: short 2-min pause after a red flag';
   }
   if (S.totalPnl <= -cfg.totalLossLimit) return 'Total loss limit hit (' + usd(cfg.totalLossLimit, 0) + '). Bot stopped buying';
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
-  if (now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
+  if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
+  if (cfg.buyNowId && S.buyNowDone !== cfg.buyNowId) { S.buyAt = price * 1.01; S.buyNow = true; return null; } // owner asked for a one-time buy now
   if (cfg.pullbackPct) { // small pullback in a runner: X% under the recent high, then a bounce off the low
     const win = (cfg.pullbackWindowMin ?? 60) * 60e3, h = S.hist.filter(([t]) => t >= now() - win);
     if (h.length < 3 || h[0][0] > now() - win * 0.5) return 'Collecting recent prices';
@@ -426,7 +428,8 @@ async function step() {
         S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
         S.closed = S.closed.slice(0, 500);
         S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now();
-        if (/Stop|Crash|Freeze|Rug/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
+        if (/Stop|Crash|Freeze/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
+        S.lastExitRug = /^Rug/.test(ex[0]); if (S.lastExitRug) S.rugBlockedAt = now();
         S.pos = null; S.lastExitAt = now();
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
       } catch (e) { log('Sell failed, will retry: ' + e.message); }
@@ -452,6 +455,7 @@ async function step() {
       S.pos.tpWhy = S.pos.tp === tgt ? 'Take profit' : 'Take profit at resistance (last 1h swing high)';
     }
     S.day.buys++;
+    if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
   } catch (e) { log('Buy skipped: ' + e.message); }
 }
