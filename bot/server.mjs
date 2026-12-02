@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
+import {Worker} from 'node:worker_threads';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -73,15 +74,19 @@ function startBot(c) {
   const cfgText = fs.readFileSync(c.cfg, 'utf8'), mint = JSON.parse(cfgText).contract;
   mints.add(mint);
   const dir = branchDir(c.branch);
-  const proc = spawn('node', [`${ROOT}/bot/steady.mjs`, `${dir}/${c.file}`], {cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, GH_TOKEN: ''}});
+  // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
+  // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, GH_TOKEN: '', KV_URL: ''};
+  if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
+  const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
   proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
   proc.stderr.on('data', d => say(`[${c.id}] ERR ${String(d).trim().slice(0, 300)}`));
+  proc.on('error', e => say(`[${c.id}] ERR ${String(e?.message || e).slice(0, 300)}`));
   proc.on('exit', code => { say(`[${c.id}] stopped (${code})`); const b = bots.get(c.id); if (b && b.proc === proc) b.proc = null; });
   bots.set(c.id, {proc, cfgText, c});
   say(`[${c.id}] started`);
 }
-function stopBot(id) { const b = bots.get(id); if (b?.proc) b.proc.kill('SIGTERM'); bots.delete(id); }
+function stopBot(id) { const b = bots.get(id); if (b?.proc) b.proc.terminate(); bots.delete(id); }
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
@@ -185,7 +190,7 @@ async function keepLock() {
 
 // ---- wallet check: the key in Render must open the bot wallet (only the public address is ever logged) ----
 const BOT_WALLET = '8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra';
-let walletOk = null;
+let walletOk = null, unlockedKey = null;
 async function checkWallet() {
   const raw = (process.env.BOT_PRIVATE_KEY || '').trim();
   if (!raw) { walletOk = null; return say('Wallet check: no BOT_PRIVATE_KEY set yet.'); }
@@ -196,6 +201,7 @@ async function checkWallet() {
     if (!kp) kp = Keypair.fromSeed(crypto.scryptSync(raw, 'memebot-steady-wallet-v1', 32, {N: 2 ** 17, r: 8, p: 1, maxmem: 512 * 1024 * 1024}));
     const a = kp.publicKey.toBase58();
     walletOk = a === BOT_WALLET;
+    if (walletOk) unlockedKey = bs58.encode(kp.secretKey);
     say(`Wallet check: key opens ${a.slice(0, 4)}…${a.slice(-4)}, ${walletOk ? 'MATCHES the bot wallet' : 'DOES NOT match the bot wallet ' + BOT_WALLET.slice(0, 4) + '…' + BOT_WALLET.slice(-4)}.`);
   } catch (e) { walletOk = false; say('Wallet check failed: ' + e.message); }
 }
@@ -209,6 +215,7 @@ priceLoop();
 if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a restart would forget open trades.');
 if (process.env.KV_URL) { kv = createClient({url: process.env.KV_URL}); kv.on('error', e => say('memory error: ' + e.message)); await kv.connect(); }
 await takeLock();
+if (kv && !LIVE && (await kv.get('mode')) === 'live') { await kv.del('mode'); say('Live trading is off here, so saved memory was cleared (GitHub results are used next time it goes live).'); }
 for (const b of ['auto-data']) branchDir(b);
 await restoreKV();
 started = true;
