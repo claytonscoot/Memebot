@@ -22,9 +22,10 @@ const NEVER = new Set(['3L2oWkSGAiA7pG52cHw1aFfuGSxoiHRRfuSsEr1Vpump']); // know
 
 // ---- backtest one rule on 15-minute candles, $5 a trade, all costs ----
 const SIDE = 0.0035, SWAP = 0.04, STOP_WORSE = 0.01, SIZE = 5;
+let DAY = 96; // candles per day: 96 for 15-min, 288 for 5-min (young coins)
 function backtest(c, r, extra = 0) {
   const trades = []; let pos = null, waitUntil = 0, rearm = 0;
-  for (let i = 96; i < c.length; i++) {
+  for (let i = DAY; i < c.length; i++) {
     const b = c[i];
     if (pos) {
       const stop = pos.entry * (1 - r.sl / 100), tp = pos.entry * (1 + r.tp / 100);
@@ -40,7 +41,7 @@ function backtest(c, r, extra = 0) {
     }
     if (b.t < waitUntil) continue;
     if (rearm) { if (b.c >= rearm) rearm = 0; else continue; }
-    const hi = Math.max(...c.slice(i - 96, i).map(x => x.h)), buyAt = hi * (1 - r.dip / 100);
+    const hi = Math.max(...c.slice(i - DAY, i).map(x => x.h)), buyAt = hi * (1 - r.dip / 100);
     if (b.l <= buyAt) { const fill = Math.min(buyAt, b.o) * (1 + SIDE); pos = {entry: fill, qty: SIZE / fill}; }
   }
   return trades;
@@ -49,7 +50,7 @@ const RULES = [];
 for (const dip of [20, 30, 40]) for (const tp of [30, 50]) for (const sl of [15, 25]) RULES.push({dip, tp, sl});
 // Strict pass test (from the backtest thread): a lucky single rule isn't enough.
 function evaluate(c) {
-  const mid = c[Math.floor((c.length + 96) / 2)].t, recent = c[Math.max(96, c.length - 288)].t; // last 3 days
+  const mid = c[Math.floor((c.length + DAY) / 2)].t, recent = c[Math.max(DAY, c.length - Math.min(3 * DAY, Math.floor((c.length - DAY) / 3)))].t; // last 3 days (or last third if history is short)
   const sum = xs => xs.reduce((p, x) => p + x.pnl, 0);
   const res = RULES.map(r => {
     const t = backtest(c, r), a = t.filter(x => x.t < mid), b = t.filter(x => x.t >= mid);
@@ -65,11 +66,17 @@ function evaluate(c) {
   return {best: robust && ok.length ? ok[0] : null, passing: both.length, of: RULES.length, why};
 }
 
+// Coins under 10 days old use 5-minute candles (about 3.5 days), older ones 15-minute (about 10 days).
+async function candles(pool, ageHours) {
+  const agg = (ageHours ?? 999) < 240 ? 5 : 15; DAY = 1440 / agg;
+  const d = await j(`${GT}/networks/solana/pools/${pool}/ohlcv/minute?aggregate=${agg}&limit=1000&currency=usd&token=base`); await sleep(2500);
+  return (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl]) => ({t, o: +o, h: +h, l: +l, c: +cl})).sort((a, b) => a.t - b.t);
+}
 // ---- pick candidates from the screener ----
 let scr;
 try { scr = await j('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + Date.now()); } catch (e) { console.log('No screener list yet: ' + e.message); process.exit(0); }
 const have = new Set([...coins.map(x => x.mint), ...manual]);
-const cands = (scr.coins || []).filter(x => x.safe && !x.isNew && (x.ageHours ?? 0) >= 168 && (x.holders ?? 0) >= 2000 && (x.liq ?? 0) >= 50000 && (x.top10Pct ?? 100) <= 35 && !have.has(x.mint) && !NEVER.has(x.mint)
+const cands = (scr.coins || []).filter(x => x.safe && !x.isNew && (x.ageHours ?? 0) >= 72 && (x.holders ?? 0) >= 2000 && (x.liq ?? 0) >= 50000 && (x.top10Pct ?? 100) <= 35 && !have.has(x.mint) && !NEVER.has(x.mint)
   && !(checked[x.mint] && Date.now() - checked[x.mint].at < 12 * 3.6e6))
   .sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, MAX_CHECKS);
 console.log(cands.length + ' coins to test');
@@ -77,15 +84,14 @@ for (const x of cands) {
   try {
     const p = await j(`${GT}/networks/solana/tokens/${x.mint}/pools?page=1`); await sleep(2500);
     const pool = p.data?.[0]?.attributes?.address; if (!pool) throw new Error('no pool');
-    const d = await j(`${GT}/networks/solana/pools/${pool}/ohlcv/minute?aggregate=15&limit=1000&currency=usd&token=base`); await sleep(2500);
-    const c = (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl]) => ({t, o: +o, h: +h, l: +l, c: +cl})).sort((a, b) => a.t - b.t);
-    if (c.length < 400) { checked[x.mint] = {at: Date.now(), pass: false, why: 'not enough chart history (' + c.length + ' bars)'}; continue; }
+    const c = await candles(pool, x.ageHours);
+    if (c.length < DAY * 2.5) { checked[x.mint] = {at: Date.now(), pass: false, why: 'not enough chart history (' + c.length + ' bars)'}; continue; }
     const ev = evaluate(c);
     if (!ev.best) { checked[x.mint] = {at: Date.now(), pass: false, why: ev.why, symbol: x.symbol}; console.log(x.symbol, 'fail:', ev.why); continue; }
     const r = ev.best.r;
     checked[x.mint] = {at: Date.now(), pass: true, symbol: x.symbol, rule: r, result: ev.best, passing: ev.passing};
-    coins.push({mint: x.mint, symbol: x.symbol, name: x.name, pool, addedAt: Date.now(), rule: r,
-      test: `${ev.passing} of ${ev.of} dip rules made money in both halves. Trading the steadiest one: +$${ev.best.p1.toFixed(2)} on ${ev.best.n1} trades, then +$${ev.best.p2.toFixed(2)} on ${ev.best.n2} ($5 a trade, all costs, ${(c.length / 96).toFixed(1)} days)`});
+    coins.push({mint: x.mint, symbol: x.symbol, name: x.name, pool, ageHours: x.ageHours, addedAt: Date.now(), rule: r,
+      test: `${ev.passing} of ${ev.of} dip rules made money in both halves. Trading the steadiest one: +$${ev.best.p1.toFixed(2)} on ${ev.best.n1} trades, then +$${ev.best.p2.toFixed(2)} on ${ev.best.n2} ($5 a trade, all costs, ${(c.length / DAY).toFixed(1)} days)`});
     console.log('ADDED', x.symbol, JSON.stringify(r));
   } catch (e) { console.log(x.symbol, 'check failed:', e.message); }
 }
@@ -98,8 +104,7 @@ for (const x of [...coins]) {
   let drop = last3.length === 3 && last3.every(t => /Stop/.test(t.why)) ? '3 stop-outs in a row' : null;
   if (!drop && Date.now() - (x.testedAt || x.addedAt) > 24 * 3.6e6) {
     try {
-      const d = await j(`${GT}/networks/solana/pools/${x.pool}/ohlcv/minute?aggregate=15&limit=1000&currency=usd&token=base`); await sleep(2500);
-      const c = (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl]) => ({t, o: +o, h: +h, l: +l, c: +cl})).sort((a, b) => a.t - b.t);
+      const c = await candles(x.pool, x.ageHours);
       const ev = evaluate(c); x.testedAt = Date.now();
       if (!ev.best) drop = 'daily re-test failed: ' + ev.why; else { x.rule = ev.best.r; }
     } catch (e) { console.log(x.symbol, 're-test failed:', e.message); }
