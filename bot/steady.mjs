@@ -96,7 +96,9 @@ const paper = {
 // ---------- live trading (only if switched on) ----------
 let live = null;
 async function setupLive() {
-  if (process.env.LIVE_TRADING !== 'on') return null;
+  const sw = (process.env.LIVE_TRADING || '').trim().toLowerCase();
+  if (sw !== 'on') { S.setup = process.env.BOT_PRIVATE_KEY ? 'Secret phrase found. Live switch is ' + (sw ? '"' + sw + '"' : 'not set') + ', so trading fake money.' : 'No secret phrase set. Trading fake money.'; return null; }
+  S.setup = 'Live switch on and secret found.';
   if (!process.env.BOT_PRIVATE_KEY) { log('LIVE_TRADING is on but no BOT_PRIVATE_KEY secret is set. Staying on paper.'); return null; }
   const {Connection, Keypair, PublicKey, VersionedTransaction, SystemProgram, Transaction} = await import('@solana/web3.js');
   const crypto = await import('node:crypto');
