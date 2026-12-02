@@ -14,6 +14,7 @@ async function j(url, tries = 4) {
   throw new Error('rate limited');
 }
 const coins = JSON.parse(fs.readFileSync(SCAN, 'utf8')).coins;
+const cupCount = {};
 const SIZE = Number(process.env.SIZE || 5), NET = 0.04, RENT = 0.30, HOUR = 12;
 const MODE = {jupiter: 0, phantom: 0.0085}; // swap fee per side
 let FEE = 0; // set per mode below
@@ -21,11 +22,37 @@ let FEE = 0; // set per mode below
 const side = liq => FEE + 0.003 + SIZE / (Math.max(liq || 0, 5000) / 2 + SIZE);
 const RULES = [];
 for (const [lo, hi] of [[0.05, 0.15], [0.05, 0.10], [0.10, 0.20], [0.15, 0.30]]) for (const trail of [0.1, 0.15, 0.2, 0.25]) for (const tp of [0, 0.3, 0.5, 1.0]) RULES.push({lo, hi, trail, tp}); // all TPs >= 30%, far above the ~1-3% round trip
-const label = r => `enter after +${r.lo * 100}–${r.hi * 100}% in 1h, trail ${r.trail * 100}%` + (r.tp ? `, take profit +${r.tp * 100}%` : ', no take profit');
+for (const W of [48, 96]) for (const trail of [0.1, 0.15, 0.2]) for (const tp of [0, 0.3, 0.5]) RULES.push({kind: 'cup', W, trail, tp});
+const label = r => r.kind === 'cup' ? `cup-and-handle breakout (${r.W / 12}h cup), trail ${r.trail * 100}%` + (r.tp ? `, take profit +${r.tp * 100}%` : ', no take profit') : `enter after +${r.lo * 100}–${r.hi * 100}% in 1h, trail ${r.trail * 100}%` + (r.tp ? `, take profit +${r.tp * 100}%` : ', no take profit');
+// Cup and handle, judged at candle k (signal acts on the next candle's open):
+// cup = W candles before the handle: left rim high, a rounded dip 12-50% deep in the middle, right side back within 8% of the rim.
+// handle = last 6-12 candles: a shallow pullback (2% to a third of the cup depth) that stays in the upper half of the cup.
+// breakout = candle k closes above the handle high and the rim, on volume above 1.5x the handle's average.
+function cup(c, k, W) {
+  for (const H of [6, 12]) {
+    const hs = k - H, cs = hs - W; if (cs < 0) continue;
+    const cupC = c.slice(cs, hs), hand = c.slice(hs, k);
+    const third = Math.floor(W / 3);
+    const left = Math.max(...cupC.slice(0, third).map(x => x.h));
+    const bottom = Math.min(...cupC.slice(third, 2 * third).map(x => x.l));
+    const right = Math.max(...cupC.slice(2 * third).map(x => x.h));
+    const depth = (left - bottom) / left;
+    if (depth < 0.12 || depth > 0.5 || right < left * 0.92) continue;
+    // rounded, not V: the lowest third should hold the cup's low and the edges should not
+    if (Math.min(...cupC.slice(0, third).map(x => x.l)) < bottom * 1.03 || Math.min(...cupC.slice(2 * third).map(x => x.l)) < bottom * 1.03) continue;
+    const hHigh = Math.max(...hand.map(x => x.h)), hLow = Math.min(...hand.map(x => x.l));
+    const pull = (hHigh - hLow) / hHigh;
+    if (pull < 0.02 || pull > depth / 3 || hLow < bottom + (left - bottom) / 2) continue;
+    const vAvg = hand.reduce((a, x) => a + (x.v || 0), 0) / H;
+    const b = c[k];
+    if (b.c > hHigh && b.c > left && (b.v || 0) > 1.5 * vAvg && vAvg > 0) return true;
+  }
+  return false;
+}
 function run(c, r, from, to, liq) {
   const SIDE = side(liq);
   let pos = null, wait = 0; const tr = [], days = {};
-  for (let i = Math.max(from, HOUR + 1); i < to; i++) {
+  for (let i = Math.max(from, HOUR + 1, r.kind === 'cup' ? r.W + 14 : 0); i < to; i++) {
     const x = c[i];
     if (pos) {
       pos.peak = Math.max(pos.peak, x.h);
@@ -37,6 +64,7 @@ function run(c, r, from, to, liq) {
       continue;
     }
     if (i < wait) continue;
+    if (r.kind === 'cup') { if (i > r.W + 13 && cup(c, i - 1, r.W)) pos = {entry: x.o, peak: x.o}; continue; }
     const prev = c[i - 1], ch = prev.c / c[i - 1 - HOUR].c - 1;
     if (ch >= r.lo && ch <= r.hi && prev.c > prev.o) pos = {entry: x.o, peak: x.o};
   }
@@ -55,7 +83,7 @@ for (const k of coins) {
       const d = await j(`${GT}/networks/solana/pools/${addr}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=base` + (before ? `&before_timestamp=${before}` : ''));
       const l = d.data?.attributes?.ohlcv_list || []; if (!l.length) break; raw.push(...l); before = l.at(-1)[0]; await sleep(2200); if (l.length < 1000) break;
     }
-    const c = [...new Map(raw.map(x => [x[0], x])).values()].sort((a, b) => a[0] - b[0]).map(([t, o, h, l, cl]) => ({t, o, h, l, c: cl}));
+    const c = [...new Map(raw.map(x => [x[0], x])).values()].sort((a, b) => a[0] - b[0]).map(([t, o, h, l, cl, v]) => ({t, o, h, l, c: cl, v}));
     if (c.length > 600) { data.push({symbol: k.symbol, mint: k.mint, liq: k.liq, c}); console.log('got', k.symbol, c.length); }
   } catch (e) { console.log('fail', k.symbol, e.message); }
 }
