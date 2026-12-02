@@ -26,5 +26,5 @@
   "_liveNote": "Dec 2 2026 19:52: back on real money at the owner's OK, with a stricter entry: 60% under the 24h high AND the 1-hour trend turning up (price above an hour ago, 15-min average above 60-min average) AND, after a stop, a 10% bounce off the stop price. Shares the wallet with JOB, $9 each.",
   "rugGuard": true,
   "maxTop10Pct": 40,
-  "_rugNote": "rugGuard: before a buy, watch 20 min and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away."
+  "_rugNote": "rugGuard: before a buy, look back over the last 20 min of chart and skip on liquidity pulls (30%+ in 1h or 20% in 10 min), dev wallet selling, big wallets piling up, holder spikes or drops, heavy 5-min selling, mint/freeze on, low organic score, top 10 over maxTop10Pct. While holding, any of the change-based flags sells right away."
 }

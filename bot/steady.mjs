@@ -45,7 +45,7 @@ const fresh = () => ({mode: 'paper', coin: cfg.coinName, mint: MINT, cash: cfg.b
   day: {key: dayKey(now()), pnl: 0, buys: 0}, totalPnl: 0, fees: 0, slip: 0, lastLossAt: 0, log: [], started: now(), runs: 0, tick: 0});
 let S;
 try { S = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch (e) { S = fresh(); }
-const log = msg => { S.log.unshift([now(), msg]); S.log = S.log.slice(0, 300); console.log(new Date().toISOString().slice(11, 19), msg); };
+const log = msg => { if (S.log[0]?.[1] === msg) { S.log[0][0] = now(); return; } S.log.unshift([now(), msg]); S.log = S.log.slice(0, 300); console.log(new Date().toISOString().slice(11, 19), msg); };
 
 // ---------- market data ----------
 async function getJSON(url, opts = {}) {
@@ -76,10 +76,12 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
 // ---------- paper trading ----------
 const noise = () => 0.001 + Math.random() * 0.004; // 0.1% to 0.5% extra
 const impact = (amt, liq) => amt / (Math.max(liq || 0, 1000) / 2 + amt);
-const NET_FEE = 0.02; // Solana network + priority fee per swap, in $ (Jupiter's API itself charges no fee)
+const NET_FEE = 0.02;
+const BUY_SLIP = () => cfg.buySlippagePct ?? 1; // buys use tighter slippage (default 1%) than sells
 const paper = {
-  async buy(spendUsd, price, info) {
+  async buy(spendUsd, price, info, solPrice, limit) {
     const worse = impact(spendUsd, info.liq) + noise();
+    if (limit && price * (1 + worse) > limit) throw new Error('Fill $' + (price * (1 + worse)).toPrecision(4) + ' would be above the limit $' + limit.toPrecision(4));
     if (worse * 100 > cfg.maxSlippagePct) throw new Error('Swap would cost ' + (worse * 100).toFixed(2) + '% in slippage, over your ' + cfg.maxSlippagePct + '% limit');
     const fill = price * (1 + worse);
     S.cash -= spendUsd + NET_FEE; S.fees += NET_FEE; S.slip += spendUsd * worse / (1 + worse);
@@ -126,8 +128,8 @@ async function setupLive() {
     for (const a of r.value) { const u = a.account.data.parsed.info.tokenAmount; raw += BigInt(u.amount); dec = u.decimals; }
     return {raw, dec, ui: Number(raw) / 10 ** dec};
   };
-  async function swap(inputMint, outputMint, amountRaw, check) {
-    const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`);
+  async function swap(inputMint, outputMint, amountRaw, check, slipPct = cfg.maxSlippagePct) {
+    const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`);
     check(q); // throws if the price is too far off what we expect
     const s = await getJSON(JUP + '/swap/v1/swap', {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
@@ -154,7 +156,7 @@ async function setupLive() {
       if (c.value.err) throw new Error('Withdraw failed: ' + JSON.stringify(c.value.err));
       return {sig, sol: (bal - fee) / 1e9};
     },
-    async buy(spendUsd, price, info, solPrice) {
+    async buy(spendUsd, price, info, solPrice, limit) {
       const sol0 = await solBal(), tok0 = await tokBal();
       const lamports = Math.floor(spendUsd / solPrice * 1e9);
       if (sol0 - lamports / 1e9 < cfg.solReserve) throw new Error('Not enough SOL in the bot wallet (has ' + sol0.toFixed(4) + ' SOL)');
@@ -163,7 +165,10 @@ async function setupLive() {
         const got = Number(q.outAmount) / 10 ** dec, implied = spendUsd / got;
         const worse = implied / price - 1;
         if (worse * 100 > cfg.maxPriceImpactPct) throw new Error('Quote is ' + (worse * 100).toFixed(2) + '% worse than the market price, over your ' + cfg.maxPriceImpactPct + '% limit. Skipped.');
-      });
+        // limit price: even the WORST fill the swap allows (quote minus slippage) must be at or under the limit
+        const worst = spendUsd / (Number(q.otherAmountThreshold) / 10 ** dec);
+        if (limit && worst > limit) throw new Error('Worst possible fill $' + worst.toPrecision(4) + ' is above the limit $' + limit.toPrecision(4) + '. Skipped.');
+      }, BUY_SLIP());
       const sol1 = await solBal(), tok1 = await tokBal();
       const qty = tok1.ui - tok0.ui, cost = (sol0 - sol1) * solPrice;
       if (qty <= 0) throw new Error('Swap confirmed but no JIMMY arrived. Check ' + sig);
@@ -273,16 +278,25 @@ function rugFlags(info, holding) {
   if (Number.isFinite(info.sell5m) && Number.isFinite(info.buy5m) && info.sell5m > 1000 && info.sell5m > (holding ? 5 : 3) * Math.max(info.buy5m, 1)) f.push('heavy selling (5-min sells ' + (info.sell5m / Math.max(info.buy5m, 1)).toFixed(1) + 'x buys)');
   return f.length ? f : null;
 }
+function chartFlags(price) {
+  const h = S.hist.filter(([t]) => t >= now() - 21 * 60e3);
+  if (h.length < 3 || h[0][0] > now() - 14 * 60e3) return ['not enough chart history yet'];
+  const f = [], top = Math.max(...h.map(x => x[1]));
+  for (let i = 1; i < h.length; i++) if (h[i][1] < h[i - 1][1] * 0.8) { f.push('price dropped ' + Math.round((1 - h[i][1] / h[i - 1][1]) * 100) + '% in one step in the last 20 min'); break; }
+  if (price < top * 0.7) f.push('price is ' + Math.round((1 - price / top) * 100) + '% under its 20-min high');
+  return f.length ? f : null;
+}
 function canBuy(price, info) {
   if (S.pos) return 'Already holding (never adds to a position)';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
   if (cfg.rugGuard) {
-    if (rugAt(60).length < 3 || (S.rug[0][0] > now() - 20 * 60e3)) return 'Rug check: watching the coin for 20 minutes before the first buy';
-    const red = rugFlags(info, 0);
-    if (red) { S.rugBlockedAt = now(); return 'Rug check failed: ' + red.join('; '); }
-    if (now() - (S.rugBlockedAt || 0) < 60 * 60e3) return 'Rug check: waiting an hour after the last red flag';
+    // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
+    // plus the coin's current safety numbers. Only waits 20 more minutes if something looked risky.
+    const red = rugFlags(info, 0) || chartFlags(price);
+    if (red) { S.rugBlockedAt = now(); return 'Rug check failed: ' + red.join('; ') + '. Checking again in 20 min'; }
+    if (now() - (S.rugBlockedAt || 0) < 20 * 60e3) return 'Rug check: waiting 20 min after the last red flag';
   }
   if (S.totalPnl <= -cfg.totalLossLimit) return 'Total loss limit hit (' + usd(cfg.totalLossLimit, 0) + '). Bot stopped buying';
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
@@ -375,10 +389,12 @@ async function step() {
   const spend = Math.min(cfg.buySize, bal, room);
   if (spend < 3) { S.waiting = 'Not enough money left for a buy'; return; }
   try {
-    const r = await T.buy(spend, px.coin, info, px.sol);
-    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, last: px.coin, at: now(), sig: r.sig};
+    // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
+    const limit = Math.min(S.buyAt || Infinity, px.coin * (1 + BUY_SLIP() / 100));
+    const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin};
     S.day.buys++;
-    log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' at ' + r.entry.toPrecision(4));
+    log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
   } catch (e) { log('Buy skipped: ' + e.message); }
 }
 
