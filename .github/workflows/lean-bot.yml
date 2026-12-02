@@ -1,6 +1,6 @@
-name: LEAN bot (practice)
+name: LEAN bot
 
-# LEAN dip bot: practice only (paperOnly in bot/lean-config.json), same engine as STEADY and JOB.
+# LEAN dip bot: real money ($4 a buy, config bot/lean-config.json), same engine as STEADY and JOB.
 
 on:
   schedule:

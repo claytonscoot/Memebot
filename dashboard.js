@@ -61,6 +61,14 @@ async function load() {
   $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
   $('tradesE').hidden = all.length > 0;
 }
+// Plain-English "when it buys / sells" note for each dip bot
+function plain(b, S) {
+  const c = S.cfg || {};
+  if (!c.dipFromHighPct) return '';
+  const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${px(S.buyAt)}.` : '');
+  const sell = `Sells at +${c.takeProfitPct}% profit, or cuts the loss at −${c.stopLossPct}%.` + (c.rugGuard ? ' Sells right away on rug warning signs (liquidity pulled, dev selling, big sell-off).' : '') + (c.rearmPct ? ` After a stop it waits for a ${c.rearmPct}% bounce before buying again.` : '');
+  return `<div class="now"><b>When it buys:</b> ${esc(buy)}<br><b>When it sells:</b> ${esc(sell)}</div>`;
+}
 function card(b) {
     const S = b.S, c = S.cfg || {}, p = S.pos, isLive = S.mode === 'live';
     let posHtml = '<div class="now">No open position.</div>';
@@ -73,6 +81,7 @@ function card(b) {
     const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
     return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
       <div class="note" style="margin:0">${esc(rule)}</div>
+      ${plain(b, S)}
       <div class="kv"><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
       ${posHtml}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>

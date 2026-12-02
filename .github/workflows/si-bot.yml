@@ -1,6 +1,6 @@
-name: SI bot (practice)
+name: SI bot
 
-# SI dip bot: practice only (paperOnly in bot/si-config.json), same engine as STEADY and JOB.
+# SI dip bot: real money ($4 a buy, config bot/si-config.json), same engine as STEADY and JOB.
 
 on:
   schedule:
