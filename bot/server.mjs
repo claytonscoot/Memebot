@@ -212,6 +212,36 @@ async function checkWallet() {
   } catch (e) { walletOk = false; say('Wallet check failed: ' + e.message); }
 }
 
+// ---- give back the rent on empty coin accounts (Solana holds ~0.0015 SOL per account) ----
+// Only accounts with a zero balance, and never one for a coin any running bot trades (it would just be re-created).
+async function closeEmptyAccounts() {
+  if (!LIVE || !started || !unlockedKey) return;
+  try {
+    const {Connection, Keypair, PublicKey, Transaction, TransactionInstruction} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default;
+    const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey));
+    const send = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
+    const idx = new Connection('https://api.mainnet-beta.solana.com', 'confirmed');
+    const botMints = new Set([...bots.values()].map(b => { try { return JSON.parse(b.cfgText).contract; } catch (e) { return null; } }));
+    let n = 0, sol = 0;
+    for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+      const r = await idx.getParsedTokenAccountsByOwner(kp.publicKey, {programId: new PublicKey(prog)});
+      for (const a of r.value) {
+        const i = a.account.data.parsed.info;
+        if (i.tokenAmount.amount !== '0' || botMints.has(i.mint)) continue;
+        try {
+          const ix = new TransactionInstruction({programId: new PublicKey(prog), data: Buffer.from([9]), keys: [
+            {pubkey: a.pubkey, isSigner: false, isWritable: true}, {pubkey: kp.publicKey, isSigner: false, isWritable: true}, {pubkey: kp.publicKey, isSigner: true, isWritable: false}]});
+          const {blockhash} = await send.getLatestBlockhash();
+          const tx = new Transaction({feePayer: kp.publicKey, recentBlockhash: blockhash}).add(ix); tx.sign(kp);
+          const sig = await send.sendRawTransaction(tx.serialize());
+          for (let k = 0; k < 15; k++) { await new Promise(r => setTimeout(r, 2000)); const st = (await send.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st?.confirmationStatus) { if (!st.err) { n++; sol += a.account.lamports / 1e9; } break; } }
+        } catch (e) { say('Could not close empty account for ' + i.mint.slice(0, 6) + ': ' + e.message.slice(0, 120)); }
+      }
+    }
+    if (n) say(`Closed ${n} empty coin accounts and got back ${sol.toFixed(5)} SOL of deposits.`); else say('No empty coin accounts to close.');
+  } catch (e) { say('Empty-account cleanup skipped: ' + e.message.slice(0, 150)); }
+}
+
 // ---- start ----
 setup();
 await checkWallet();
@@ -226,6 +256,7 @@ for (const b of ['auto-data']) branchDir(b);
 await restoreKV();
 started = true;
 reconcile();
+setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
 setInterval(keepLock, 10e3);
 setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}`); } catch (e) {} } }, 5 * 60e3);
 setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
