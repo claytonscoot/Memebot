@@ -1,0 +1,69 @@
+// One view-only dashboard for every bot. It cannot trade.
+{
+const RAW = 'https://raw.githubusercontent.com/claytonscoot/Memebot/';
+const BOTS = [
+  {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html'},
+  {key: 'job', name: 'JOB', src: 'job-data/job.json', page: 'steady.html?coin=job'},
+  {key: 'jimmy', name: 'JIMMY', src: 'jimmy-data/jimmy.json', page: 'jimmy.html'},
+  {key: 'scalper', name: 'Practice scalper', src: 'data/state.json', page: 'index.html'}
+];
+const GOAL = 375;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd = (v, d=2) => v == null || !isFinite(v) ? '–' : (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sgn = v => !isFinite(v) ? '–' : (v >= 0 ? '+$' : '-$') + Math.abs(v).toFixed(2);
+const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m/60) + ' hr ago' : Math.round(m/1440) + ' days ago'; };
+const when = t => new Date(t).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+const px = v => v ? '$' + Number(v).toPrecision(4) : '–';
+
+async function get(b) {
+  try { const r = await fetch(RAW + b.src + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return null; return await r.json(); } catch (e) { return null; }
+}
+async function load() {
+  const data = await Promise.all(BOTS.map(get));
+  const bots = BOTS.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
+  const live = bots.filter(b => b.S.mode === 'live');
+  // shared wallet: newest SOL reading + every live open position
+  const fresh = live.filter(b => b.S.walletUsd != null).sort((a, b) => b.S.updated - a.S.updated)[0];
+  const posVal = live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) : 0), 0);
+  const wallet = fresh ? fresh.S.walletUsd + posVal : null;
+  const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name})));
+  const livePnl = live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
+  $('tag').textContent = live.length ? 'LIVE: ' + live.map(b => b.name).join(' + ') : 'PRACTICE ONLY';
+  const newest = Math.max(...bots.map(b => b.S.updated || 0));
+  $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
+  $('wallet').textContent = wallet != null ? usd(wallet) : '–';
+  $('pnl').textContent = wallet != null ? 'in the bot wallet' : 'waiting for the first live reading';
+  $('pnl').className = 'chg';
+  $('livePnl').textContent = sgn(livePnl); $('livePnl').className = livePnl >= 0 ? 'up' : 'dn';
+  $('nOpen').textContent = live.filter(b => b.S.pos).length;
+  $('nClosed').textContent = liveClosed.length;
+  $('wr').textContent = liveClosed.length ? Math.round(liveClosed.filter(t => t.pnl > 0).length / liveClosed.length * 100) + '%' : '–';
+  const prog = Math.max(0, Math.min(1, livePnl / GOAL));
+  $('prog').style.width = (prog * 100).toFixed(1) + '%';
+  $('progT').textContent = usd(Math.max(0, livePnl)) + ' of $' + GOAL + ' won back (' + (prog * 100).toFixed(1) + '%).';
+  $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
+  $('bots').innerHTML = bots.map(b => {
+    const S = b.S, c = S.cfg || {}, p = S.pos, isLive = S.mode === 'live';
+    let posHtml = '<div class="now">No open position.</div>';
+    if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
+    else if (p) {
+      const v = p.value ?? p.cost, stop = c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
+      posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${px(p.entry)}</div><div><span>Price now</span>${px(S.price)}</div><div><span>Sells at (take profit)</span>${px(tp)}</div><div><span>Stop</span>${px(stop)}</div></div>`;
+    }
+    const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
+    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}% · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
+    return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
+      <div class="note" style="margin:0">${esc(rule)}</div>
+      <div class="kv"><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
+      ${posHtml}
+      <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
+      <div class="now"><a href="${b.page}">Details</a></div></section>`;
+  }).join('');
+  const all = bots.filter(b => b.key !== 'scalper').flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name + (b.S.mode === 'live' ? '' : ' (practice)')}))).sort((a, b) => b.at - a.at).slice(0, 100);
+  $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
+  $('tradesE').hidden = all.length > 0;
+}
+$('refreshBtn').onclick = load;
+load(); setInterval(load, 60e3);
+}

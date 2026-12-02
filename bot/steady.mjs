@@ -299,7 +299,8 @@ async function step() {
 
 async function equity() {
   if (!live) return S.cash + (S.pos ? S.pos.qty * (S.price || S.pos.entry) : 0);
-  return (await live.balanceUsd(S.solPrice)) + cfg.solReserve * S.solPrice + (S.pos ? S.pos.qty * S.price : 0);
+  S.walletUsd = (await live.balanceUsd(S.solPrice)) + (cfg.solReserve + 0.002) * S.solPrice; // all SOL in the shared bot wallet
+  return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }
 const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE, JSON.stringify(S)); };
 
