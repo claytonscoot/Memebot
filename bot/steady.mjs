@@ -282,9 +282,13 @@ function pivots(rows, n, src, out) {
     if (rows[i].h >= Math.max(...w.map(r => r.h))) out.push({v: rows[i].h, src});
   }
 }
+let levelsStart = 0, levelsBackoff = 3 * 60e3;
 async function refreshLevels() {
-  if (process.env.MOCK_MARKET || (S.levels && now() - S.levels.at < 15 * 60e3)) return;
-  if (S.levelsTryAt && now() - S.levelsTryAt < 3 * 60e3) return;
+  if (process.env.MOCK_MARKET || (S.levels && now() - S.levels.at < 30 * 60e3)) return;
+  // spread the chart downloads out so all the bots don't hit GeckoTerminal at once (it rate-limits)
+  if (!levelsStart) levelsStart = now() + Math.random() * (S.levels ? 20 : 6) * 60e3;
+  if (now() < levelsStart) return;
+  if (S.levelsTryAt && now() - S.levelsTryAt < levelsBackoff) return;
   S.levelsTryAt = now();
   try {
     if (!cfg.pool) { const p = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/tokens/' + MINT + '/pools?page=1'); cfg.pool = p?.data?.[0]?.attributes?.address; if (!cfg.pool) throw new Error('no pool found'); }
@@ -302,8 +306,8 @@ async function refreshLevels() {
     const lines = [];
     for (const x of pts) { const g = lines[lines.length - 1]; if (g && x.v <= g.lo * 1.03) { g.vs.push(x.v); g.src.add(x.src); } else lines.push({lo: x.v, vs: [x.v], src: new Set([x.src])}); }
     S.levels = {at: now(), lines: lines.map(g => ({v: g.vs.reduce((a, b) => a + b, 0) / g.vs.length, touches: g.vs.length, src: [...g.src].join('+')})), bars: hr.length + '/' + day.length + '/' + wk.length};
-    S.levelsTryAt = 0;
-  } catch (e) { log('Couldn\'t load chart lines (' + e.message + '). Trying again in 3 min.'); }
+    S.levelsTryAt = 0; levelsBackoff = 3 * 60e3;
+  } catch (e) { levelsBackoff = Math.min(20 * 60e3, levelsBackoff * 1.5) + Math.random() * 60e3; log('Couldn\'t load chart lines (' + e.message.slice(0, 40) + '). Trying again in ' + Math.round(levelsBackoff / 60e3) + ' min.'); }
 }
 // support = nearest line at or under the price; resistance = nearest line at least 3% above it
 function levelsAt(price) {

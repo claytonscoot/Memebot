@@ -37,7 +37,7 @@ function branchDir(branch) {
   if (!fs.existsSync(d)) {
     fs.mkdirSync(`${ROOT}/.data`, {recursive: true});
     try { git(['fetch', '-q', '--depth', '1', 'origin', `${branch}:refs/remotes/origin/${branch}`]); git(['worktree', 'add', '-q', '-B', branch, d, `origin/${branch}`]); }
-    catch (e) { git(['worktree', 'add', '-q', '--orphan', '-b', branch, d]); }
+    catch (e) { try { git(['worktree', 'add', '-q', '--orphan', '-b', branch, d]); } catch (e2) { fs.mkdirSync(d, {recursive: true}); } } // older git has no --orphan: a plain folder is enough
   }
   return d;
 }
