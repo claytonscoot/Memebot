@@ -2,8 +2,8 @@
 {
 const RAW = 'https://raw.githubusercontent.com/claytonscoot/Memebot/';
 const BOTS = [
-  {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html'},
-  {key: 'job', name: 'JOB', src: 'job-data/job.json', page: 'steady.html?coin=job'},
+  {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html', fresh: true},
+  {key: 'job', name: 'JOB', src: 'job-data/job.json', page: 'steady.html?coin=job', fresh: true},
   {key: 'jimmy', name: 'JIMMY', src: 'jimmy-data/jimmy.json', page: 'jimmy.html'},
   {key: 'scalper', name: 'Practice scalper', src: 'data/state.json', page: 'index.html'}
 ];
@@ -16,7 +16,17 @@ const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ?
 const when = t => new Date(t).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
 const px = v => v ? '$' + Number(v).toPrecision(4) : '–';
 
+// raw.githubusercontent.com can be up to 5 minutes behind, so real-money bots are read from
+// GitHub's API (always current; 60 reads an hour per phone, so it refreshes every 2.5 min).
+const API = 'https://api.github.com/repos/claytonscoot/Memebot/contents/';
 async function get(b) {
+  if (b.fresh) {
+    try {
+      const [branch, file] = b.src.split('/');
+      const r = await fetch(API + file + '?ref=' + branch + '&t=' + Date.now(), {headers: {accept: 'application/vnd.github.raw'}, cache: 'no-store'});
+      if (r.ok) return await r.json();
+    } catch (e) {}
+  }
   try { const r = await fetch(RAW + b.src + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return null; return await r.json(); } catch (e) { return null; }
 }
 async function load() {
@@ -65,5 +75,5 @@ async function load() {
   $('tradesE').hidden = all.length > 0;
 }
 $('refreshBtn').onclick = load;
-load(); setInterval(load, 60e3);
+load(); setInterval(load, 150e3);
 }
