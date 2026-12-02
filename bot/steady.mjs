@@ -25,7 +25,7 @@ const TICK_MS = Number(process.env.TICK_MS || 15000);
 const JUP = process.env.JUP_API || 'https://lite-api.jup.ag';
 const SOL = 'So11111111111111111111111111111111111111112';
 const MAIN_WALLET = {start: '5k', end: 'fQ'};
-const HARD_CAP_USD = 20; // most real money the bot will ever put into one trade, and its total loss limit // owner's main Phantom wallet (5k…fQ): never trade with it
+const HARD_CAP_USD = 25; // most real money one bot will ever put into one trade, and its total loss limit (wallet ~$84 since Dec 2 20:37, 6 bots) // owner's main Phantom wallet (5k…fQ): never trade with it
 
 const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
 cfg.buySize = Math.min(cfg.buySize, HARD_CAP_USD); cfg.budget = Math.min(cfg.budget, HARD_CAP_USD);

@@ -1,0 +1,70 @@
+name: FLOAT bot (practice)
+
+# FLOAT dip bot: practice only for now ($12 a buy planned, config bot/float-config.json), same engine as STEADY and JOB.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: float-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm install --no-audit --no-fund
+
+      - name: Get saved results (float-data branch)
+        run: |
+          git config user.name "float-bot"
+          git config user.email "float-bot@users.noreply.github.com"
+          if git fetch --depth 1 origin float-data; then
+            git worktree add data origin/float-data
+            cd data && git checkout -B float-data
+          else
+            git worktree add --orphan -b float-data data
+          fi
+
+      - name: Run the bot for about 4.5 minutes (saving results every minute)
+        run: |
+          node bot/steady.mjs data/float.json &
+          BOT=$!
+          while kill -0 $BOT 2>/dev/null; do
+            sleep 60
+            (cd data && git add float.json && git commit -q -m "FLOAT bot update" && git push -q origin float-data 2>/dev/null) || true
+          done
+          wait $BOT
+        env:
+          RUN_SECONDS: "270"
+          CONFIG_FILE: bot/float-config.json
+          LIVE_TRADING: ${{ vars.STEADY_LIVE }}
+          BOT_PRIVATE_KEY: ${{ secrets.STEADY_BOT_KEY }}
+          RPC_URL: ${{ secrets.RPC_URL }}
+
+      - name: Save results
+        run: |
+          cd data
+          git add float.json
+          git commit -q -m "FLOAT bot update" || exit 0
+          for i in 1 2 3; do git push origin float-data && exit 0; sleep 5; done
+          exit 1
+
+      - name: Start the next run right away
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run float-bot.yml --ref main -R ${{ github.repository }}
