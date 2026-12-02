@@ -33,7 +33,8 @@ jobs:
           END=$(( $(date +%s) + 330*60 ))
           while [ $(date +%s) -lt $END ]; do
             START=$(date +%s)
-            if timeout 9m node bot/screener.mjs out/screener.json; then
+            timeout 9m node bot/screener.mjs out/screener.json || echo "scan cut short, publishing what it has"
+            if [ -s out/screener.json ]; then
               (cd out && git add screener.json && git commit -q --amend -m "Screener update" 2>/dev/null || git commit -q -m "Screener update"; git push -q -f origin screener-data) || echo "push failed"
             fi
             WAIT=$(( 600 - ($(date +%s) - START) )); [ $WAIT -gt 0 ] && sleep $WAIT

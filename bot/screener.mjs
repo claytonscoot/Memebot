@@ -69,6 +69,8 @@ function patterns(h) {
 }
 
 const coins = [];
+// write after every coin so a slow run still publishes what it has
+const save = cs => { fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache)); fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), note: 'Read-only screener. Safety checks are marked in safeFails; flags come from 5m and 1h candles.', coins: cs}, null, 1)); };
 for (const t of picked) {
   const row = {mint: t.id, symbol: t.symbol, name: t.name, ageHours: Math.round(ageH(t)), mcap: Math.round(t.mcap || 0), liq: Math.round(t.liquidity || 0), holders: t.holderCount || 0,
     top10Pct: t.audit?.topHoldersPercentage != null ? +t.audit.topHoldersPercentage.toFixed(1) : null, vol24h: Math.round(vol(t)),
@@ -82,7 +84,8 @@ for (const t of picked) {
     if (!addr) { const p = await j(`${GT}/networks/solana/tokens/${t.id}/pools?page=1`); addr = p.data?.[0]?.attributes?.address; if (addr) poolCache[t.id] = addr; await sleep(2100); }
     if (addr) {
       const get = async (tf, agg, lim) => { const d = await j(`${GT}/networks/solana/pools/${addr}/ohlcv/${tf}?aggregate=${agg}&limit=${lim}&currency=usd&token=base`); await sleep(2100); return (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, c, v]) => ({t, o, h, l, c, v})).sort((a, b) => a.t - b.t); };
-      const m5 = await get('minute', 5, 48), h1 = await get('hour', 1, 120), d1 = await get('day', 1, 14);
+      const m5 = await get('minute', 5, 48), h1 = await get('hour', 1, 336);
+      const d1 = []; for (let k = h1.length - 1; k >= 0 && d1.length < 14; k -= 24) d1.unshift(h1[k]); // daily closes from hourly bars (2 calls per coin instead of 3)
       row.spark5m = m5.slice(-24).map(x => x.c); row.spark1h = h1.slice(-24).map(x => x.c); row.spark1d = d1.slice(-14).map(x => x.c);
       if (m5.length > 13) { const last = m5.at(-1), avg = m5.slice(-13, -1).reduce((s, x) => s + (x.v || 0), 0) / 12; row.flags.volumeSpike = avg > 0 && (last.v || 0) > 3 * avg; }
       if (h1.length >= 24) {
@@ -96,6 +99,7 @@ for (const t of picked) {
     }
   } catch (e) { row.dataError = e.message; }
   coins.push(row);
+  save(coins);
   console.log(row.symbol, row.safe ? 'safe' : 'flagged', JSON.stringify(row.flags));
 }
 fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache));
