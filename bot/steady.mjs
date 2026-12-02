@@ -98,10 +98,18 @@ let live = null;
 async function setupLive() {
   if (process.env.LIVE_TRADING !== 'on') return null;
   if (!process.env.BOT_PRIVATE_KEY) { log('LIVE_TRADING is on but no BOT_PRIVATE_KEY secret is set. Staying on paper.'); return null; }
-  const {Connection, Keypair, PublicKey, VersionedTransaction} = await import('@solana/web3.js');
+  const {Connection, Keypair, PublicKey, VersionedTransaction, SystemProgram, Transaction} = await import('@solana/web3.js');
+  const crypto = await import('node:crypto');
   const bs58 = (await import('bs58')).default;
   const raw = process.env.BOT_PRIVATE_KEY.trim();
-  const kp = Keypair.fromSecretKey(raw.startsWith('[') ? Uint8Array.from(JSON.parse(raw)) : bs58.decode(raw));
+  // The secret can be a real private key, OR a long passphrase the owner made up. A passphrase is
+  // turned into a wallet with scrypt (slow on purpose), so nobody ever has to see or copy a key.
+  let kp = null;
+  try { kp = raw.startsWith('[') ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw))) : (bs58.decode(raw).length === 64 ? Keypair.fromSecretKey(bs58.decode(raw)) : null); } catch (e) {}
+  if (!kp) {
+    if (raw.length < 24) throw new Error('The STEADY_BOT_KEY passphrase is too short. Use at least 24 characters.');
+    kp = Keypair.fromSeed(crypto.scryptSync(raw, 'memebot-steady-wallet-v1', 32, {N: 2 ** 17, r: 8, p: 1, maxmem: 512 * 1024 * 1024}));
+  }
   const addr = kp.publicKey.toBase58();
   if (addr.startsWith(MAIN_WALLET.start) && addr.endsWith(MAIN_WALLET.end)) throw new Error('This key looks like your MAIN Phantom wallet. The bot will not use it. Make a new wallet for the bot.');
   const conn = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
@@ -128,6 +136,19 @@ async function setupLive() {
   }
   return {
     addr,
+    async withdrawAll(to) {
+      const dest = new PublicKey(to);
+      const bal = await conn.getBalance(kp.publicKey);
+      const fee = 5000;
+      if (bal <= fee) return null;
+      const {blockhash, lastValidBlockHeight} = await conn.getLatestBlockhash();
+      const tx = new Transaction({feePayer: kp.publicKey, blockhash, lastValidBlockHeight}).add(SystemProgram.transfer({fromPubkey: kp.publicKey, toPubkey: dest, lamports: bal - fee}));
+      tx.sign(kp);
+      const sig = await conn.sendRawTransaction(tx.serialize());
+      const c = await conn.confirmTransaction({signature: sig, blockhash, lastValidBlockHeight}, 'confirmed');
+      if (c.value.err) throw new Error('Withdraw failed: ' + JSON.stringify(c.value.err));
+      return {sig, sol: (bal - fee) / 1e9};
+    },
     async buy(spendUsd, price, info, solPrice) {
       const sol0 = await solBal(), tok0 = await tokBal();
       const lamports = Math.floor(spendUsd / solPrice * 1e9);
@@ -300,7 +321,14 @@ const end = RUN_SECONDS > 0 ? now() + RUN_SECONDS * 1000 : Infinity;
 while (now() < end) {
   const t0 = now();
   try {
-    if (S.mode === 'live' && !live) S.waiting = 'Live is switched off';
+    if (live && cfg.withdrawTo) {
+      // Cash out: sell any coin, send all SOL to the owner's address, then stop.
+      if (S.pos) { const px = await market.prices(); const r = await live.sell(S.pos, px.coin, info, true, px.sol); log('SOLD for cash-out: ' + sgn(r.out - S.pos.cost)); S.totalPnl += r.out - S.pos.cost; S.pos = null; }
+      const w = await live.withdrawAll(cfg.withdrawTo);
+      if (w) log('Sent ' + w.sol.toFixed(4) + ' SOL to ' + cfg.withdrawTo + ' (' + w.sig + ')');
+      S.waiting = 'Cashed out to ' + cfg.withdrawTo.slice(0, 4) + '…' + cfg.withdrawTo.slice(-4) + '. Not trading.';
+    }
+    else if (S.mode === 'live' && !live) S.waiting = 'Live is switched off';
     else if (S.blocked) S.waiting = S.blocked;
     else await step();
     S.lastError = null;

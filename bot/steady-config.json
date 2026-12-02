@@ -26,5 +26,8 @@
   "maxBuysPerDay": 4,
 
   "minLiquidity": 15000,
-  "solReserve": 0.02
+  "solReserve": 0.02,
+
+  "_withdrawNote": "To cash out: put your Phantom address in withdrawTo. The bot sells any STEADY, sends all its SOL there, and stops.",
+  "withdrawTo": ""
 }

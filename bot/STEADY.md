@@ -10,4 +10,4 @@ Separate from the JIMMY bot: its own code (`bot/steady.mjs`), rules (`bot/steady
 
 **Backtest (4.7 days, Nov 28 to Dec 2):** the 60%-dip rule made about +$31 on $20 trades over 9-10 trades, but it was the best of 72 rule sets on a tiny sample, so it's overfit. Fixed market-cap levels ($100K, $120K, $150K) lost money because each support level broke the next day.
 
-**Live switch:** paper (fake money) unless the repo variable `STEADY_LIVE` is `on` AND the secret `STEADY_BOT_KEY` holds the key of a new wallet used only for this bot. To stop live trading, delete `STEADY_LIVE`.
+**Live switch:** paper (fake money) unless the repo variable `STEADY_LIVE` is `on` AND the secret `STEADY_BOT_KEY` is set. The secret can be a private key or a long made-up passphrase (24+ characters); a passphrase is turned into the bot's own wallet (scrypt), so nobody has to export or see a key. The bot shows its wallet address on its page; send it SOL there. To stop live trading, delete `STEADY_LIVE`. To cash out, put your Phantom address in `withdrawTo` in `bot/steady-config.json`: the bot sells, sends all SOL there, and stops.
