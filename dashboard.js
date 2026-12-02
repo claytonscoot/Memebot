@@ -4,6 +4,7 @@ const RAW = 'https://raw.githubusercontent.com/claytonscoot/Memebot/';
 const BOTS = [
   {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html', fresh: true},
   {key: 'job', name: 'JOB', src: 'job-data/job.json', page: 'steady.html?coin=job', fresh: true},
+  {key: 'si', name: 'SI', src: 'si-data/si.json', page: 'steady.html?coin=si', fresh: true},
   {key: 'jimmy', name: 'JIMMY', src: 'jimmy-data/jimmy.json', page: 'jimmy.html'},
   {key: 'scalper', name: 'Practice scalper', src: 'data/state.json', page: 'index.html'}
 ];
@@ -40,7 +41,6 @@ async function load() {
   const hist = bots.filter(b => b.S.liveHistory).map(b => ({...b.S.liveHistory, name: b.name}));
   const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))));
   const livePnl = hist.reduce((a, h) => a + (h.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
-  $('tag').textContent = 'REAL MONEY';
   const newest = Math.max(0, ...live.map(b => b.S.updated || 0));
   $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
   $('wallet').textContent = wallet != null ? usd(wallet) : '–';
@@ -54,7 +54,13 @@ async function load() {
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
   $('progT').textContent = usd(Math.max(0, livePnl)) + ' of $' + GOAL + ' won back (' + (prog * 100).toFixed(1) + '%).';
   $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
-  $('bots').innerHTML = (live.length ? live : []).map(b => {
+  $('bots').innerHTML = live.map(card).join('') || '<div class="empty">No real-money bots running.</div>';
+  $('testBots').innerHTML = bots.filter(b => b.S.mode !== 'live').map(card).join('') || '<div class="empty">No practice bots.</div>';
+  const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
+  $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
+  $('tradesE').hidden = all.length > 0;
+}
+function card(b) {
     const S = b.S, c = S.cfg || {}, p = S.pos, isLive = S.mode === 'live';
     let posHtml = '<div class="now">No open position.</div>';
     if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
@@ -70,11 +76,50 @@ async function load() {
       ${posHtml}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       <div class="now"><a href="${b.page}">Details</a></div></section>`;
-  }).join('');
-  const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
-  $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
-  $('tradesE').hidden = all.length > 0;
+  }
+
+// ---- Screener (Tests tab). Read-only list from the scanner job. ----
+let SCR = null, FILTER = 'all';
+async function loadScreener() {
+  try { const r = await fetch(RAW + 'screener-data/screener.json?t=' + Date.now(), {cache: 'no-store'}); SCR = r.ok ? await r.json() : null; } catch (e) { SCR = null; }
+  drawScreener();
 }
-$('refreshBtn').onclick = load;
+const pct = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '') + Number(v).toFixed(1) + '%';
+const big = v => v == null || !isFinite(v) ? '–' : v >= 1e9 ? '$' + (v/1e9).toFixed(1) + 'B' : v >= 1e6 ? '$' + (v/1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + Math.round(v/1e3) + 'K' : '$' + Math.round(v);
+const age = h => h == null ? '–' : h < 1 ? Math.round(h * 60) + ' min' : h < 48 ? Math.round(h) + ' hr' : Math.round(h / 24) + ' days';
+function spark(xs) {
+  xs = (xs || []).filter(Number.isFinite);
+  if (xs.length < 2) return '<svg viewBox="0 0 100 40"></svg>';
+  const lo = Math.min(...xs), hi = Math.max(...xs), r = hi - lo || 1;
+  const pts = xs.map((v, i) => (i / (xs.length - 1) * 100).toFixed(1) + ',' + (37 - (v - lo) / r * 34).toFixed(1)).join(' ');
+  const col = xs[xs.length - 1] >= xs[0] ? 'var(--up)' : 'var(--dn)';
+  return `<svg viewBox="0 0 100 40" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function drawScreener() {
+  if (!SCR || !Array.isArray(SCR.coins)) { $('scrStatus').textContent = 'The scanner is starting up. The first list should appear within about 10 minutes.'; $('coins').innerHTML = ''; return; }
+  const key = $('sort').value;
+  let cs = SCR.coins.filter(c => FILTER === 'all' ? true : FILTER === 'safe' ? c.safe : c.flags?.[FILTER]);
+  cs.sort((a, b) => key === 'ageHours' ? (a.ageHours ?? 1e9) - (b.ageHours ?? 1e9) : (b[key] ?? -1e18) - (a[key] ?? -1e18));
+  $('scrStatus').textContent = `${SCR.coins.length} coins scanned, ${cs.length} shown. Updated ${ago(SCR.updated)}. A flag is a pattern, not a buy signal.`;
+  $('coins').innerHTML = cs.map(c => {
+    const f = c.flags || {};
+    const flags = [f.longHandle && `<span class="flag hot">Long handle${c.handleMinutes ? ' · ' + age(c.handleMinutes / 60) : ''}</span>`, f.cupHandle && '<span class="flag hot">Cup &amp; handle</span>', f.uptrend1h && '<span class="flag ok">1h up</span>', f.volumeSpike && '<span class="flag ok">Volume spike</span>', c.safe ? '<span class="flag ok">Passes safety</span>' : `<span class="flag bad">Risky: ${esc((c.safeFails || []).join(', ') || 'failed checks')}</span>`].filter(Boolean).join(' ');
+    return `<section class="panel coin"><h3>${esc(c.symbol || '?')} <span class="sub">${esc(c.name || '')}</span></h3>
+      <div class="sub mono">${esc(c.mint)}</div>
+      <div class="kv"><div><span>Running for</span>${age(c.ageHours)}</div><div><span>Market cap</span>${big(c.mcap)}</div><div><span>Liquidity</span>${big(c.liq)}</div><div><span>24h volume</span>${big(c.vol24h)}</div><div><span>Holders</span>${c.holders != null ? Number(c.holders).toLocaleString() : '–'}${c.top10Pct != null ? ' · top 10 own ' + Math.round(c.top10Pct) + '%' : ''}</div></div>
+      <div class="sparks"><div>5 min chart <b class="${c.ch5m>=0?'up':'dn'}">${pct(c.ch5m)}</b>${spark(c.spark5m)}</div><div>1 hour chart <b class="${c.ch1h>=0?'up':'dn'}">${pct(c.ch1h)}</b>${spark(c.spark1h)}</div><div>1 day chart <b class="${c.ch24h>=0?'up':'dn'}">${pct(c.ch24h)}</b>${spark(c.spark1d)}</div></div>
+      <div class="chips" style="margin-bottom:0">${flags}</div></section>`;
+  }).join('') || '<div class="empty">No coins match this filter right now.</div>';
+}
+$('filters').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; FILTER = b.dataset.f; for (const x of $('filters').querySelectorAll('button')) x.setAttribute('aria-pressed', x === b); drawScreener(); });
+$('sort').onchange = drawScreener;
+function showTab() {
+  const t = location.hash === '#tests';
+  $('realView').hidden = t; $('testView').hidden = !t;
+  $('tabReal').setAttribute('aria-selected', !t); $('tabTests').setAttribute('aria-selected', t);
+}
+addEventListener('hashchange', showTab); showTab();
+loadScreener(); setInterval(loadScreener, 120e3);
+$('refreshBtn').onclick = () => { load(); loadScreener(); };
 load(); setInterval(load, 75e3);
 }

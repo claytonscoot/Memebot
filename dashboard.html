@@ -76,11 +76,36 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 .now{font-size:14px;margin-top:10px;color:var(--mute)}.now b{color:var(--ink)}
 .bar{height:10px;background:var(--rule);border-radius:5px;overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;background:var(--up)}
 .mono{word-break:break-all;font-size:13px}
+.tabs{display:flex;gap:6px;margin-top:16px;border-bottom:1px solid var(--rule)}
+.tabs a{font-weight:700;text-decoration:none;color:var(--mute);padding:10px 14px;min-height:44px;display:flex;align-items:center;border-bottom:3px solid transparent;margin-bottom:-1px}
+.tabs a[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
+.view[hidden]{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chips button{min-height:36px;padding:0 12px;font-size:14px;border-color:var(--rule)}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chips select{font:inherit;font-size:14px;min-height:36px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--ink);padding:0 8px}
+.coins{display:grid;gap:12px}
+@media(min-width:900px){.coins{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.coin h3{margin:0;font-size:17px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.coin .sub{font-size:13px;color:var(--mute)}
+.sparks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.sparks div{font-size:12px;color:var(--mute)}
+.sparks svg{display:block;width:100%;height:40px;margin-top:2px}
+.flag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:4px;border:1px solid var(--rule)}
+.flag.hot{background:var(--acc);border-color:var(--acc);color:#fff}
+.flag.ok{color:var(--up);border-color:currentColor}.flag.bad{color:var(--dn);border-color:currentColor}
+.test-tag{background:var(--mute)}
 </style>
 </head>
 <body>
 <div class="band">
-<header><div><h1>Bot Dashboard <span class="tag" id="tag">REAL MONEY</span></h1><div class="status" id="status">Loading…</div></div></header>
+<header><div><h1>Bot Dashboard</h1><div class="status" id="status">Loading…</div></div></header>
+<nav class="tabs" role="tablist">
+  <a href="#real" id="tabReal" role="tab" aria-selected="true">Real account</a>
+  <a href="#tests" id="tabTests" role="tab" aria-selected="false">Tests &amp; Screener</a>
+</nav>
+<div class="view" id="realView">
+<p class="note"><span class="tag">REAL MONEY</span> Only real trades from the bot wallet are shown here.</p>
 <section class="panel" style="margin-top:20px">
   <div class="readout"><div class="big" id="wallet">–</div><div class="chg" id="pnl"></div></div>
   <div class="figs">
@@ -102,7 +127,27 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
   <div class="scroll"><table><thead><tr><th>When</th><th>Coin</th><th>P&amp;L</th><th>Why</th></tr></thead><tbody id="trades"></tbody></table></div>
   <div class="empty" id="tradesE">No trades yet.</div>
 </section>
-<p class="note">Updates about every minute. The bot checks prices every 15 seconds. Money amounts include swap fees, slippage and Solana network fees.</p>
+<p class="note">Updates about every minute. The bots check prices every 15 seconds. Money amounts include swap fees, slippage and Solana network fees.</p>
+</div>
+<div class="view" id="testView" hidden>
+<p class="note"><span class="tag test-tag">PRACTICE ONLY</span> Nothing on this tab uses real money.</p>
+<section class="panel" style="margin-top:16px">
+  <h2>Memecoin screener</h2>
+  <div class="note" id="scrStatus" style="margin:0">Loading…</div>
+  <div class="chips" id="filters">
+    <button data-f="all" aria-pressed="true">All</button>
+    <button data-f="longHandle" aria-pressed="false">Long handle</button>
+    <button data-f="cupHandle" aria-pressed="false">Cup &amp; handle</button>
+    <button data-f="uptrend1h" aria-pressed="false">1h trending up</button>
+    <button data-f="volumeSpike" aria-pressed="false">Volume spike</button>
+    <button data-f="safe" aria-pressed="false">Passes safety</button>
+    <select id="sort" aria-label="Sort by"><option value="vol24h">Most volume</option><option value="ageHours">Newest</option><option value="ch1h">Biggest 1h gain</option><option value="ch24h">Biggest 24h gain</option><option value="mcap">Biggest market cap</option></select>
+  </div>
+  <div class="coins" id="coins"></div>
+</section>
+<h2 style="margin-top:24px">Practice bots</h2>
+<div class="bots" id="testBots"></div>
+</div>
 </div>
 <script src="dashboard.js"></script>
 </body>
