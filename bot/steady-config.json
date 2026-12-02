@@ -1,0 +1,30 @@
+{
+  "_note": "Rules for the STEADY swing bot. Money is in US dollars. The bot never risks more than $20, whatever these say. Defaults come from a 4.7-day backtest (best of 72 rule sets, so treat them as a starting point, not a promise).",
+
+  "_history": "Dec 1 2026: owner saw a rug pull (market cap fell from about $500K toward $50K by Dec 2). Dec 2: it looks like someone is trying to build it back up. Treat it as high risk: the $20 hard cap and -15% stop stay on.",
+
+  "coinName": "STEADY",
+  "contract": "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT",
+  "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+
+  "budget": 20,
+  "buySize": 20,
+
+  "dipFromHighPct": 60,
+  "buyAtMcap": null,
+  "takeProfitPct": 50,
+  "stopLossPct": 15,
+  "waitAfterSellMin": 60,
+  "rearmPct": 10,
+  "maxHoldHours": 0,
+
+  "maxSlippagePct": 2,
+  "maxPriceImpactPct": 3,
+
+  "dailyLossLimit": 20,
+  "totalLossLimit": 20,
+  "maxBuysPerDay": 4,
+
+  "minLiquidity": 15000,
+  "solReserve": 0.02
+}
