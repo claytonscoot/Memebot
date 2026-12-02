@@ -14,6 +14,7 @@ jobs:
           D=https://memebot-practice.onrender.com
           { echo "== server health"; curl -s -m 20 $S/ | head -c 1500; echo
             echo "== server state warren"; curl -s -m 20 -D - -H "Origin: $D" "$S/state/warren-data/warren.json" | head -c 600; echo
+            for b in steady job si lean warren stank float; do curl -s -m 20 "$S/state/$b-data/$b.json" | jq -c --arg b $b '{b:$b, mode, ageSec: ((now*1000 - .updated)/1000|floor), pos: (.pos|if . then {cost,entry,adopted} else null end), waiting, blocked, lastErr: .lastError, log: (.log[0:4]|map(.[1]))}'; done
             echo "== dashboard.js has LIVESRV?"; curl -s -m 20 "$D/dashboard.js?t=$(date +%s)" | grep -c LIVESRV
             echo "== dashboard.js headers"; curl -s -m 20 -I "$D/dashboard.js" ; } > check.txt 2>&1
           cat check.txt
