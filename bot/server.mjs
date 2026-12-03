@@ -119,8 +119,10 @@ async function bounceWatch() {
     changed = true; say(`[bounce] ${c.symbol} is ${off.toFixed(1)}% above a support line: starting its bot`);
   }
   fs.writeFileSync(`${dir}/active.json`, JSON.stringify(fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => { const c = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); return {key: f.replace('-config.json', ''), mint: c.contract, symbol: c.coinName}; })));
+  if (now() - (bounceSaidAt || 0) > 10 * 60e3) { bounceSaidAt = now(); say(`[bounce] watching ${list.length} coins, chart lines loaded for ${list.filter(c => watch[c.mint]?.lines).length}, ${near.length} near support, ${fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).length}/${MAX_BOUNCE} bounce bots running`); }
   if (changed) reconcile();
 }
+let bounceSaidAt = 0;
 
 // ---- shared price feed ----
 let prices = {}, priceAt = 0, mints = new Set();
@@ -187,13 +189,13 @@ function pullMain() {
   try { git(['fetch', '-q', '--depth', '1', 'origin', 'main']); git(['reset', '-q', '--hard', 'origin/main']); } catch (e) { say('pull main failed: ' + String(e.stderr || e.message).slice(0, 200)); }
 }
 // "Where the money went" panel: refresh the wallet audit here every 2 min (was a GitHub job every 30 min)
-let auditBusy = false;
+let auditBusy = false, auditOk = 0;
 function runAudit() {
   if (auditBusy) return; auditBusy = true;
   const p = spawn('node', [`${ROOT}/bot/audit.mjs`], {cwd: ROOT, env: {...process.env, AUDIT_OUT: `${branchDir('audit-data')}/audit.json`}, stdio: ['ignore', 'ignore', 'pipe']});
   p.stderr.on('data', d => say('[audit] ' + String(d).trim().slice(0, 200)));
   const t = setTimeout(() => p.kill(), 5 * 60e3);
-  p.on('exit', () => { clearTimeout(t); auditBusy = false; });
+  p.on('exit', code => { clearTimeout(t); auditBusy = false; if (code) say('[audit] wallet history refresh failed (' + code + ')'); else if (!auditOk++) say('[audit] wallet history refreshed (Where the money went)'); });
 }
 function runAuto() {
   const p = spawn('node', [`${ROOT}/bot/auto.mjs`, branchDir('auto-data')], {cwd: ROOT, env: {...process.env, MAX_CHECKS: '3'}, stdio: ['ignore', 'pipe', 'pipe']});
