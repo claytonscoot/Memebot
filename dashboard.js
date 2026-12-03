@@ -1,5 +1,6 @@
 // One view-only dashboard for every bot. It cannot trade.
 {
+var lastLivePnl = null, walletNet = null, lastWallet = null, lastCoins = null, deposited = null;
 const RAW = 'https://raw.githubusercontent.com/claytonscoot/Memebot/';
 const BOTS = [
   {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html', fresh: true},
@@ -70,9 +71,15 @@ async function load() {
   const newest = Math.max(0, ...live.map(b => b.S.updated || 0));
   $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
   $('wallet').textContent = wallet != null ? usd(wallet) : '–';
-  $('pnl').textContent = wallet != null ? (solFresh ? usd(solFresh.S.walletUsd) + ' cash (SOL) + ' + usd(coinsUsd) + ' in ' + live.filter(b => b.S.pos && b.S.pos.qty).length + ' open trades' : 'in the bot wallet') : 'waiting for the first live reading';
+  const nPos = live.filter(b => b.S.pos && b.S.pos.qty).length;
+  $('pnl').innerHTML = wallet != null ? (solFresh ? `<span>Cash (SOL) <b>${usd(solFresh.S.walletUsd)}</b></span><span>${nPos} open trade${nPos === 1 ? '' : 's'} <b>${usd(coinsUsd)}</b></span>` : 'in the bot wallet') : 'waiting for the first live reading';
+  lastWallet = solFresh ? wallet : null; lastCoins = coinsUsd;
+  if (typeof loadMoney === 'function') loadMoney(); // so 'Where the money went' uses the same coin values as the total
   $('pnl').className = 'chg';
-  $('livePnl').textContent = sgn(livePnl); $('livePnl').className = livePnl >= 0 ? 'up' : 'dn';
+  // Dec 3: show the parts separately so they add up: closed trades (money already made/lost) + open trades (paper gain/loss now)
+  const openPnl = live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0), closedPnl = livePnl - openPnl;
+  $('livePnl').textContent = sgn(closedPnl); $('livePnl').className = closedPnl >= 0 ? 'up' : 'dn';
+  $('openPnl').textContent = sgn(openPnl); $('openPnl').className = openPnl >= 0 ? 'up' : 'dn';
   $('nOpen').textContent = live.filter(b => b.S.pos).length;
   $('nClosed').textContent = liveClosed.length;
   $('wr').textContent = liveClosed.length ? Math.round(liveClosed.filter(t => t.pnl > 0).length / liveClosed.length * 100) + '%' : '–';
@@ -173,14 +180,16 @@ load(); setInterval(load, 75e3);
 // Progress bar (Dec 3 fix): it used to show max(0, P&L), so it sat at 0% while the bots were down and never moved.
 // Now it uses the wallet's real result (value now minus what was deposited) when the wallet history is loaded,
 // and shows how far down it is when it's below zero.
-let lastLivePnl = null, walletNet = null;
 function showProgress() {
+  // Dec 3 fix: the wallet history can't always read the coin accounts (free Solana server refuses), so its "value now"
+  // was SOL only and showed "Down $53". Use this page's own total (SOL cash + every open trade) against the deposits.
+  if (deposited != null && lastWallet != null) walletNet = lastWallet - deposited;
   const net = walletNet ?? lastLivePnl; if (net == null) return;
   const prog = Math.max(0, Math.min(1, net / GOAL));
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
   $('progT').textContent = net >= 0
     ? usd(net) + ' of $' + GOAL + ' won back (' + (prog * 100).toFixed(1) + '%).'
-    : 'Down ' + usd(-net) + ' so far' + (walletNet != null ? ' (wallet value vs. what you put in)' : '') + ', so ' + usd(GOAL - net) + ' to go to win back $' + GOAL + '. Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + '.';
+    : (walletNet != null && deposited != null ? 'Wallet is ' + usd(lastWallet) + ' vs. ' + usd(deposited) + ' put in: ' : '') + 'down ' + usd(-net) + ', so ' + usd(GOAL - net) + ' to go to win back $' + GOAL + '. Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + '.';
 }
 async function loadMoney() {
   let A = await fromServer('audit-data/audit.json');
@@ -189,7 +198,7 @@ async function loadMoney() {
   const D = sum(A.deposits, d => d.dSol), X = sum(A.deposits, d => d.dSol * (d.solPrice || p));
   const swaps = A.txs.filter(t => t.kind === 'swap'), others = A.txs.filter(t => t.kind === 'other');
   const S = sum(swaps, t => t.dSol), Fs = sum(swaps, t => t.fee), O = sum(others, t => t.dSol), R = A.rentLocked;
-  const T = sum(A.accounts, a => a.usd || 0), nEmpty = A.accounts.filter(a => !a.ui).length;
+  const T0 = sum(A.accounts, a => a.usd || 0), T = T0 > 0 ? T0 : (lastCoins || 0), nEmpty = A.accounts.filter(a => !a.ui).length;
   const rows = [
     ['You deposited', X, A.deposits.map(d => `${d.dSol.toFixed(4)} SOL on ${when(d.at)} at $${(d.solPrice || p).toFixed(2)}`).join('; ')],
     ['SOL price change since then', D * p - X, `SOL is $${p.toFixed(2)} now. The wallet holds SOL, so this moves with the SOL price.`],
@@ -199,10 +208,10 @@ async function loadMoney() {
   ];
   if (Math.abs(O) > 1e-6) rows.push(['Other wallet moves', O * p, `${others.length} transactions`]);
   const now = A.solNow * p + T;
-  walletNet = now - X; showProgress();
-  $('money').innerHTML = rows.map(([k, v, n]) => `<tr><td>${esc(k)}<div class="n">${esc(n)}</div></td><td class="${v >= 0 ? 'up' : 'dn'}" style="text-align:right;white-space:nowrap">${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}</td></tr>`).join('')
-    + `<tr><td><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
-  $('moneyNote').textContent = 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Real-money P&L" above only counts closed trades.';
+  deposited = X; walletNet = now - X; showProgress();
+  $('money').innerHTML = rows.map(([k, v, n]) => `<tr><td style="white-space:normal">${esc(k)}<div class="n">${esc(n)}</div></td><td class="${v >= 0 ? 'up' : 'dn'}" style="text-align:right;white-space:nowrap">${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}</td></tr>`).join('')
+    + `<tr><td style="white-space:normal"><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
+  $('moneyNote').textContent = 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
 }
-loadMoney(); setInterval(loadMoney, 60e3);
+setInterval(loadMoney, 60e3);
 }

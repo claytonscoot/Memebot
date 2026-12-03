@@ -29,7 +29,7 @@ h1{font-size:clamp(28px,5vw,40px);line-height:1.05;letter-spacing:-.02em;margin:
 .panel{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:16px}
 .readout{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline}
 .big{font-size:clamp(44px,9vw,72px);font-weight:700;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
-.chg{font-size:20px;font-weight:700;white-space:nowrap}
+.chg{font-size:15px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 16px}.chg b{color:var(--ink);font-size:17px}
 .up{color:var(--up)}.dn{color:var(--dn)}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:12px;margin-top:14px}
 .figs div{border-top:1px solid var(--rule);padding-top:6px}
@@ -109,14 +109,15 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 <section class="panel" style="margin-top:20px">
   <div class="readout"><div class="big" id="wallet">–</div><div class="chg" id="pnl"></div></div>
   <div class="figs">
-    <div><span>Real-money P&amp;L (after all costs)</span><b id="livePnl">–</b></div>
-    <div><span>Open positions</span><b id="nOpen">–</b></div>
+    <div><span>Closed trades P&amp;L (after costs)</span><b id="livePnl">–</b></div>
+    <div><span>Open trades right now (<b id="nOpen" style="display:inline;font-size:inherit;color:inherit">–</b>)</span><b id="openPnl">–</b></div>
     <div><span>Real trades closed</span><b id="nClosed">–</b></div>
     <div><span>Win rate</span><b id="wr">–</b></div>
   </div>
   <p class="note">Progress toward winning back $375</p>
   <div class="bar"><i id="prog" style="width:0"></i></div>
   <p class="note" id="progT"></p>
+  <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits (see "Where the money went").</p>
   <p class="note mono">Bot wallet: <span id="addr">–</span></p>
   <div class="controls"><button class="go" id="refreshBtn">Refresh</button></div>
 </section>
