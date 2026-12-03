@@ -384,7 +384,7 @@ async function marketHistory() {
   if (!started) return;
   try {
     const r = await fetch('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now(), {signal: AbortSignal.timeout(15000)});
-    const j = await r.json(), cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h)), v = cs.map(c => c.ch1h).sort((a, b) => a - b);
+    const j = await r.json(), cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h) && c.breadth !== false), v = cs.map(c => c.ch1h).sort((a, b) => a - b);
     const f = `${branchDir('audit-data')}/market-history.json`; let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
     h.push({at: now(), readingAt: j.updated || null, n: cs.length, up1h: cs.length ? +(cs.filter(c => c.ch1h > 0).length / cs.length).toFixed(3) : null, med1h: v.length ? +v[v.length >> 1].toFixed(2) : null, sol: Number(prices[SOL]?.usdPrice) || null});
     fs.writeFileSync(f, JSON.stringify(h.filter(x => x.at >= now() - 30 * 864e5)));

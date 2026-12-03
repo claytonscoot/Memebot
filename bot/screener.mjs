@@ -3,7 +3,10 @@
 import fs from 'node:fs';
 const JUP = 'https://lite-api.jup.ag', GT = 'https://api.geckoterminal.com/api/v2';
 const OUT = process.argv[2] || 'screener.json';
-const N = Number(process.env.MAX_COINS || 50), NEW_SLOTS = 12;
+// Owner (Dec 3, 2:00 PM CT): "open this to more tickers". Was 50 coins from 7 Jupiter lists; now 150 coins from 15 lists
+// (trending / most traded / organic at 5m, 1h, 6h, 24h, newest, and Jupiter's verified list). Only coins with the bots'
+// own $40K liquidity minimum take a slot, so slots aren't spent on coins no bot could buy.
+const N = Number(process.env.MAX_COINS || 150), NEW_SLOTS = 25, MIN_LIQ = 40000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function j(url, tries = 4) {
   for (let i = 0; i < tries; i++) {
@@ -13,19 +16,32 @@ async function j(url, tries = 4) {
   throw new Error('rate limited');
 }
 const poolCache = fs.existsSync('pool-cache.json') ? JSON.parse(fs.readFileSync('pool-cache.json', 'utf8')) : {};
+const twinCache = fs.existsSync('twin-cache.json') ? JSON.parse(fs.readFileSync('twin-cache.json', 'utf8')) : {};
 
 // 1. candidates
-const pool = new Map();
-for (const l of ['toptrending/1h', 'toptrending/6h', 'toptrending/24h', 'toptraded/1h', 'toptraded/24h', 'toporganicscore/1h', 'recent']) {
-  try { for (const t of await j(`${JUP}/tokens/v2/${l}?limit=100`)) pool.set(t.id, t); } catch (e) { console.log('list fail', l, e.message); }
+const pool = new Map(), OLD_LISTS = new Set(['toptrending/1h', 'toptrending/6h', 'toptrending/24h', 'toptraded/1h', 'toptraded/24h', 'toporganicscore/1h', 'recent']), oldIds = new Set();
+const LISTS = [...OLD_LISTS, 'toptrending/5m', 'toptraded/5m', 'toptraded/6h', 'toporganicscore/5m', 'toporganicscore/6h', 'toporganicscore/24h', 'tag?query=verified'];
+const listN = {};
+for (const l of LISTS) {
+  try {
+    const url = l.startsWith('tag') ? `${JUP}/tokens/v2/${l}` : `${JUP}/tokens/v2/${l}?limit=100`;
+    const got = await j(url); listN[l] = got.length;
+    for (const t of got) { if (!pool.has(t.id) || OLD_LISTS.has(l)) pool.set(t.id, t); if (OLD_LISTS.has(l)) oldIds.add(t.id); }
+  } catch (e) { console.log('list fail', l, e.message); }
 }
+console.log('lists', JSON.stringify(listN), 'unique coins', pool.size);
 const STABLE = /^(USDC|USDT|SOL|WSOL|JUP|JITOSOL|MSOL|BSOL|USDS|PYUSD|WBTC|CBBTC|ETH|WETH|JLP|INF|USD1|EURC|USDG|USDE|FDUSD|BUSD|DAI|PAXG|XAUT)$/i;
 const vol = t => (t.stats24h?.buyVolume || 0) + (t.stats24h?.sellVolume || 0);
 const ageH = t => (Date.now() - Date.parse(t.firstPool?.createdAt || t.createdAt || 0)) / 36e5;
-const all = [...pool.values()].filter(t => !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= 5000);
+const all = [...pool.values()].filter(t => !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= MIN_LIQ);
 const byVol = [...all].sort((a, b) => vol(b) - vol(a));
 const newest = byVol.filter(t => ageH(t) < 72).slice(0, NEW_SLOTS);
 const picked = [...new Map([...newest, ...byVol].map(t => [t.id, t])).values()].slice(0, N);
+// The bots' "down market" reading (share of top coins rising this hour) keeps using the SAME 50 coins it always did
+// (old lists, $5K liquidity, 12 newest + top volume), so widening the screener doesn't change that rule.
+const oldAll = [...pool.values()].filter(t => oldIds.has(t.id) && !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= 5000).sort((a, b) => vol(b) - vol(a));
+const breadthIds = new Set([...new Map([...oldAll.filter(t => ageH(t) < 72).slice(0, 12), ...oldAll].map(t => [t.id, t])).values()].slice(0, 50).map(t => t.id));
+for (const t of oldAll) if (breadthIds.has(t.id) && !picked.find(x => x.id === t.id)) picked.push(t); // a breadth coin under $40K still gets a row
 
 // 2. safety (marked, not dropped)
 function safety(t, twins) {
@@ -38,6 +54,7 @@ function safety(t, twins) {
   if (!t.audit?.freezeAuthorityDisabled) f.push('Freeze still on (your coins can be frozen)');
   if (String(t.organicScoreLabel || '').toLowerCase() === 'low') f.push('Mostly bot trading');
   if (twins) f.push('Copycat: a bigger coin uses the same ticker');
+  if (twins === null) f.push('Copycat check not done yet');
   return f;
 }
 
@@ -74,17 +91,21 @@ const BUDGET = Number(process.env.CHART_BUDGET_SEC || 420) * 1000, T0 = Date.now
 const coins = [];
 const save = () => {
   for (const r of coins) { const ch = chartCache[r.mint]; if (ch) { Object.assign(r, {spark5m: ch.spark5m, spark1h: ch.spark1h, spark1d: ch.spark1d, flags: ch.flags, handleMinutes: ch.handleMinutes, cupBreakout: ch.cupBreakout, chartAgeMin: Math.round((Date.now() - ch.at) / 6e4)}); } }
-  fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache)); fs.writeFileSync('chart-cache.json', JSON.stringify(chartCache));
-  fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), note: 'Read-only screener. Safety checks are marked in safeFails; flags come from 5m and 1h candles (chartAgeMin = minutes since the chart was refreshed).', coins}, null, 1));
+  fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache)); fs.writeFileSync('twin-cache.json', JSON.stringify(twinCache)); fs.writeFileSync('chart-cache.json', JSON.stringify(chartCache));
+  fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), lists: LISTS.length, scanned: pool.size, eligible: all.length, note: 'Read-only screener. breadth = one of the 50 coins the down-market rule reads. Safety checks are marked in safeFails; flags come from 5m and 1h candles (chartAgeMin = minutes since the chart was refreshed).', coins}, null, 1));
 };
 // phase 1: every coin's numbers and rug checks (fast, Jupiter only)
 for (const t of picked) {
   const row = {mint: t.id, symbol: t.symbol, name: t.name, ageHours: Math.round(ageH(t)), mcap: Math.round(t.mcap || 0), liq: Math.round(t.liquidity || 0), holders: t.holderCount || 0,
     top10Pct: t.audit?.topHoldersPercentage != null ? +t.audit.topHoldersPercentage.toFixed(1) : null, vol24h: Math.round(vol(t)),
     ch5m: +(t.stats5m?.priceChange ?? 0).toFixed(1), ch1h: +(t.stats1h?.priceChange ?? 0).toFixed(1), ch24h: +(t.stats24h?.priceChange ?? 0).toFixed(1),
-    isNew: ageH(t) < 72, safe: false, safeFails: [], flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, spark5m: [], spark1h: [], spark1d: [], chartAgeMin: null};
+    isNew: ageH(t) < 72, breadth: breadthIds.has(t.id), safe: false, safeFails: [], flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, spark5m: [], spark1h: [], spark1d: [], chartAgeMin: null};
   let twins = false;
-  try { twins = !!(await j(`${JUP}/tokens/v2/search?query=${encodeURIComponent(t.symbol)}`)).find(o => o.id !== t.id && String(o.symbol).toUpperCase() === String(t.symbol).toUpperCase() && ((o.liquidity || 0) > (t.liquidity || 0) || (o.isVerified && !t.isVerified))); } catch (e) {}
+  // copycat check, cached 6 h per coin (3x more coins now; keeps Jupiter calls about where they were)
+  const tc = twinCache[t.id];
+  if (tc && Date.now() - tc.at < 6 * 3.6e6) twins = tc.twins;
+  else if (Date.now() - T0 > 4 * 60e3) twins = null; // out of time this run: unchecked counts as NOT safe, checked next run
+  else try { twins = !!(await j(`${JUP}/tokens/v2/search?query=${encodeURIComponent(t.symbol)}`)).find(o => o.id !== t.id && String(o.symbol).toUpperCase() === String(t.symbol).toUpperCase() && ((o.liquidity || 0) > (t.liquidity || 0) || (o.isVerified && !t.isVerified))); twinCache[t.id] = {at: Date.now(), twins}; } catch (e) {}
   row.safeFails = safety(t, twins); row.safe = row.safeFails.length === 0;
   coins.push(row);
 }

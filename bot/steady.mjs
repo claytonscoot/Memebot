@@ -715,7 +715,7 @@ async function refreshMarket() {
   mktAt = now();
   try {
     const j = await getJSON('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now());
-    const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h));
+    const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h) && c.breadth !== false); // same 50 coins as before the screener was widened (Dec 3)
     if (cs.length < 10 || now() - j.updated > 60 * 60e3) { S.market = {unknown: true, why: cs.length < 10 ? 'too few coins in the market reading' : 'market reading is over 1 hour old', at: now()}; return; }
     const v = cs.map(c => c.ch1h).sort((a, b) => a - b);
     S.market = {up1h: cs.filter(c => c.ch1h > 0).length / cs.length, med1h: v[v.length >> 1], n: cs.length, at: now()};
@@ -1320,7 +1320,9 @@ function exitReason(p, price, prev, info) {
     // is higher. This is a protective stop, so the $1/10% minimum for profit-taking sells doesn't apply to it.
     if (p.peak >= p.entry * arm) { const lock = p.entry * (1 + (p.peak / p.entry - 1) / 2); if (lock > p.stopFloor) { p.stopFloor = lock; p.locked = true; } p.stopFloor = Math.max(p.stopFloor, p.peak * 0.88); }
     if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR, p.peak * 0.88);
-    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half || p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
+    // Test fix (Dec 3, 2:10 PM CT): the label follows where the stop really is. A stop at the +1.5% floor is "break-even"
+    // even after a partial sale (it used to say "locked in gain").
+    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even (+1.5%)') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
     const tp1 = S.tune?.tp1 ?? p.vp?.tp1 ?? 15;
     if (!p.half && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3];
     return null;
