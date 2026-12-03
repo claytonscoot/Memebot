@@ -43,8 +43,12 @@ for (const s of sigs.reverse()) {
   const feePayer = keys[0] === W;
   const created = (t.meta.innerInstructions || []).flatMap(x => x.instructions).concat(t.transaction.message.instructions).filter(x => x.parsed?.type === 'create' || x.parsed?.type === 'createIdempotent' || (x.program === 'system' && x.parsed?.type === 'createAccount')).length;
   const closed = (t.meta.innerInstructions || []).flatMap(x => x.instructions).concat(t.transaction.message.instructions).filter(x => x.parsed?.type === 'closeAccount').length;
+  // Review B (Dec 3): exact amounts too, in raw units (lamports and the coin's smallest unit, as text), never rounded
+  const lamports = t.meta.postBalances[i] - t.meta.preBalances[i], tokRaw = {};
+  for (const b of t.meta.postTokenBalances || []) if (b.owner === W) tokRaw[b.mint] = (BigInt(tokRaw[b.mint] || 0) + BigInt(b.uiTokenAmount.amount || 0)).toString();
+  for (const b of t.meta.preTokenBalances || []) if (b.owner === W) tokRaw[b.mint] = (BigInt(tokRaw[b.mint] || 0) - BigInt(b.uiTokenAmount.amount || 0)).toString();
   const kind = Object.values(tokChanges).some(v => Math.abs(v) > 0) ? 'swap' : dSol > 0 ? 'deposit' : 'other';
-  txs.push({sig: s.signature, at: t.blockTime * 1000, err: !!t.meta.err, dSol, fee: feePayer ? t.meta.fee / 1e9 : 0, kind, tokChanges, created, closed});
+  txs.push({sig: s.signature, at: t.blockTime * 1000, slot: t.slot, err: !!t.meta.err, dSol, lamports, feeLamports: feePayer ? t.meta.fee : 0, fee: feePayer ? t.meta.fee / 1e9 : 0, kind, tokChanges, tokRaw, created, closed});
 }
 // Dec 3 review fix: SOL that comes back from closing the wallet's own empty coin accounts (the server does this, and pays
 // the fee) is a rent refund, not a deposit. A deposit is SOL sent in by someone else (the wallet didn't pay the fee).
@@ -68,5 +72,22 @@ if (mints.length) { try { px = await (await fetch('https://lite-api.jup.ag/price
 for (const a of accts) a.usd = a.ui * (Number(px[a.mint]?.usdPrice) || 0);
 const out = {at: Date.now(), wallet: W, solNow: bal, solPriceNow: nowPrice, deposits, fees: txs.reduce((s, x) => s + x.fee, 0), nTx: txs.length, failedTx: txs.filter(x => x.err).length,
   swaps: txs.filter(x => x.kind === 'swap').length, others: txs.filter(x => x.kind === 'other'), rentRefunds: txs.filter(x => x.kind === 'rent_refund').reduce((a, x) => a + x.dSol, 0), accounts: accts, rentLocked: accts.reduce((s, a) => s + a.lamports, 0), txs};
+// Review B (Dec 3): one complete ledger of every wallet transaction (never cut short), with which bot sent it.
+// Written to a private folder: the server does not serve it publicly and it is never pushed to GitHub.
+if (process.env.LEDGER_OUT) {
+  try {
+    const bySig = {};
+    const root = process.env.STATE_ROOT;
+    if (root) for (const b of fs.readdirSync(root)) { let fl = []; try { fl = fs.readdirSync(root + '/' + b).filter(f => f.endsWith('.json')); } catch (e) {} for (const f of fl) { try { const v = JSON.parse(fs.readFileSync(root + '/' + b + '/' + f, 'utf8')); const name = v?.cfg?.coinName; if (!name) continue;
+      for (const t of [...(v.closed || []), ...(v.liveHistory?.closed || []), ...(v.positions || []).flatMap(p => p.adds || [])]) if (t.sig) bySig[t.sig] = name;
+      if (v.pos?.sig) bySig[v.pos.sig] = name; if (v.pendingTx?.sig) bySig[v.pendingTx.sig] = name; } catch (e) {} } }
+    const rows = txs.slice().sort((a, b) => a.at - b.at).map(x => {
+      const coin = Object.entries(x.tokRaw || {}).find(([m, v]) => v !== '0' && m !== SOL);
+      const kind = x.err ? 'failed' : x.kind === 'swap' ? (coin && BigInt(coin[1]) > 0n ? 'buy' : 'sell') : x.kind;
+      return {sig: x.sig, at: x.at, slot: x.slot ?? null, kind, lamports: x.lamports ?? Math.round(x.dSol * 1e9), feeLamports: x.feeLamports ?? Math.round(x.fee * 1e9), mint: coin?.[0] || null, tokRaw: coin?.[1] ?? null, bot: bySig[x.sig] || null, rawUnits: x.lamports != null};
+    });
+    const L = process.env.LEDGER_OUT; fs.mkdirSync(L.replace(/\/[^/]+$/, ''), {recursive: true}); fs.writeFileSync(L + '.tmp', JSON.stringify({at: Date.now(), wallet: W, n: rows.length, rows})); fs.renameSync(L + '.tmp', L);
+  } catch (e) { console.error('ledger: ' + e.message.slice(0, 120)); }
+}
 fs.mkdirSync(OUT.replace(/\/[^/]+$/, ''), {recursive: true}); fs.writeFileSync(OUT + '.tmp', JSON.stringify(out)); fs.renameSync(OUT + '.tmp', OUT);
 console.log(JSON.stringify({solNow: bal, solPriceNow: nowPrice, deposits: deposits.map(d => [new Date(d.at).toISOString(), d.dSol, d.solPrice]), fees: out.fees, nTx: out.nTx, failed: out.failedTx, accounts: accts.length, rentLocked: out.rentLocked}, null, 1));

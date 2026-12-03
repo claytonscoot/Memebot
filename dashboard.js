@@ -105,6 +105,7 @@ async function load() {
   const sups = {}; for (const b of bots) if (b.S.cfg?.coinName) sups[b.S.cfg.coinName] = supplyOf(b.S);
   const all = (H && Array.isArray(H.trades) ? H.trades.map(t => ({...t, sup: sups[t.coin]})) : live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))))).sort((a, b) => b.at - a.at).slice(0, 100);
   $('trades').innerHTML = all.map(tradeRow).join('');
+  if ($('wholeTrades')) { const P = H && Array.isArray(H.positions) ? H.positions.slice(0, 50) : []; $('wholeTrades').innerHTML = P.map(posRowClosed).join(''); $('wholeE').hidden = P.length > 0; }
   $('tradesE').hidden = all.length > 0;
 }
 // ---------- Buy pause (owner, Dec 3): one tap to stop all new buys; open trades keep their stops ----------
@@ -144,7 +145,17 @@ function botRow(b) {
   return row('bot-' + b.key, `<b><span class="dot${Date.now() - (S.updated || 0) > 10 * 60e3 ? ' off' : ''}"></span>${esc(b.name)}</b><span class="sub">${mcOnly(S, S.price)}${c ? ' · ' + c : ''} · ${esc(short(S.waiting, 48))}</span>`,
     `${pctPill(ch)}<span class="sub">24h</span>`, cardBody(b));
 }
+// Whole trades (review G/H, Dec 3): first buy + adds + every partial sell counted as ONE trade, with how much of its
+// best moment it kept.
+function posRowClosed(t) {
+  const pnl = t.pnl, ch = t.capIn && pnl != null ? pnl / t.capIn * 100 : NaN, cls = pnl == null ? '' : pnl >= 0 ? 'up' : 'dn';
+  const kept = t.captured != null && t.maxProfit > 0 ? Math.round(t.captured * 100) + '%' : '–';
+  const more = `<div class="kv"><div><span>Bought</span>${esc(when(t.openedAt))}</div><div><span>Closed</span>${esc(when(t.closedAt))}</div><div><span>Put in (incl. adds)</span>${usd(t.capIn)}${t.adds?.length ? ` <span class="sub">(${t.adds.length} add${t.adds.length > 1 ? 's' : ''})</span>` : ''}</div><div><span>Got back (all sells)</span>${usd(t.totalOut)}${t.partials?.length ? ` <span class="sub">(${t.partials.length + 1} sells)</span>` : ''}</div><div><span>Result</span><b class="${cls}">${pnl == null ? 'cost unknown' : sgn(pnl)}</b></div><div><span>Best point</span>${t.maxProfit != null ? sgn(t.maxProfit) + (t.mfePct != null ? ' (' + t.mfePct.toFixed(1) + '%)' : '') : '–'}</div><div><span>Worst point</span>${t.minProfit != null ? sgn(t.minProfit) + (t.maePct != null ? ' (' + t.maePct.toFixed(1) + '%)' : '') : '–'}</div><div><span>Kept of the best</span>${kept}</div><div><span>Given back</span>${t.givenBack != null ? usd(t.givenBack) : '–'}</div>${t.held ? `<div><span>Held</span>${t.held < 3.6e6 ? Math.round(t.held / 60e3) + ' min' : (t.held / 3.6e6).toFixed(1) + ' h'}</div>` : ''}</div><div class="now"><b>Last sell:</b> ${esc(t.why || '')}${t.rules ? ` <span class="sub">(rules ${esc(t.rules)})</span>` : ''}</div>`;
+  return row('p-' + t.closedAt + '-' + t.coin, `<b>${esc(t.coin)}</b><span class="sub">${esc(when(t.closedAt))} · kept ${kept} of best</span>`,
+    `<b class="${cls}">${pnl == null ? '?' : sgn(pnl)}</b>${pctPill(ch)}`, more);
+}
 function tradeRow(t) {
+  if (t.pnl == null) t = {...t, pnl: NaN};
   const ch = t.cost ? t.pnl / t.cost * 100 : NaN;
   const mcs = t.sup && t.entry ? kmc(t.entry * t.sup) + ' → ' + kmc(t.exit * t.sup) + ' MC' : '';
   const more = `<div class="kv"><div><span>Sold</span>${esc(when(t.at))}</div><div><span>Put in</span>${usd(t.cost)}</div><div><span>Got back</span>${usd(t.out)}</div><div><span>Result</span><b class="${t.pnl >= 0 ? 'up' : 'dn'}">${sgn(t.pnl)}</b></div>${mcs ? `<div><span>Bought → sold</span>${mcs}</div>` : ''}${t.high && t.sup ? `<div><span>Highest while held</span>${kmc(t.high * t.sup)} MC</div>` : ''}${t.held ? `<div><span>Held</span>${Math.round(t.held / 60e3)} min</div>` : ''}</div><div class="now"><b>Why it sold:</b> ${esc(t.why)}</div>${t.review ? `<div class="now review"><b>Loss review:</b> ${esc(t.review)}</div>` : ''}${t.sig ? `<div class="now"><a href="https://solscan.io/tx/${esc(t.sig)}" target="_blank" rel="noopener">See it on Solscan</a></div>` : ''}`;
@@ -154,7 +165,7 @@ function tradeRow(t) {
 // Plain-English "when it buys / sells" note for each dip bot
 function plain(b, S) {
   const c = S.cfg || {};
-  if (S.mode === 'live') return `<div class="now"><b>When it buys:</b> only when the coin is up (or flat) on the day and up on the hour, is at least 1 day old, the rug check is clean, and its own rule says yes. In a falling market it also needs more buyers than sellers and confidence 75+.<br><b>When it sells:</b> stop just under support, never more than −10%. Once up 8%, the stop moves to break-even. Sells a third at +15%, then the rest follows 12% under its highest price. Sells right away on rug warning signs.</div>`;
+  if (S.mode === 'live') return `<div class="now"><b>When it buys:</b> only when the coin is up (or flat) on the day and up on the hour, is not fading after a pump (far under its 24h high and still falling), is at least 1 day old, the rug check is clean, and its own rule says yes. In a falling market it also needs more buyers than sellers and confidence 75+.<br><b>When it sells:</b> stop just under support, moved lower if the coin normally swings more than that, never more than −10%. Once up 8%, the stop locks in half of the best gain (up 8% → keeps 4%). Sells a third at +15%, then the rest follows 12% under its highest price. Sells right away on rug warning signs.</div>`;
   if (c.pullbackPct) return `<div class="now"><b>When it buys:</b> ${esc(`On a small pullback: ${c.pullbackPct}-${c.maxPullbackPct ?? 35}% under its high of the last hour, once it bounces ${c.bouncePct ?? 2}% off the low` + (c.rugGuard ? ', and only if the rug check is clean.' : '.'))}<br><b>When it sells:</b> ${esc(`Sells half at +${c.partialTpPct}%. The rest rides with a stop at break-even that follows ${c.runTrailPct ?? 15}% under the highest price. Before that, the stop is −${c.stopLossPct}%. Sells right away on rug warning signs.`)}</div>`;
   if (!c.dipFromHighPct) return '';
   const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.require24hUp ? ', only while it is higher than 24 hours ago' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${S.buyAt && supplyOf(S) ? kmc(S.buyAt * supplyOf(S)) + ' market cap (' + px(S.buyAt) + ')' : px(S.buyAt)}.` : '');
@@ -190,6 +201,8 @@ function cardBody(b, withTitle) {
       ${p && p.added ? `<div class="now">Added to this trade once (high confidence). Stop is at break-even: ${mc(S, p.minStop)}</div>` : ''}
       ${p ? '' : posHtml}
       ${S.alert ? `<div class="now"><b class="dn">Alert:</b> ${esc(S.alert)}</div>` : ''}
+      ${S.priceAt && Date.now() - S.priceAt > 60e3 ? `<div class="now"><b class="dn">Price is ${Math.round((Date.now() - S.priceAt) / 60e3)} min old</b>: stops can't be checked until a fresh price arrives.</div>` : ''}
+      ${S.pendingTx ? `<div class="now">Waiting to confirm whether its last ${esc(S.pendingTx.kind || 'trade')} went through. Nothing else is sent until then.</div>` : ''}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       ${b.page && b.page !== '#' ? `<div class="now"><a href="${b.page}">Full page</a></div>` : ''}`;
   }

@@ -22,13 +22,20 @@ const LIVE = /^on$/i.test(process.env.LIVE_TRADING || '');
 const ME = Math.random().toString(36).slice(2);
 const now = () => Date.now();
 const logs = [];
-const say = m => { const l = new Date().toISOString().slice(11, 19) + ' ' + m; console.log(l); logs.unshift(l); logs.length = Math.min(logs.length, 300); };
+// Review A (Dec 3): secrets never reach the logs, whatever a library error message contains.
+const SECRETS = () => [process.env.GH_TOKEN, process.env.BOT_PRIVATE_KEY, process.env.KV_URL, process.env.RPC_URL, (() => { try { return unlockedKey; } catch (e) { return null; } })()].filter(x => x && x.length >= 8);
+const redact = m => { let t = String(m); for (const x of SECRETS()) t = t.split(x).join('[hidden]'); return t.replace(/x-access-token:[^@\s]+@/g, 'x-access-token:[hidden]@').replace(/(api[-_]?key=)[^&\s]+/gi, '$1[hidden]'); };
+const say = m => { m = redact(m); const l = new Date().toISOString().slice(11, 19) + ' ' + m; console.log(l); logs.unshift(l); logs.length = Math.min(logs.length, 300); };
 const git = (args, cwd = ROOT) => execFileSync('git', args, {cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60e3}).toString().trim();
 const remote = () => process.env.GH_TOKEN ? `https://x-access-token:${process.env.GH_TOKEN}@github.com/${REPO}.git` : `https://github.com/${REPO}.git`;
 
 // ---- code + data branches ----
 function setup() {
   if (!fs.existsSync(ROOT + '/.git')) { git(['clone', '-q', '--depth', '1', remote(), ROOT], '/tmp'); }
+  // Review default (Dec 3): run exactly the code Render deployed (so a rollback in Render really rolls the bots back),
+  // instead of whatever is newest on main. Code and rule changes now arrive only through a deploy.
+  const sha = process.env.RENDER_GIT_COMMIT;
+  if (sha) { try { git(['fetch', '-q', '--depth', '1', 'origin', sha]); git(['reset', '-q', '--hard', sha]); say('Running deployed code ' + sha.slice(0, 7)); } catch (e) { say('Could not pin the deployed code (' + String(e.stderr || e.message).slice(0, 120) + '); using main'); } }
   git(['config', 'user.name', 'render-bots']); git(['config', 'user.email', 'render-bots@users.noreply.github.com']);
   execFileSync('npm', ['install', '--no-audit', '--no-fund', '--silent'], {cwd: ROOT, stdio: 'ignore'});
 }
@@ -204,14 +211,23 @@ infoLoop();
 // ---- bots ----
 const bots = new Map(); // id -> {proc, cfgText, coin}
 const restarting = new Set();
+const stopping = new Map(); // id -> promise: a bot's old thread must be fully stopped before a new one starts (review A)
 function startBot(c) {
-  const old = bots.get(c.id); if (old?.proc) { try { old.proc.terminate(); } catch (e) {} } // never two copies of one bot (it double-bought Jellykit at 23:22)
+  const old = bots.get(c.id);
+  if (old?.proc) { // never two copies of one bot (it double-bought Jellykit at 23:22): wait for the old thread to end
+    const pr = old.proc; old.proc = null; restarting.add(c.id);
+    const done = Promise.race([pr.terminate().catch(() => {}), new Promise(r => setTimeout(r, 10e3))]);
+    stopping.set(c.id, done); done.then(() => { stopping.delete(c.id); restarting.delete(c.id); startBot(c); });
+    return;
+  }
+  if (stopping.has(c.id)) return;
   const cfgText = fs.readFileSync(c.cfg, 'utf8'), mint = JSON.parse(cfgText).contract;
   mints.add(mint);
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, GH_TOKEN: '', KV_URL: ''};
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, GH_TOKEN: '', KV_URL: '',
+    LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
   proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
@@ -221,7 +237,7 @@ function startBot(c) {
   bots.set(c.id, {proc, cfgText, c});
   say(`[${c.id}] started`);
 }
-function stopBot(id) { const b = bots.get(id); if (b?.proc) b.proc.terminate(); bots.delete(id); }
+function stopBot(id) { const b = bots.get(id); if (b?.proc) { const pr = b.proc; stopping.set(id, Promise.race([pr.terminate().catch(() => {}), new Promise(r => setTimeout(r, 10e3))]).then(() => stopping.delete(id))); } bots.delete(id); }
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
@@ -253,7 +269,7 @@ function pullMain() {
 let auditBusy = false, auditOk = 0;
 function runAudit() {
   if (auditBusy) return; auditBusy = true;
-  const p = spawn('node', [`${ROOT}/bot/audit.mjs`], {cwd: ROOT, env: {...process.env, AUDIT_OUT: `${branchDir('audit-data')}/audit.json`}, stdio: ['ignore', 'ignore', 'pipe']});
+  const p = spawn('node', [`${ROOT}/bot/audit.mjs`], {cwd: ROOT, env: {...process.env, AUDIT_OUT: `${branchDir('audit-data')}/audit.json`, LEDGER_OUT: `${branchDir('ledger-data')}/ledger.json`, STATE_ROOT: `${ROOT}/.data`}, stdio: ['ignore', 'ignore', 'pipe']});
   p.stderr.on('data', d => say('[audit] ' + String(d).trim().slice(0, 200)));
   const t = setTimeout(() => p.kill(), 5 * 60e3);
   p.on('exit', code => { clearTimeout(t); auditBusy = false; if (code) say('[audit] wallet history refresh failed (' + code + ')'); else if (!auditOk++) say('[audit] wallet history refreshed (Where the money went)'); });
@@ -290,6 +306,17 @@ async function walletSnap() {
   } catch (e) { if (now() - (walletSnapSaid || 0) > 5 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
 }
 let walletSnapSaid = 0;
+// Review C (Dec 3): keep the market-breadth readings the bots decide on, so any day can be looked back at later.
+async function marketHistory() {
+  if (!started) return;
+  try {
+    const r = await fetch('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now(), {signal: AbortSignal.timeout(15000)});
+    const j = await r.json(), cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h)), v = cs.map(c => c.ch1h).sort((a, b) => a - b);
+    const f = `${branchDir('audit-data')}/market-history.json`; let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
+    h.push({at: now(), readingAt: j.updated || null, n: cs.length, up1h: cs.length ? +(cs.filter(c => c.ch1h > 0).length / cs.length).toFixed(3) : null, med1h: v.length ? +v[v.length >> 1].toFixed(2) : null, sol: Number(prices[SOL]?.usdPrice) || null});
+    fs.writeFileSync(f, JSON.stringify(h.filter(x => x.at >= now() - 30 * 864e5)));
+  } catch (e) {}
+}
 // ---- buy pause (owner, Dec 3): one switch for every bot. On = no new buys and no adds; stops and sells keep running and
 // nothing is sold because of it. Turned on by the owner's Pause button on the dashboard, or automatically when the whole
 // wallet falls 60% within a day. Only the owner turns it back off (through Claude: a commit of bot/resume.json). ----
@@ -349,7 +376,11 @@ function tradeHistory() {
   }
   trades.sort((a, b) => b.at - a.at);
   const pnl = trades.reduce((a, t) => a + (t.pnl || 0), 0);
-  try { fs.writeFileSync(`${branchDir('audit-data')}/history.json`, JSON.stringify({at: now(), n: trades.length, wins: trades.filter(t => t.pnl > 0).length, pnl, trades: trades.slice(0, 300)})); } catch (e) {}
+  // Review G/H (Dec 3): whole positions (first buy + adds + every partial sell = one trade), newest first
+  const positions = [];
+  for (const [k, v] of Object.entries(stateFiles())) if (v?.mode === 'live' && Array.isArray(v.positions)) for (const p of v.positions) positions.push({...p, file: k});
+  positions.sort((a, b) => b.closedAt - a.closedAt);
+  try { fs.writeFileSync(`${branchDir('audit-data')}/history.json`, JSON.stringify({at: now(), n: trades.length, wins: trades.filter(t => t.pnl > 0).length, pnl, trades: trades.slice(0, 300), positions: positions.slice(0, 200)})); } catch (e) {}
 }
 
 // ---- HTTP: price feed for the bots + health page ----
@@ -371,10 +402,11 @@ function handle(req, res) {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
     const ok = m => prices[m] && now() - (priceAtMs[m] || 0) < 45e3; // a few missed updates are fine; older is not
-    return res.end(JSON.stringify(ok(id) && ok(SOL) ? {[id]: prices[id], [SOL]: prices[SOL]} : {}));
+    return res.end(JSON.stringify(ok(id) && ok(SOL) ? {[id]: {...prices[id], at: priceAtMs[id]}, [SOL]: {...prices[SOL], at: priceAtMs[SOL]}} : {})); // review C: each price carries when it was read
   }
   // Live results for the dashboard (only once this server is the one trading for real)
   const m = u.pathname.match(/^\/state\/([a-z0-9-]+)\/([A-Za-z0-9_-]+\.json)$/);
+  if (m && PRIVATE.has(m[1])) { res.writeHead(404, {'access-control-allow-origin': '*'}); return res.end('{}'); } // review default: ledger and decision logs stay private
   if (m || u.pathname === '/state-all') {
     const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
     if (!LIVE) { res.writeHead(404, hdr); return res.end('{}'); }
@@ -384,11 +416,11 @@ function handle(req, res) {
       return;
     }
     if (m) { let body; try { body = fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } res.writeHead(200, hdr); return res.end(body); }
-    res.writeHead(200, hdr); return res.end(JSON.stringify(stateFiles()));
+    res.writeHead(200, hdr); return res.end(JSON.stringify(Object.fromEntries(Object.entries(stateFiles()).filter(([k]) => !PRIVATE.has(k.split('/')[0])))));
   }
   res.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'});
   res.end(JSON.stringify({ok: true, started, walletOk, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),
-    bots: [...bots.values()].map(b => ({id: b.c.id, running: !!b.proc})), log: logs.slice(0, 80)}, null, 1));
+    bots: [...bots.values()].map(b => ({id: b.c.id, running: !!b.proc}))}, null, 1)); // review default: the server log is no longer public (it stays in Render's logs)
 }
 
 // ---- memory that survives restarts (Render Key Value) + one-copy-at-a-time lock ----
@@ -421,10 +453,14 @@ async function restoreKV() {
   }
   say(`Restored ${n} saved files from memory.`);
 }
+// Review A2 (Dec 3): the lock is renewed atomically (only if it is still ours), and every bot thread re-checks a lease
+// file right before it sends anything. Lost lock = nothing is sent; a memory-store outage still lets sells out for 10 min.
+const LEASE_FILE = `${ROOT}/lease.json`, PRIVATE = new Set(['decisions', 'ledger-data']);
+const writeLease = (until, lost) => { try { fs.writeFileSync(LEASE_FILE + '.tmp', JSON.stringify({token: ME, until, lost: !!lost})); fs.renameSync(LEASE_FILE + '.tmp', LEASE_FILE); } catch (e) {} };
 async function takeLock() {
   if (!kv) return;
   for (let i = 0; ; i++) {
-    if (await kv.set('lock', ME, {NX: true, PX: 30000})) return;
+    if (await kv.set('lock', ME, {NX: true, PX: 30000})) { writeLease(now() + 25e3); return; }
     if (i % 10 === 0) say('Waiting for the old copy of the server to stop and save before trading...');
     await new Promise(r => setTimeout(r, 3000));
   }
@@ -432,10 +468,12 @@ async function takeLock() {
 async function keepLock() {
   if (!kv) return;
   try {
-    const who = await kv.get('lock');
-    if (who && who !== ME) { say('Another copy took over. Stopping my bots.'); for (const id of [...bots.keys()]) stopBot(id); started = false; setTimeout(() => process.exit(0), 3000); return; }
-    await kv.set('lock', ME, {PX: 30000});
-  } catch (e) { say('lock check failed: ' + e.message); }
+    const t0 = now();
+    let ok = await kv.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('pexpire',KEYS[1],ARGV[2]) elseif redis.call('exists',KEYS[1])==0 then redis.call('set',KEYS[1],ARGV[1],'PX',ARGV[2]) return 2 else return 0 end", {keys: ['lock'], arguments: [ME, '30000']});
+    if (!ok) { writeLease(0, true); say('Another copy took over. Stopping my bots.'); for (const id of [...bots.keys()]) stopBot(id); started = false; setTimeout(() => process.exit(0), 3000); return; }
+    if (ok === 2) say('Trading lock had expired; taken back (no other copy held it).');
+    writeLease(t0 + 25e3);
+  } catch (e) { say('lock check failed (sells may continue for 10 min, buys wait): ' + e.message); }
 }
 
 // ---- wallet check: the key in Render must open the bot wallet (only the public address is ever logged) ----
@@ -505,7 +543,8 @@ setInterval(keepLock, 10e3);
 setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}`); } catch (e) {} } }, 5 * 60e3);
 setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
 setInterval(saveKV, 5e3);
-setInterval(() => { if (!started) return; pullMain(); checkResume(); reconcile(); }, 60e3);
+setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)
+setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);

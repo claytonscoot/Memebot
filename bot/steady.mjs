@@ -60,7 +60,7 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
   async prices() {
     // On the always-on server, one shared price feed serves every coin (fewer calls to Jupiter)
     const j = process.env.PRICE_FEED ? await getJSON(process.env.PRICE_FEED + '?ids=' + MINT) : await getJSON(JUP + '/price/v3?ids=' + MINT + ',' + SOL);
-    return {coin: num(j?.[MINT]?.usdPrice), sol: num(j?.[SOL]?.usdPrice)};
+    return {coin: num(j?.[MINT]?.usdPrice), sol: num(j?.[SOL]?.usdPrice), at: num(j?.[MINT]?.at) || now()}; // review C: freshness tag
   },
   async info() {
     // On the server, one shared feed serves every coin's info (Dec 3: per-bot calls kept getting "too many requests")
@@ -199,8 +199,21 @@ async function setupLive() {
     const s = await getJSON(JUP + '/swap/v1/swap', {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
     const tx = VersionedTransaction.deserialize(Buffer.from(s.swapTransaction, 'base64'));
+    // Review default (Dec 3): simulate first, for free. A swap that would fail on chain is not sent (saves the failed-tx fee).
+    // If the simulation itself can't run (busy RPC), the swap goes ahead as before.
+    try { const sim = await conn.simulateTransaction(tx, {sigVerify: false, replaceRecentBlockhash: false, commitment: 'processed'});
+      if (sim?.value?.err) { const err = new Error('Not sent: a free test run says it would fail (' + JSON.stringify(sim.value.err).slice(0, 120) + ')'); err.refused = true; err.simFail = true; throw err; } }
+    catch (e) { if (e.simFail) throw e; }
     tx.sign([kp]);
-    const sig = await conn.sendRawTransaction(tx.serialize(), {maxRetries: 3});
+    const sig = bs58.encode(tx.signatures[0]);
+    // Review A2 (Dec 3): only the server copy that holds the trading lock may send. Checked right before every send.
+    const lease = leaseProblem(swapKind); if (lease) { const err = new Error('Not sent: ' + lease); err.refused = true; throw err; }
+    // Review A3 (Dec 3): remember the transaction BEFORE sending it, so its outcome is tracked by signature even across
+    // a restart, and nothing else is sent for this coin until that outcome is known.
+    S.pendingTx = {sig, kind: swapKind, why: swapWhy, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight, sentAt: now()};
+    save();
+    try { await conn.sendRawTransaction(tx.serialize(), {maxRetries: 3}); }
+    catch (e) { const st = await conn.getSignatureStatuses([sig], {searchTransactionHistory: true}).catch(() => null); if (!st?.value?.[0]) { S.pendingTx = null; e.refused = true; } throw e; } // refused before it reached Solana: free, nothing pending
     log('Sent swap ' + sig);
     let c = null;
     try { c = await conn.confirmTransaction({signature: sig, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight}, 'confirmed'); }
@@ -210,14 +223,31 @@ async function setupLive() {
         await new Promise(r => setTimeout(r, 2000));
         try { const st = (await conn.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) c = {value: {err: st.err}}; } catch (e2) {}
       }
-      if (!c) { const err = new Error('Swap not confirmed (' + e.message + ')'); err.unconfirmed = sig; throw err; }
+      if (!c) { const err = new Error('Swap not confirmed yet (' + e.message + '). Its outcome is tracked; nothing else is sent until it is known'); err.unconfirmed = sig; throw err; }
       log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
     }
-    if (c.value.err) throw new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err));
-    return sig;
+    if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
+    return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
+  }
+  let swapKind = null, swapWhy = null;
+  // Review A3: what happened to a transaction we sent? Uses only its signature and blockhash, never a balance reading.
+  async function resolveTx(pt) {
+    const st = (await conn.getSignatureStatuses([pt.sig], {searchTransactionHistory: true})).value[0];
+    if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) {
+      if (st.err) return {state: 'failed'};
+      const a = await txAmounts(pt.sig);
+      return a ? {state: 'landed', amounts: a} : {state: 'unknown', why: 'landed, amounts not readable yet'};
+    }
+    if (st) return {state: 'unknown', why: 'seen, not confirmed yet'};
+    const h = await conn.getBlockHeight('confirmed');
+    if (pt.lastValidBlockHeight && h > pt.lastValidBlockHeight + 30) return {state: 'expired'};
+    if (!pt.lastValidBlockHeight && now() - pt.sentAt > 5 * 60e3) return {state: 'expired'};
+    return {state: 'unknown', why: 'not found yet, still valid'};
   }
   return {
     addr,
+    resolveTx,
+    setSwapLabel(kind, why) { swapKind = kind; swapWhy = why; },
     async buy(spendUsd, price, info, solPrice, limit) {
       // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
       // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
@@ -235,24 +265,14 @@ async function setupLive() {
         // limit price: even the WORST fill the swap allows (quote minus slippage) must be at or under the limit
         const worst = spendUsd / (Number(q.otherAmountThreshold) / 10 ** dec);
         if (limit && worst > limit) throw new Error('Worst possible fill $' + worst.toPrecision(4) + ' is above the limit $' + limit.toPrecision(4) + '. Skipped.');
-      }, BUY_SLIP()).catch(async e => {
-        if (!e.unconfirmed) throw e;
-        await new Promise(r => setTimeout(r, 5000));
-        const t = await tokBal(); if (tok0 && t.ui > tok0.ui) { log('Buy landed even though confirmation timed out: recording it'); return e.unconfirmed; }
-        throw e;
-      });
+      }, BUY_SLIP());
       balAt = 0; // other bots must re-read SOL after this trade
-      let cost = null, qty = null, how = 'from the transaction';
+      // Review B (MB-04): a buy is booked only from its own transaction. If that can't be read yet, it stays pending and is
+      // booked later from the chain; a quote is never used as the record.
       const tx = await txAmounts(sig);
-      if (tx && tx.sol < 0 && tx.tok > 0) { cost = -tx.sol * solPrice; qty = tx.tok; }
-      else { cost = spendUsd + 0.02; qty = quotedQty; how = 'from the quote (transaction not readable yet)'; }
-      // Sanity guard: the recorded buy must match what this bot swapped. If the cost is 20%+ off the intended size or the
-      // entry is 20%+ off the quoted price, use the swap's own numbers so a bad reading can never trigger a stop.
-      const quotedEntry = quotedQty ? spendUsd / quotedQty : null;
-      if (Math.abs(cost / spendUsd - 1) > 0.2 || (quotedEntry && Math.abs((cost / qty) / quotedEntry - 1) > 0.2)) {
-        log('Buy record looked wrong (' + usd(cost) + ' for ' + qty + ' coins, intended ' + usd(spendUsd) + '): using the swap amounts instead');
-        cost = spendUsd + 0.02; qty = quotedQty; how = 'from the quote (sanity check)';
-      }
+      if (!(tx && tx.sol < 0 && tx.tok > 0)) { const err = new Error('Buy landed; waiting to read its transaction before recording it'); err.pending = true; throw err; }
+      const cost = -tx.sol * solPrice, qty = tx.tok, how = 'from the transaction';
+      if (Math.abs(cost / spendUsd - 1) > 0.2) log('ALERT: buy cost ' + usd(cost) + ' is 20%+ off the intended ' + usd(spendUsd) + ' (recorded as the chain says).');
       if (!(qty > 0)) throw new Error('Swap confirmed but no coins arrived. Check ' + sig);
       log('Buy recorded ' + how + ': ' + usd(cost) + ' for ' + qty.toPrecision(6) + ' ' + cfg.coinName);
       return {cost, qty, entry: cost / qty, sig};
@@ -284,7 +304,12 @@ async function setupLive() {
           log('Couldn\'t read the coin balance (busy Solana server), selling ' + (f * 100).toFixed(1) + '% of the amount recorded at the buy');
         }
       }
-      if (tok.raw === 0n) return {out: 0, note: 'no coins left in the wallet'};
+      if (tok.raw === 0n) {
+        // Review B (MB-05): never book a $0 sale from one zero reading. Ask Jupiter too; if both say zero, the trade is
+        // held as "unresolved" for reconciliation instead of being closed.
+        let j = null; try { j = await this.jupBal(); } catch (e) {}
+        if (j && j.raw > 0n) tok = j; else { const err = new Error('Wallet shows no ' + cfg.coinName + ' (Solana' + (j ? ' and Jupiter' : '') + '). Holding the trade as unresolved for reconciliation'); err.missing = !!j; throw err; }
+      }
       if (frac >= 1 && pos.qty > 0 && Math.abs(tok.ui / pos.qty - 1) > 0.001) { log('Wallet really holds ' + tok.ui + ' ' + cfg.coinName + ' (record said ' + pos.qty + '): selling the real amount.'); pos.qty = tok.ui; }
       let quoted = null;
       const amt = frac >= 1 ? tok.raw : tok.raw * BigInt(Math.round(frac * 1e6)) / 1000000n, amtUi = Number(amt) / 10 ** tok.dec;
@@ -292,17 +317,11 @@ async function setupLive() {
         quoted = Number(q.outAmount) / 1e9 * solPrice;
         const gotUsd = Number(q.outAmount) / 1e9 * solPrice, worse = 1 - gotUsd / (amtUi * price);
         if (!urgent && worse * 100 > cfg.maxPriceImpactPct) throw new Error('Sell quote is ' + (worse * 100).toFixed(2) + '% under market, waiting for a better one');
-      }).catch(async e => {
-        if (!e.unconfirmed) throw e;
-        await new Promise(r => setTimeout(r, 5000));
-        const t = await tokBal(); if (t.raw < tok.raw) { log('Sell landed even though confirmation timed out: recording it'); return e.unconfirmed; }
-        throw e;
       });
       balAt = 0;
       const tx = await txAmounts(sig);
-      let out = tx && tx.sol > 0 ? tx.sol * solPrice : (quoted ?? 0); // straight from this swap's own transaction
-      if (quoted && Math.abs(out / quoted - 1) > 0.2) { log('Sell record looked wrong (' + usd(out) + ' vs quoted ' + usd(quoted) + '): using the quote'); out = quoted; }
-      return {out, sig};
+      if (!(tx && tx.sol > 0)) { const err = new Error('Sell landed; waiting to read its transaction before recording it'); err.pending = true; throw err; }
+      return {out: tx.sol * solPrice, sig, soldQty: -tx.tok}; // straight from this swap's own transaction (MB-06: real amount sold)
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal,
@@ -363,6 +382,15 @@ function noteHigh(price) {
   const last = S.hi[S.hi.length - 1];
   if (last && last[0] === b) last[1] = Math.max(last[1], price); else S.hi.push([b, price]);
   S.hi = S.hi.filter(([t]) => t >= now() - 25 * 3.6e6); // 25h kept so the 24h-change check can see 24h ago
+}
+// Review strategy fix 1 (Dec 3): the coin's normal swing. Median 5-minute high-to-low range over the last 2-3 hours,
+// as a % of price. A stop tighter than ~2.5x that gets hit by ordinary noise.
+function noisePct() {
+  const h = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6); if (h.length < 12) return null;
+  const rs = []; let b = [];
+  for (const [t, v] of h) { if (b.length && t - b[0][0] >= 5 * 60e3) { const vs = b.map(x => x[1]); rs.push((Math.max(...vs) / Math.min(...vs) - 1) * 100); b = []; } b.push([t, v]); }
+  if (rs.length < 6) return null;
+  rs.sort((a, c) => a - c); return rs[Math.floor(rs.length / 2)];
 }
 function high24() {
   const h = (S.hi || []).filter(([t]) => t >= now() - 24 * 3.6e6);
@@ -668,6 +696,15 @@ function canBuy(price, info) {
   if (info.ch24h < -1) return 'Daily trend down (' + info.ch24h.toFixed(1) + '% today). Needs up or flat on the day';
   if (info.ch1h == null || !(info.ch1h > 0)) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour). Needs up on the hour';
   { const g = reviewGate(price); if (g) return g; }
+  { // Review strategy fix 2 (Dec 3): post-pump guard. A coin can be "up today" while it is dumping from a spike, so also
+    // check how far it sits under its 24h high. Far under the high (35%+), or 20%+ under after a 100%+ day, while the
+    // last 15 min is still falling = a fading pump: no buy.
+    const hi = high24();
+    if (hi) {
+      const off = (1 - price / hi) * 100, h15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3), falling = h15.length >= 3 && price < h15[0][1];
+      if (falling && (off >= 35 || (off >= 20 && info.ch24h >= 100))) return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)';
+    }
+  }
   if (S.tune?.minConf) { const C = confidence(price, info); if (C.score < S.tune.minConf) return 'Tuned for this coin: needs confidence ' + S.tune.minConf + '+ (now ' + C.score + '), from its loss reviews'; }
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
@@ -873,8 +910,13 @@ function exitReason(p, price, prev, info) {
     const supStop = sup && sup < p.entry ? sup * 0.97 : 0;
     const T = S.tune || {};
     // per-coin tuning from loss reviews (owner, Dec 3): a tuned stop replaces the support stop, never past -10%
+    // Review fix 1 (Dec 3): a support stop that sits inside the coin's normal swing is moved down to 2.5x the swing
+    // (still never wider than -10%), so ordinary noise doesn't stop the trade out.
+    const nz = noisePct(), noiseStop = nz ? p.entry * (1 - Math.min(10, 2.5 * nz) / 100) : 0;
+    const baseStop = supStop < price ? supStop : 0, sized = baseStop && noiseStop ? Math.min(baseStop, noiseStop) : (baseStop || noiseStop);
+    p.noisePct = nz;
     p.stopFloor = T.stopPct ? Math.max(p.entry * (1 - Math.min(10, T.stopPct) / 100), p.minStop || 0)
-      : Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
+      : Math.max(p.entry * 0.9, sized, p.minStop || 0);
     if (T.stopPct && p.stopFloor >= price) p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
     log('New exit plan: stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%), a third at +' + (S.tune?.tp1 ?? 15) + '%, then a 12% trailing stop.' + (S.tune && (S.tune.stopPct || S.tune.tp1) ? ' (tuned for this coin)' : ''));
   }
@@ -885,8 +927,12 @@ function exitReason(p, price, prev, info) {
       log('Broke through resistance. Stop moved up under it to ' + mcOrPx(p.stopFloor) + '.');
     }
     if (p.peak >= p.entry * 1.08) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005);
+    // Review fix 4 (Dec 3, from complete-trade data: 5 of 7 trades that reached +8% closed at break-even or worse).
+    // From +8% the stop keeps HALF of the best gain (peak +8% -> stop +4%, +20% -> +10%), plus the 12% trail once that
+    // is higher. This is a protective stop, so the $1/10% minimum for profit-taking sells doesn't apply to it.
+    if (p.peak >= p.entry * 1.08) { const lock = p.entry * (1 + (p.peak / p.entry - 1) / 2); if (lock > p.stopFloor) { p.stopFloor = lock; p.locked = true; } p.stopFloor = Math.max(p.stopFloor, p.peak * 0.88); }
     if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005, p.peak * 0.88);
-    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
+    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half || p.stopFloor > p.entry * 1.01 ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
     const tp1 = S.tune?.tp1 ?? 15;
     if (!p.half && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3];
     return null;
@@ -924,6 +970,118 @@ const ADOPT_COST = {
   'Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk': {qty: 179.05144, sol: 0.265543, solPrice: 71.35, why: 'real cost from the 04:20 UTC buy transaction'}
 };
 
+// ---------- Review A/B/G helpers (Dec 3) ----------
+const RULES_VERSION = '2026-12-03b'; // bump when buy/exit rules change, so results can be compared by version
+// Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
+// Review default (Dec 3): if the lock just can't be renewed (memory store down), sells may still go out for 10 minutes,
+// then everything stops. If another copy holds the lock, nothing is sent at all.
+function leaseProblem(kind) {
+  const f = process.env.LEASE_FILE; if (!f) return null;
+  try {
+    const l = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (l.lost || l.token !== process.env.OWNER_TOKEN) return 'another server copy holds the trading lock';
+    if (l.until - now() >= 8e3) return null;
+    if (kind === 'sell' && now() - l.until < 10 * 60e3) return null;
+    return 'trading lock not renewed (memory store unreachable)' + (kind === 'sell' ? ' for over 10 min' : '');
+  } catch (e) { return 'trading lock unreadable'; }
+}
+// Decision history (review C): buys, skips (when the reason changes), exits, blind spots. Never truncated.
+let decFile = null;
+function decide(type, d = {}) {
+  const root = process.env.STATE_ROOT; if (!root) return;
+  try {
+    if (!decFile) { fs.mkdirSync(root + '/decisions', {recursive: true}); decFile = root + '/decisions/' + STATE_FILE.split('/').slice(-2).join('-'); }
+    let a = []; try { a = JSON.parse(fs.readFileSync(decFile, 'utf8')); } catch (e) {}
+    a.push({at: now(), type, coin: cfg.coinName, rules: RULES_VERSION, ...d});
+    fs.writeFileSync(decFile, JSON.stringify(a));
+  } catch (e) {}
+}
+// Complete-position tracking (review G): capital in (first buy + adds), money out (partials + final), best and worst
+// point of the whole position, so a closed trade shows how much of its best moment it kept.
+function initPosTrack(p) {
+  if (p.capIn != null) return;
+  const parts = (S.closed || []).filter(t => t.at >= p.at);
+  p.capIn = p.cost + parts.reduce((a, t) => a + (t.cost || 0), 0);
+  p.outSoFar = parts.reduce((a, t) => a + (t.out || 0), 0);
+  p.parts = parts.map(t => ({at: t.at, out: t.out, cost: t.cost, why: t.why, sig: t.sig}));
+  p.adds = p.adds || 0; p.addLog = p.addLog || [];
+}
+function trackPos(p, price) {
+  initPosTrack(p);
+  const prof = p.qty * price + p.outSoFar - p.capIn;
+  if (p.maxProfit == null || prof > p.maxProfit) { p.maxProfit = prof; p.maxProfitAt = now(); }
+  if (p.minProfit == null || prof < p.minProfit) p.minProfit = prof;
+}
+function positionRecord(p, finalOut, why, sig) {
+  initPosTrack(p);
+  const totalOut = p.outSoFar + finalOut, pnl = p.costUnknown ? null : totalOut - p.capIn;
+  const r = {coin: cfg.coinName, openedAt: p.at, closedAt: now(), held: now() - p.at, capIn: p.capIn, firstBuy: p.baseCost || (p.capIn - (p.addLog || []).reduce((a, x) => a + x.cost, 0)),
+    adds: p.addLog || [], partials: p.parts || [], finalOut, totalOut, pnl, costUnknown: !!p.costUnknown,
+    maxProfit: p.maxProfit ?? null, minProfit: p.minProfit ?? null, mfePct: p.maxProfit != null ? p.maxProfit / p.capIn * 100 : null, maePct: p.minProfit != null ? p.minProfit / p.capIn * 100 : null,
+    captured: pnl != null && p.maxProfit > 0 ? pnl / p.maxProfit : null, givenBack: pnl != null && p.maxProfit != null ? Math.max(0, p.maxProfit - pnl) : null,
+    entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, rules: p.rulesVersion || null, adopted: !!p.adopted};
+  (S.positions ||= []).unshift(r);
+  decide('position_closed', r);
+  return r;
+}
+// Book a sale from its transaction: partial or full (review B: the real amount sold, not the planned fraction).
+function bookSale(p, out, soldQty, why, sig, px, full) {
+  initPosTrack(p);
+  const frac = full || !(soldQty > 0) ? 1 : Math.min(1, soldQty / p.qty);
+  if (frac < 0.999) {
+    const part = p.cost * frac, pnl = p.costUnknown ? null : out - part;
+    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, costUnknown: !!p.costUnknown});
+    if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; }
+    p.cost -= part; p.qty -= soldQty; p.half = true; p.outSoFar += out; p.parts.push({at: now(), out, cost: part, qty: soldQty, why, sig});
+    S.exitPending = null; S.alert = null;
+    log('SOLD part of ' + cfg.coinName + ' (' + why + '): ' + (pnl == null ? usd(out) + ' (cost unknown)' : sgn(pnl)) + '. The rest rides with the stop at break-even or better.');
+    decide('sell_part', {why, out, cost: part, sig});
+    S.waiting = 'Holding the runner'; return false;
+  }
+  const pnl = p.costUnknown ? null : out - p.cost;
+  S.closed.unshift({cost: p.cost, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, costUnknown: !!p.costUnknown});
+  if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
+  if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
+  S.lastExitRug = /^Rug/.test(why); if (S.lastExitRug) S.rugBlockedAt = now();
+  if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
+    const recent = (S.rugExits || []).filter(t => t >= now() - 2 * 3.6e6); recent.push(now()); S.rugExits = recent;
+    const liqs = rugAt(60).map(r => r[1]).filter(Number.isFinite);
+    S.rugExit = {at: now(), price: px.coin, liq: info?.liq ?? null, liqBefore: liqs.length ? Math.max(...liqs) : null, count: recent.length, why};
+  } else if (pnl > 0) { S.rugExit = null; S.rugExits = []; }
+  if (pnl != null && pnl < 0) startReview(S.closed[0], p, why);
+  const rec = positionRecord(p, out, why, sig);
+  S.pos = null; S.lastExitAt = now(); S.sellShrink = 0; S.exitPending = null; S.alert = null;
+  log('SOLD ' + cfg.coinName + ' (' + why + '): ' + (pnl == null ? usd(out) + ' (cost unknown)' : sgn(pnl)) + (rec.pnl != null && rec.partials.length ? '. Whole trade: ' + sgn(rec.pnl) : ''));
+  return true;
+}
+// A transaction whose outcome we don't know yet: find out by signature before doing anything else (review A3).
+async function settlePending(px) {
+  const pt = S.pendingTx;
+  let r; try { r = await live.resolveTx(pt); } catch (e) { S.waiting = 'Checking whether the last ' + (pt.kind || 'trade') + ' went through (Solana busy). Nothing else is sent until then'; return false; }
+  if (r.state === 'unknown') {
+    S.waiting = 'Waiting to learn whether the last ' + (pt.kind || 'trade') + ' went through (' + r.why + '). Nothing else is sent until then';
+    if (now() - pt.sentAt > 10 * 60e3 && !pt.alerted) { pt.alerted = true; S.alert = 'Outcome of transaction ' + pt.sig.slice(0, 8) + '… still unknown after 10 min. Nothing else is sent for ' + cfg.coinName + ' until it is known.'; log('ALERT: ' + S.alert); }
+    return false;
+  }
+  S.pendingTx = null; if (pt.alerted) S.alert = null;
+  if (r.state === 'expired') { log('The ' + pt.kind + ' sent at ' + new Date(pt.sentAt).toISOString().slice(11, 19) + ' UTC never landed (expired, no fee).'); decide('tx_expired', pt); return true; }
+  if (r.state === 'failed') {
+    log('The ' + pt.kind + ' ' + pt.sig.slice(0, 8) + '… failed on chain (network fee paid, nothing else moved).'); decide('tx_failed', pt);
+    if (pt.kind === 'sell') { S.day.sellFails = (S.day.sellFails || 0) + 1; S.day.failFeeUsd = (S.day.failFeeUsd || 0) + 0.000305 * (px.sol || 0); }
+    return true;
+  }
+  const a = r.amounts, cost = -a.sol * px.sol;
+  if ((pt.kind === 'buy' || pt.kind === 'add') && a.tok > 0) {
+    if (S.pos && pt.kind === 'add') { const p = S.pos; initPosTrack(p); p.cost += cost; p.qty += a.tok; p.entry = p.cost / p.qty; p.capIn += cost; p.addLog.push({at: pt.sentAt, cost, sig: pt.sig}); }
+    else if (!S.pos) S.pos = {cost, qty: a.tok, entry: cost / a.tok, peak: cost / a.tok, low: cost / a.tok, last: px.coin, at: pt.sentAt, sig: pt.sig, capIn: cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, lateBooked: true};
+    log('The ' + pt.kind + ' ' + pt.sig.slice(0, 8) + '… did go through: recorded from its transaction (' + usd(cost) + ' for ' + a.tok + ' ' + cfg.coinName + ').');
+    decide('tx_landed_late', {...pt, cost, qty: a.tok});
+  } else if (pt.kind === 'sell' && S.pos && a.sol > 0) {
+    bookSale(S.pos, a.sol * px.sol, -a.tok, (pt.why || 'Sell') + ' (confirmed late)', pt.sig, px);
+  }
+  return true;
+}
+
 // ---------- main loop ----------
 let info = S.info || null, infoAt = 0;
 async function step() {
@@ -931,7 +1089,10 @@ async function step() {
   const infoEvery = cfg.rugGuard ? (S.pos ? 15e3 : 60e3) : 5 * 60e3;
   if (now() - infoAt >= infoEvery) { try { info = await market.info(); infoAt = now(); S.info = info; noteRug(info); } catch (e) { log('Couldn\'t refresh coin info: ' + e.message); if (cfg.rugGuard && S.pos && now() - infoAt > 2 * 60e3) log('Rug check: no fresh coin data for 2 min while holding'); } }
   const px = await market.prices();
-  if (!px.coin || !px.sol) throw new Error('No price from Jupiter');
+  if (!px.coin || !px.sol) { if (!S.blindSince) { S.blindSince = now(); if (S.pos) decide('blind_start', {holding: true}); } S.blindCount = (S.blindCount || 0) + 1; throw new Error('No price from Jupiter' + (S.pos ? ' (stop and targets cannot be checked until a price comes back)' : '')); }
+  S.priceAt = px.at; // review C: when this price was read
+  if (S.blindSince) { const sec = Math.round((now() - S.blindSince) / 1000); if (sec >= 30) { log('Price is back after ' + sec + ' s without one' + (S.pos ? ' (exits could not be checked during that time)' : '') + '.'); decide('blind_end', {sec, holding: !!S.pos}); } S.blindSince = 0; }
+  if (live && S.pendingTx && !(await settlePending(px))) return;
   const prev = S.hist.length ? S.hist[S.hist.length - 1][1] : null;
   S.hist.push([now(), px.coin]);
   updateReviews(px.coin);
@@ -944,6 +1105,12 @@ async function step() {
 
   if (S.pos) {
     const p = S.pos; p.last = px.coin; p.value = p.qty * px.coin;
+    trackPos(p, px.coin);
+    if (p.unresolved) { // review B: coins not found in the wallet; held for reconciliation, not closed as a $0 sale
+      S.waiting = 'Coins not found in the wallet: held for reconciliation (' + p.unresolved.why + ')';
+      if (live && now() - (p.unresolved.checkAt || 0) > 10 * 60e3) { p.unresolved.checkAt = now(); let t = null; try { t = await live.tokBal(true); } catch (e) { try { t = await live.jupBal(); } catch (e2) {} } if (t && t.raw > 0n) { log('Coins are back in view (' + t.ui + '): normal management resumes.'); p.qty = t.ui; p.unresolved = null; S.alert = null; } }
+      if (p.unresolved) return;
+    }
     const ex = exitReason(p, px.coin, prev, info);
     if (!ex && S.exitPending) { log('The sell reason cleared (' + S.exitPending.why + '), so the failed-sell retries stop.'); S.exitPending = null; }
     // Dec 3 review fix: failed sells cost a network fee each time (388 failures cost about $5.15). After 3 quick tries,
@@ -968,32 +1135,17 @@ async function step() {
     if (ex) {
       try {
         const frac = ex[2] || 1;
+        live?.setSwapLabel?.('sell', ex[0]);
         const r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac);
-        if (frac < 1) { // partial sale: book that slice, keep the rest open
-          const part = p.cost * frac, pnl = r.out - part;
-          S.closed.unshift({cost: part, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig: r.sig});
-          S.day.pnl += pnl; S.totalPnl += pnl; p.cost -= part; p.qty *= 1 - frac; p.half = true; S.exitPending = null; S.alert = null;
-          log('SOLD part of ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl) + '. The rest rides with the stop at break-even or better.');
-          S.waiting = 'Holding the runner'; return;
-        }
-        const pnl = r.out - p.cost;
-        S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig: r.sig});
-        S.closed = S.closed.slice(0, 500);
-        S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now();
-        if (/Stop|Crash|Freeze/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
-        S.lastExitRug = /^Rug/.test(ex[0]); if (S.lastExitRug) S.rugBlockedAt = now();
-        if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
-          const recent = (S.rugExits || []).filter(t => t >= now() - 2 * 3.6e6); recent.push(now()); S.rugExits = recent;
-          const liqs = rugAt(60).map(r => r[1]).filter(Number.isFinite);
-          S.rugExit = {at: now(), price: px.coin, liq: info?.liq ?? null, liqBefore: liqs.length ? Math.max(...liqs) : null, count: recent.length, why: ex[0]};
-        } else if (pnl > 0) { S.rugExit = null; S.rugExits = []; }
-        if (pnl < 0) startReview(S.closed[0], p, ex[0]);
-        S.pos = null; S.lastExitAt = now(); S.sellShrink = 0; S.exitPending = null; S.alert = null;
-        log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
+        S.pendingTx = null; // booked from its own transaction just below
+        decide('sell', {why: ex[0], frac, out: r.out, sig: r.sig});
+        if (bookSale(p, r.out, r.soldQty ?? p.qty * frac, ex[0], r.sig, px, frac >= 1) === false) return;
       } catch (e) {
         if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1;
-        // Only failures that reached Solana cost a fee; a refused quote or a busy server costs nothing and retries freely.
-        const paid = /on chain|not confirmed/i.test(e.message);
+        if (e.missing) { p.unresolved = {since: now(), why: e.message.slice(0, 120), checkAt: now()}; S.alert = cfg.coinName + ': ' + e.message; log('ALERT: ' + S.alert); decide('coins_missing', {why: e.message}); return; }
+        if (e.unconfirmed || e.pending) { log(e.message); return; } // outcome tracked by signature (settlePending), not a failure
+        // Only a transaction that reached Solana and failed costs a fee (review A3: judged by the error object, not its text).
+        const paid = e.onchain === true;
         const P = S.exitPending ||= {since: now(), fails: 0, why: ex[0], nextAt: 0};
         P.why = ex[0];
         if (paid) {
@@ -1007,6 +1159,7 @@ async function step() {
             log('ALERT: ' + S.alert);
           } else if (waitMin) { S.alert = 'Sell of ' + cfg.coinName + ' keeps failing (' + P.fails + ' times, ' + usd(S.day.failFeeUsd) + ' in fees today). Next try in ' + waitMin + ' min.'; log('ALERT: ' + S.alert); }
         }
+        decide('sell_failed', {why: ex[0], paid, err: e.message.slice(0, 160)});
         log('Sell failed, will retry: ' + e.message);
       }
     }
@@ -1031,7 +1184,9 @@ async function step() {
         const known = ADOPT_COST[MINT];
         const cost = known ? Math.min(1, t.ui / known.qty) * known.sol * known.solPrice : val;
         // Stops and targets count from the price when it was found (a stop measured from the old buy would sell at once).
-        S.pos = {cost, qty: t.ui, entry: px.coin, peak: px.coin, last: px.coin, at: now(), sig: null, adopted: true, costSource: known ? known.why : 'value when found (buy cost unknown)'};
+        // Review B (MB-39): without a real buy cost the cost is UNKNOWN. Its result is shown as "cost unknown", never counted as profit or loss.
+        S.pos = {cost, qty: t.ui, entry: px.coin, peak: px.coin, last: px.coin, at: now(), sig: null, adopted: true, costUnknown: !known, costSource: known ? known.why : 'unknown (value when found, used only for sizing)', rulesVersion: RULES_VERSION};
+        decide('adopted', {qty: t.ui, val, costUnknown: !known});
         log('Found ' + cfg.coinName + ' worth ' + usd(val) + ' in the wallet with no trade recorded. Now managing it with the normal stop loss and targets, counted from today\'s price. Cost basis ' + usd(cost) + ' (' + S.pos.costSource + ').');
         return;
       }
@@ -1043,6 +1198,7 @@ async function step() {
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   const why = canBuy(px.coin, info);
   S.waiting = why || 'Buying';
+  { const cat = (why || 'buy').split(/[(:0-9$]/)[0].trim().slice(0, 60); if (cat !== S.lastSkipCat) { S.lastSkipCat = cat; decide('reason', {why: why || 'all checks passed', price: px.coin, conf: S.confidence ?? null}); } }
   if (why) return;
   // Owner (Dec 2): no fixed dollar buys. Every buy is a share of the TOTAL balance (SOL + coins held in the bot wallet):
   // 10% normally, 25% on a strong signal, half in a down market. Never under $3. Uses the whole balance except ~0.022 SOL kept for fees.
@@ -1070,9 +1226,15 @@ async function step() {
     // tolerance + fees), so near the buy level every quote failed ("Worst possible fill above the limit") and FLOAT never bought.
     // Now: the buy level, or price + slippage + 1.5% room, whichever is higher, never more than 3% over the price just checked.
     const limit = Math.min(px.coin * 1.03, Math.max(S.buyAt || 0, px.coin * (1 + (BUY_SLIP() + 1.5) / 100)));
+    live?.setSwapLabel?.('buy', S.buyPlan);
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    S.pendingTx = null;
+    const h24 = high24();
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin,
-      ctx: {conf: S.confidence ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, bounce: !!S.bounceBuy}};
+      capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION,
+      ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
+        mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION}};
+    decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx});
     if (S.bounceBuy) {
       S.pos.bounce = {sup: S.bounceBuy.sup, res: S.bounceBuy.res, stop: S.bounceBuy.stop, legs: 0};
       log('Bounce buy: ' + S.bounceBuy.why);
@@ -1086,7 +1248,7 @@ async function step() {
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
     if (S.strongBuy) { log('HIGH-CONFIDENCE BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' (' + (S.buyPlan || '') + ')' + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
-  } catch (e) { log('Buy skipped: ' + e.message); }
+  } catch (e) { log((e.pending || e.unconfirmed ? 'Buy sent, outcome being checked: ' : 'Buy skipped: ') + e.message); }
 }
 
 // Pyramiding (owner approved, Dec 3). Only with high confidence (75+). Adds only into strength: the trade has to pull
@@ -1123,7 +1285,11 @@ async function maybeAdd(p, px, info, C, T) {
   if (spend < 3) { log('Pyramid add skipped: size ' + usd(Math.max(0, spend)) + ' (cap is 28% of the account, $3 minimum)'); return; }
   try {
     const limit = px.coin * (1 + (BUY_SLIP() + 1.5) / 100);
+    live?.setSwapLabel?.('add', 'pyramid add ' + n);
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    S.pendingTx = null; initPosTrack(p);
+    p.capIn += r.cost; p.addLog.push({at: now(), cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig});
+    decide('add', {n, cost: r.cost, sig: r.sig});
     p.baseCost = base; p.adds = n; p.added = true;
     p.cost += r.cost; p.qty += r.qty; p.entry = p.cost / p.qty;
     p.minStop = Math.max(p.minStop || 0, p.entry * 1.005, held && held * 0.98 > p.entry ? held * 0.98 : 0);
