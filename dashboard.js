@@ -162,7 +162,6 @@ addEventListener('hashchange', showTab); showTab();
 loadScreener(); setInterval(loadScreener, 120e3);
 $('refreshBtn').onclick = () => { load(); loadScreener(); };
 load(); setInterval(load, 75e3);
-}
 
 // ---------- Where the money went (from the wallet's own on-chain history, refreshed every 30 min) ----------
 // Progress bar (Dec 3 fix): it used to show max(0, P&L), so it sat at 0% while the bots were down and never moved.
@@ -200,3 +199,4 @@ async function loadMoney() {
   $('moneyNote').textContent = 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Real-money P&L" above only counts closed trades.';
 }
 loadMoney(); setInterval(loadMoney, 60e3);
+}
