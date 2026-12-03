@@ -10,7 +10,7 @@ import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
 import {Worker, BroadcastChannel} from 'node:worker_threads';
-import {poolOf, loadLines, levelsAt} from './levels.mjs';
+import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -111,12 +111,14 @@ async function bounceWatch() {
   const order = [...list].sort((x, y) => (watch[x.mint]?.lines ? 1 : 0) - (watch[y.mint]?.lines ? 1 : 0));
   for (const c of order) {
     const w = watch[c.mint] ||= {pool: c.pool || null, at: 0};
-    if (fetches < 1 && now() - w.at > 45 * 60e3) {
-      fetches++; w.at = now();
-      try {
-        if (!w.pool) w.pool = await poolOf(c.mint);
-        if (w.pool) { w.lines = await loadLines(w.pool); const out = {}; for (const [m, v] of Object.entries(watch)) if (v.lines) out[m] = {pool: v.pool, at: v.at, lines: v.lines}; fs.writeFileSync(linesFile, JSON.stringify(out)); }
-      } catch (e) { w.at = now() - 40 * 60e3; }
+    // Shared candle feed (Dec 3): the watch list no longer downloads its own charts; it asks the feed (low priority),
+    // so a coin's candles are downloaded once for both the watch list and its bot.
+    cfWant(c.mint, w.pool || c.pool || null, 7);
+    const cf = CF[c.mint];
+    if (cf?.pool) w.pool = cf.pool;
+    if (cf?.h1?.rows?.length && cf?.d1?.rows?.length && cf.h1.at > (w.at || 0)) {
+      w.at = cf.h1.at; w.lines = linesFrom(cf.h1.rows, cf.d1.rows);
+      const out = {}; for (const [m, v] of Object.entries(watch)) if (v.lines) out[m] = {pool: v.pool, at: v.at, lines: v.lines}; fs.writeFileSync(linesFile, JSON.stringify(out));
     }
   }
   const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
@@ -227,6 +229,68 @@ function jqPump() {
 async function jupFetch(path, prio, label) { const r = await jupQueued(path, {prio, label}); return {ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(r.text)}; }
 setInterval(() => { try { fs.writeFileSync(`${branchDir('audit-data')}/jupiter-queue.json`, JSON.stringify({at: Date.now(), queued: JQ.q.length, queuedByPrio: JQ.q.reduce((a, x) => (a[x.prio] = (a[x.prio] || 0) + 1, a), {}), active: JQ.active, backoffMs: JQ.backoffMs, gapMs: JQ_GAP, concurrency: JQ_CONC, ...JQ.stats})); } catch (e) {} }, 60e3);
 
+// ---- Shared candle feed (Dec 3, master assignment #8) ----
+// One server-wide GeckoTerminal downloader for every coin's hourly, daily and 5-minute candles. Bots and the watch list
+// ask for a coin's candles; the feed downloads each chart ONCE, caches it, refreshes open positions first, spreads the
+// downloads (one request every 2.5 s, about 24 a minute, under GeckoTerminal's free limit) and backs off on 429.
+// Each answer says how old the data is, how many candles there are and whether the last one is still forming.
+// Missing data is returned as missing (never as zero or as a bad reading).
+const GTB = 'https://api.geckoterminal.com/api/v2/networks/solana';
+const CF = {}; // mint -> {mint, pool, prio, wantAt, h1:{rows,at}, d1, m5, err, tries}
+const CF_STATS = {since: Date.now(), requests: 0, ok: 0, limited: 0, errors: 0, byKind: {}};
+let cfBackoffUntil = 0, cfBackoffMs = 0, cfBusy = false;
+function cfWant(mint, pool, prio, needM5) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint || '')) return null;
+  const c = CF[mint] ||= {mint, pool: null, prio: 9, wantAt: 0};
+  if (pool && !c.pool) c.pool = pool;
+  c.prio = Math.min(c.wantAt > Date.now() - 10 * 60e3 ? c.prio : 9, prio); c.wantAt = Date.now(); if (needM5) c.needM5 = true;
+  return c;
+}
+const CF_MAX = {1: [15, 180], 3: [20, 240], 5: [30, 360], 7: [45, 720], 9: [90, 1440]}; // prio -> [hourly, daily] max age in min
+function cfNext() {
+  const t = Date.now(), jobs = [];
+  for (const c of Object.values(CF)) {
+    if (t - c.wantAt > 2 * 3.6e6) continue; // nobody asked for 2 h: not refreshed
+    if (c.retryAt && t < c.retryAt) continue;
+    const [mh, md] = CF_MAX[c.prio] || CF_MAX[9];
+    if (!c.pool) { jobs.push({c, kind: 'pool', score: c.prio * 10}); continue; }
+    if (!c.h1 || t - c.h1.at > mh * 60e3) jobs.push({c, kind: 'h1', score: c.prio * 10 + 1 + (c.h1 ? 0 : -5)});
+    if (!c.d1 || t - c.d1.at > md * 60e3) jobs.push({c, kind: 'd1', score: c.prio * 10 + 2 + (c.d1 ? 0 : -5)});
+    if (c.needM5 && (!c.m5 || t - c.m5.at > 30 * 60e3)) jobs.push({c, kind: 'm5', score: c.prio * 10 + 3});
+  }
+  jobs.sort((a, b) => a.score - b.score);
+  return jobs[0] || null;
+}
+async function cfTick() {
+  if (cfBusy || Date.now() < cfBackoffUntil || exitBusy()) return;
+  const j = cfNext(); if (!j) return;
+  cfBusy = true; const c = j.c, k = CF_STATS.byKind[j.kind] ||= {n: 0, ok: 0};
+  try {
+    CF_STATS.requests++; k.n++;
+    const url = j.kind === 'pool' ? `${GTB}/tokens/${c.mint}/pools?page=1`
+      : `${GTB}/pools/${c.pool}/ohlcv/${j.kind === 'h1' ? 'hour' : j.kind === 'd1' ? 'day' : 'minute'}?aggregate=${j.kind === 'm5' ? 5 : 1}&limit=${j.kind === 'h1' ? 168 : j.kind === 'd1' ? 180 : 300}&currency=usd&token=base`;
+    const r = await fetch(url, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(15000)});
+    if (r.status === 429) { CF_STATS.limited++; cfBackoffMs = Math.min(5 * 60e3, cfBackoffMs ? cfBackoffMs * 2 : 30e3); cfBackoffUntil = Date.now() + cfBackoffMs; return; }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json(); cfBackoffMs = 0; CF_STATS.ok++; k.ok++;
+    if (j.kind === 'pool') { c.pool = d?.data?.[0]?.attributes?.address || null; if (!c.pool) { c.err = 'no pool found'; c.retryAt = Date.now() + 30 * 60e3; } return; }
+    const rows = (d?.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl, v]) => ({t: t * 1000, o: +o, h: +h, l: +l, c: +cl, v: +v})).sort((a, b) => a.t - b.t);
+    c[j.kind] = {rows, at: Date.now(), pool: c.pool}; c.err = null; c.tries = 0;
+  } catch (e) { CF_STATS.errors++; c.err = String(e.message).slice(0, 80); c.tries = (c.tries || 0) + 1; c.retryAt = Date.now() + Math.min(30, 2 ** c.tries) * 60e3; }
+  finally { cfBusy = false; }
+}
+setInterval(() => cfTick().catch(() => {}), 2500);
+const CF_SPAN = {h1: 3.6e6, d1: 864e5, m5: 3e5};
+function cfAnswer(mint) {
+  const c = CF[mint]; if (!c) return {mint, missing: true};
+  const t = Date.now(), part = k => { const x = c[k]; if (!x) return null; const last = x.rows[x.rows.length - 1];
+    return {rows: x.rows, n: x.rows.length, ageMin: Math.round((t - x.at) / 6e4), lastForming: !!last && last.t + CF_SPAN[k] > x.at}; };
+  return {mint, pool: c.pool, err: c.err || null, h1: part('h1'), d1: part('d1'), m5: part('m5')};
+}
+setInterval(() => { try { const t = Date.now(), cs = Object.values(CF).filter(c => t - c.wantAt < 2 * 3.6e6);
+  fs.writeFileSync(`${branchDir('audit-data')}/candle-feed.json`, JSON.stringify({at: t, coins: cs.length, withHourly: cs.filter(c => c.h1).length, withDaily: cs.filter(c => c.d1).length,
+    staleHourly: cs.filter(c => c.h1 && t - c.h1.at > (CF_MAX[c.prio] || CF_MAX[9])[0] * 60e3).length, missing: cs.filter(c => !c.h1 || !c.d1).map(c => ({mint: c.mint, err: c.err || 'not loaded yet'})), backoffMs: cfBackoffMs, ...CF_STATS})); } catch (e) {} }, 60e3);
+
 // ---- shared price feed ----
 let prices = {}, priceAt = 0, priceAtMs = {}, mints = new Set();
 async function priceLoop() {
@@ -281,7 +345,7 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, CANDLE_FEED: `http://127.0.0.1:${PORT}/candles`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
     LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
@@ -536,6 +600,10 @@ function handle(req, res) {
       .catch(e => { res.writeHead(e.status || 502, {'content-type': 'application/json'}); res.end(JSON.stringify({error: e.message})); });
     if (req.method === 'POST') { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => go(b)); return; }
     return go(null);
+  }
+  if (u.pathname === '/candles') { // shared candle feed for the bot threads
+    const mint = u.searchParams.get('mint'); cfWant(mint, u.searchParams.get('pool') || null, Math.max(1, Math.min(9, +u.searchParams.get('p') || 5)), u.searchParams.get('m5') === '1');
+    res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(cfAnswer(mint)));
   }
   if (u.pathname === '/wallet-feed') { res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(walletFeed || {})); }
   if (u.pathname === '/info') {

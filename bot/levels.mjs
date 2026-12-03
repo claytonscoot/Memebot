@@ -22,7 +22,10 @@ export async function loadLines(pool) {
     const d = await getJSON(`${GT}/pools/${pool}/ohlcv/${tf}?aggregate=1&limit=${limit}&currency=usd&token=base`);
     return (d?.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, c]) => ({t: t * 1000, h: +h, l: +l, c: +c})).sort((a, b) => a.t - b.t);
   };
-  const hr = await get('hour', 168), day = await get('day', 180);
+  return linesFrom(await get('hour', 168), await get('day', 180));
+}
+// Same lines from candles already downloaded (shared candle feed, Dec 3): rows are {t, h, l, c}
+export function linesFrom(hr, day) {
   const wk = [];
   for (const d of day) { const key = Math.floor(d.t / 6048e5); const w = wk[wk.length - 1]; if (w && w.key === key) { w.h = Math.max(w.h, d.h); w.l = Math.min(w.l, d.l); } else wk.push({key, h: d.h, l: d.l}); }
   const pts = [];

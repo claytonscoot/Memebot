@@ -567,8 +567,15 @@ function high24() {
   if (!h.length || (!S.seeded && h[0][0] > now() - 6 * 3.6e6)) return null; // need real history first
   return Math.max(...h.map(x => x[1]));
 }
+function seedFrom(rows) { // rows: [ts(sec), o, h, l, c] 5-minute candles
+  S.hi = S.hi || [];
+  for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
+  S.hist.sort((a, b) => a[0] - b[0]); S.hi.sort((a, b) => a[0] - b[0]);
+  if (rows.length) { S.seeded = true; log('Loaded ' + rows.length + ' price candles (shared candle feed). 24h high is $' + Math.max(...S.hi.map(x => x[1])).toPrecision(4)); }
+}
 async function seedHistory() {
   if (S.seeded || process.env.MOCK_MARKET) { if (process.env.MOCK_MARKET) S.seeded = true; return; }
+  if (process.env.CANDLE_FEED) return; // on the server the shared candle feed seeds it (see refreshLevels)
   try {
     if (!cfg.pool) { const p = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/tokens/' + MINT + '/pools?page=1'); cfg.pool = p?.data?.[0]?.attributes?.address; if (!cfg.pool) throw new Error('no pool found'); }
     const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/minute?aggregate=5&limit=300&currency=usd&token=base');
@@ -601,8 +608,38 @@ function pivots(rows, n, src, out) {
   }
 }
 let levelsStart = 0, levelsBackoff = 3 * 60e3;
+// Chart lines from candles, shared by the direct download and the shared candle feed. hr/day rows: {t(ms), h, l, c}
+function levelsFrom(hr, day, src, dataAt = now()) {
+  const wk = []; // weekly candles built from the daily ones
+  for (const d of day) { const key = Math.floor(d.t / 6048e5); const w = wk[wk.length - 1]; if (w && w.key === key) { w.h = Math.max(w.h, d.h); w.l = Math.min(w.l, d.l); w.c = d.c; } else wk.push({key, t: d.t, h: d.h, l: d.l, c: d.c}); }
+  const pts = [];
+  pivots(hr, 2, '1h', pts); pivots(day, 2, 'daily', pts); pivots(wk, 1, 'weekly', pts);
+  if (day.length) { pts.push({v: Math.min(...day.map(d => d.l)), src: 'all-time low'}); pts.push({v: Math.max(...day.map(d => d.h)), src: 'all-time high'}); }
+  pts.sort((a, b) => a.v - b.v);
+  const lines = [];
+  for (const x of pts) { const g = lines[lines.length - 1]; if (g && x.v <= g.lo * 1.03) { g.vs.push(x.v); g.src.add(x.src); } else lines.push({lo: x.v, vs: [x.v], src: new Set([x.src])}); }
+  S.levels = {at: dataAt, lines: lines.map(g => ({v: g.vs.reduce((a, b) => a + b, 0) / g.vs.length, touches: g.vs.length, src: [...g.src].join('+')})), bars: hr.length + '/' + day.length + '/' + wk.length, src};
+  S.bars = {at: dataAt, h1: hr.slice(-48).map(r => [r.t, r.h, r.l, r.c]), d1: day.slice(-30).map(r => [r.t, r.h, r.l, r.c]), src}; // at = when the candles were downloaded
+}
+let feedAt = 0;
 async function refreshLevels() {
-  if (process.env.MOCK_MARKET || (S.levels && now() - S.levels.at < 30 * 60e3)) return;
+  if (process.env.MOCK_MARKET) return;
+  // Shared candle feed (Dec 3, assignment #8): on the server the candles come from one shared downloader (open trades
+  // first). Asking it is a local call, so it's checked every minute; lines are rebuilt only when new candles arrived.
+  if (process.env.CANDLE_FEED) {
+    if (now() - feedAt < 60e3) return; feedAt = now();
+    try {
+      const f = await getJSON(process.env.CANDLE_FEED + '?mint=' + MINT + '&pool=' + (cfg.pool || '') + '&p=' + (S.pos ? 1 : 5) + (S.seeded ? '' : '&m5=1'));
+      if (f.pool && !cfg.pool) cfg.pool = f.pool;
+      if (!S.seeded && f.m5?.rows?.length) seedFrom(f.m5.rows.map(r => [r.t / 1000, r.o, r.h, r.l, r.c]));
+      S.candles = {at: now(), h1: f.h1 ? {n: f.h1.n, ageMin: f.h1.ageMin, lastForming: f.h1.lastForming} : null, d1: f.d1 ? {n: f.d1.n, ageMin: f.d1.ageMin, lastForming: f.d1.lastForming} : null, err: f.err || null};
+      if (f.h1?.rows?.length && f.d1?.rows?.length) {
+        levelsFrom(f.h1.rows, f.d1.rows, 'shared feed', now() - f.h1.ageMin * 6e4); // cheap: a few hundred candles
+      }
+    } catch (e) {}
+    return;
+  }
+  if (S.levels && now() - S.levels.at < 30 * 60e3) return;
   // spread the chart downloads out so all the bots don't hit GeckoTerminal at once (it rate-limits)
   if (!levelsStart) levelsStart = now() + Math.random() * (S.levels ? 20 : 6) * 60e3;
   if (now() < levelsStart) return;
@@ -1843,10 +1880,10 @@ while (now() < end) {
     else if (S.blocked) { S.waiting = S.blocked; if (/^Couldn't read/.test(S.blocked) && now() - walletCheckAt > 60e3) await walletCheck(); }
     else await step();
     S.lastError = null;
-    // Readiness check (dry run, never signed): holding = can it SELL right now (every 10 min); not holding = can it BUY (every 30 min).
+    // Readiness check (dry run, never signed): holding = can it SELL right now (every 10 min); not holding = can it BUY (every ~2 h).
     if (live && S.readyNext == null) S.readyNext = now() + (S.pos ? 30e3 : 60e3 + Math.random() * 9 * 60e3); // spread the first checks out
     if (live && !S.pendingTx && !S.exitPending && !exitBusy() && S.solPrice && now() >= S.readyNext) {
-      const kind = S.pos ? 'sell' : 'buy'; S.readyNext = now() + (S.pos ? 10 : 30) * 60e3 + Math.random() * 60e3;
+      const kind = S.pos ? 'sell' : 'buy'; S.readyNext = now() + (S.pos ? 10 * 60e3 : 120 * 60e3 + Math.random() * 30 * 60e3); // buy checks are spread out: Jupiter's swap builder rate-limits
       const r = await live.dryRun(kind, S.solPrice); const was = S.ready; S.ready = r;
       (S.readyLog ||= []).unshift({at: r.at, kind, ok: r.ok, stage: r.stage, why: r.why || null}); S.readyLog = S.readyLog.slice(0, 20);
       if (!was || was.ok !== r.ok || was.kind !== r.kind) log('Readiness check (' + kind + ', dry run, nothing signed): ' + (r.ok ? 'READY. Quote, swap build, safety check, test run and trading lock all passed' + (r.quoteUsd ? ' (would get ' + usd(r.quoteUsd) + ')' : '') : 'NOT ready at step "' + r.stage + '": ' + r.why));
