@@ -17,7 +17,7 @@ for (const c of [...coins.values()].slice(0, MAX)) {
     if (!c.pool) continue;
     const d = await j(`${GT}/pools/${c.pool}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=base`); await sleep(2500);
     const bars = (d.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl, v]) => [t * 1000, +o, +h, +l, +cl, +v]).sort((a, b) => a[0] - b[0]);
-    out.coins.push({...c, bars}); console.log(c.symbol, bars.length);
+    out.coins.push({...c, bars}); console.log(c.symbol, bars.length); fs.writeFileSync(OUT, JSON.stringify(out)); // saved after every coin
   } catch (e) { console.log(c.symbol, 'fail', e.message); }
 }
 fs.writeFileSync(OUT, JSON.stringify(out));
