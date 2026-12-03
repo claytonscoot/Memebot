@@ -1,6 +1,6 @@
 // One view-only dashboard for every bot. It cannot trade.
 {
-var lastLivePnl = null, walletNet = null, lastWallet = null, lastCoins = null, deposited = null, SNAP = null;
+var depSol = null, solNowPx = null, lastLivePnl = null, walletNet = null, lastWallet = null, lastCoins = null, deposited = null, SNAP = null;
 const RAW = 'https://raw.githubusercontent.com/claytonscoot/Memebot/';
 const BOTS = [
   {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html', fresh: true},
@@ -151,8 +151,9 @@ function tickCard(b) {
   const trend = c0 == null || cn == null ? '' : cn > c0 + 4 ? ' ↑' : cn < c0 - 4 ? ' ↓' : ' →';
   const adds = (p.addLog || []), first = capIn - adds.reduce((a, x) => a + (x.cost || 0), 0);
   const stopPct = p.stopFloor ? (p.stopFloor / p.entry - 1) * 100 : null;
-  const prot = p.half ? 'Third sold, rest trails 12%' : p.locked ? 'Half-gain lock ON (keeps half the best gain)' : p.stopFloor >= p.entry ? 'Stop at break-even +1.5%' : 'Not yet: lock starts at +8% (best so far ' + ((p.peak / p.entry - 1) * 100).toFixed(1) + '%)';
+  const prot = p.half ? 'Third sold, rest trails 12%' : p.locked ? 'Half-gain lock ON (keeps half the best gain)' : p.stopFloor >= p.entry ? 'Stop at break-even +1.5%' : 'Not yet: lock starts at +' + (p.vp?.arm ?? 8) + '% (best so far ' + ((p.peak / p.entry - 1) * 100).toFixed(1) + '%)';
   const dec = S.exitPending ? 'SELLING: ' + S.exitPending.why : 'HOLD. ' + (S.addWhy || 'Adds need confidence 75+ and a new high after a pullback');
+  const warn = p.confCrash ? `<div class="dec dn">Warning (not selling on it): ${esc(TFN[p.confCrash.cls] || p.confCrash.cls)} confidence fell ${p.confCrash.from} → ${p.confCrash.to}</div>` : '';
   return `<div class="tk"><div class="h"><b>${esc(b.name)}</b>${pctPill(ch)}</div>
 <div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
 <span>Hold</span><div>${esc(dur(Date.now() - p.at))}${th ? ' of ' + esc(th.expectedHold) + ' planned' : ''}</div>
@@ -160,9 +161,9 @@ function tickCard(b) {
 <span>Money in</span><div>${usd(first)} first${adds.length ? ' + ' + adds.map(x => usd(x.cost)).join(' + ') + ' added' : ''}${th?.maxAllocUsd ? ' · max ' + usd(th.maxAllocUsd) : ' · max 28% of account'}</div>
 <span>Whole trade</span><div><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${out ? ' (incl. ' + usd(out) + ' already sold)' : ''}</div>
 <span>Stop</span><div>${p.stopFloor ? mc(S, p.stopFloor) + ' (' + (stopPct >= 0 ? '+' : '') + stopPct.toFixed(1) + '%)' : '–'}</div>
-<span>Protection</span><div>${esc(prot)}</div></div>
+<span>Protection</span><div>${esc(prot)}</div>${p.vp ? `<span>Sized to</span><div>${esc(TFN[p.vp.cls] || p.vp.cls)} swing ${p.vp.range}%/bar: stop −${p.vp.stopPct}%, lock +${p.vp.arm}%, third +${p.vp.tp1}%</div>` : ''}${p.stage?.next?.length ? `<span>Staged</span><div>${p.stage.next.length} more stage${p.stage.next.length > 1 ? 's' : ''} of ${usd(p.stage.max)} plan</div>` : ''}</div>
 ${tf ? `<div class="tf">Experimental by timeframe: Scalp ${tf.scalp} · Intraday ${tf.intraday} · Day ${tf.day} · Swing ${tf.swing} (best: ${esc(TFN[tf.best])})</div>` : ''}
-<div class="dec">${esc(dec)}</div></div>`;
+<div class="dec">${esc(dec)}</div>${warn}</div>`;
 }
 function posRow(b) {
   const S = b.S, p = S.pos, v = p.value ?? p.cost, ch = (v / p.cost - 1) * 100;
@@ -212,8 +213,8 @@ function cardBody(b, withTitle) {
       posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Sells at (take profit)</span>${mc(S, tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${mc(S, stop)}</div></div>`;
       if (p.adopted) { const adV = p.qty * p.entry, sa = v - adV; posHtml += `<div class="kv"><div><span>Since the original buy</span><b class="${v>=p.cost?'up':'dn'}">${sgn(v - p.cost)} (${((v / p.cost - 1) * 100).toFixed(1)}%)</b></div><div><span>Since the bot took it over</span><b class="${sa>=0?'up':'dn'}">${sgn(sa)} (${((v / adV - 1) * 100).toFixed(1)}%)</b></div><div><span>Taken over at</span>${mc(S, p.entry)} (${usd(adV)})</div></div><div class="now">Found in the wallet with no trade record, now managed. Cost: ${esc(p.costSource || 'unknown')}. Stop and targets count from the price when it was taken over.</div>`; }
       if (p.rules === 2) {
-        const third = !p.half ? p.entry * 1.15 : null, be = p.stopFloor >= p.entry;
-        posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Highest so far</span>${mc(S, p.peak)}</div>${third ? `<div><span>Sells a third at (+15%)</span>${mc(S, third)}</div>` : `<div><span>Third already sold</span>rest rides</div>`}<div><span>${p.half ? 'Trailing stop (12% under high)' : be ? 'Stop (break-even)' : 'Stop'}</span>${mc(S, p.stopFloor)}</div></div>`;
+        const tp1 = p.vp?.tp1 ?? 15, third = !p.half ? p.entry * (1 + tp1 / 100) : null, be = p.stopFloor >= p.entry;
+        posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Highest so far</span>${mc(S, p.peak)}</div>${third ? `<div><span>Sells a third at (+${tp1}%)</span>${mc(S, third)}</div>` : `<div><span>Third already sold</span>rest rides</div>`}<div><span>${p.half ? 'Trailing stop (12% under high)' : be ? 'Stop (break-even)' : 'Stop'}</span>${mc(S, p.stopFloor)}</div></div>`;
       } else if (p.bounce) posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at (bounce)</span>${mc(S, p.entry)}</div><div><span>Next resistance${p.bounce.reached ? ' (reached, giving it room)' : ''}</span>${mc(S, p.bounce.res)}</div><div><span>Stop${p.bounce.legs ? ' (moved up)' : ' (under support)'}</span>${mc(S, p.bounce.stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
@@ -291,7 +292,12 @@ function showProgress() {
   // was SOL only and showed "Down $53". Use this page's own total (SOL cash + every open trade) against the deposits.
   if (deposited != null && lastWallet != null) walletNet = lastWallet - deposited;
   const net = walletNet ?? lastLivePnl; if (net == null) return;
-  if (deposited && lastWallet != null) { const d = lastWallet - deposited; $('allTime').innerHTML = `<span class="${d >= 0 ? 'up' : 'dn'}">${sgn(d)} (${d >= 0 ? '+' : ''}${(d / deposited * 100).toFixed(1)}%)</span> <span class="sub">since you deposited ${usd(deposited)}</span>`; }
+  if (deposited && lastWallet != null) { const d = lastWallet - deposited; $('allTime').innerHTML = `<span class="${d >= 0 ? 'up' : 'dn'}">${sgn(d)} (${d >= 0 ? '+' : ''}${(d / deposited * 100).toFixed(1)}%)</span> <span class="sub">since you deposited ${usd(deposited)}</span>`;
+    // Owner (Dec 3): the wallet sits mostly in SOL, so SOL's own price moves the total. Split the change into
+    // "SOL price" (what the same SOL amount gained or lost) and "trading" (everything the bots did, in SOL terms).
+    const P = SNAP?.solPrice || solNowPx;
+    if (depSol && P && $('solSplit')) { const P0 = deposited / depSol, inSol = lastWallet / P, solFx = inSol * (P - P0), trade = (inSol - depSol) * P0;
+      $('solSplit').innerHTML = `SOL price <b>$${P.toFixed(2)}</b> (${P >= P0 ? '+' : ''}${((P / P0 - 1) * 100).toFixed(1)}% since your deposits at $${P0.toFixed(2)})<br>From SOL's price: <b class="${solFx >= 0 ? 'up' : 'dn'}">${sgn(solFx)}</b> · From trading and fees: <b class="${trade >= 0 ? 'up' : 'dn'}">${sgn(trade)}</b>`; } }
   // Dec 3 review fix: the bot's own result and the separate $375 goal are shown apart, in plain words.
   const prog = Math.max(0, Math.min(1, net / GOAL));
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
@@ -320,7 +326,7 @@ async function loadMoney() {
   if (Math.abs(RR) > 1e-6) rows.push(['Rent refunds (empty coin accounts closed)', RR * p, `${refunds.length} accounts closed. Not deposits.`]);
   if (Math.abs(O) > 1e-6) rows.push(['Failed transactions and other moves', O * p, `${others.length} transactions (${A.failedTx || 0} failed transactions, each still paid a network fee)`]);
   const now = A.solNow * p + T;
-  deposited = X; walletNet = now - X; showProgress();
+  deposited = X; depSol = D; solNowPx = p; walletNet = now - X; showProgress();
   $('money').innerHTML = rows.map(([k, v, n]) => `<tr><td style="white-space:normal">${esc(k)}<div class="n">${esc(n)}</div></td><td class="${v >= 0 ? 'up' : 'dn'}" style="text-align:right;white-space:nowrap">${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}</td></tr>`).join('')
     + `<tr><td style="white-space:normal"><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
   $('moneyNote').textContent = (SNAP ? '' : 'Coin values are only the open trades right now (whole-wallet reading not available). ') + 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';

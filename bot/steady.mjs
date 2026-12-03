@@ -1044,7 +1044,7 @@ function updateReviews(price) {
     if (r.done) continue;
     if (price > r.maxAfter) { r.maxAfter = price; r.maxAt = now(); r.minBeforeMax = r.minAfter; }
     r.minAfter = Math.min(r.minAfter, price);
-    if (now() - r.at >= REVIEW_H * 3.6e6) finishReview(r);
+    if (now() - r.at >= REVIEW_H * 3.6e6) { r.endPrice = price; finishReview(r); }
   }
 }
 function finishReview(r) {
@@ -1066,6 +1066,13 @@ function finishReview(r) {
     else verdict = `It came back to ${f(hi)} later, but only after dropping ${f(dip)} first: no sensible stop survives that. Buying again after it bounced would have caught it.`, fix = {rebuy: true};
   } else if (hi >= 0) verdict = `It got back to about where we bought (${f(hi)}) but not to +15%, so no stop setting would have made it a win. A better entry (lower) would have.`, fix = {entry: true};
   else verdict = `It kept falling (to ${f(low)} vs our sale at ${f(ex)}). Selling was right; a wider stop would have lost more.`;
+  // Owner (Dec 3, 1:32 PM CT, D): never buy more of a losing trade, but learn whether it would have paid. Research only.
+  { const fromExit = v => Math.round((v / r.exit - 1) * 1000) / 10, end = r.endPrice ?? r.minAfter;
+    const kind = r.minAfter <= r.exit * 0.6 ? 'rug or collapse' : r.maxAfter >= r.entry ? 'shakeout (came back to the buy price)' : 'real decline';
+    r.avgDown = {kind, endPct: fromExit(end), bestPct: fromExit(r.maxAfter), worstPct: fromExit(r.minAfter), research: true};
+    (S.avgDownLog ||= []).unshift({at: r.at, coin: cfg.coinName, ...r.avgDown}); S.avgDownLog = S.avgDownLog.slice(0, 50);
+    decide('avg_down_research', r.avgDown);
+    verdict += ` Research only (no money moved): this looked like a ${kind}; buying more at the sell price would have been ${r.avgDown.endPct >= 0 ? '+' : ''}${r.avgDown.endPct}% after ${REVIEW_H} h (best ${r.avgDown.bestPct >= 0 ? '+' : ''}${r.avgDown.bestPct}%, worst ${r.avgDown.worstPct}%).`; }
   r.text = 'Why it lost: ' + causes.join('; ') + '. Afterwards: ' + verdict;
   r.fix = fix;
   const t = (S.closed || []).find(x => x.at === r.at); if (t) t.review = r.text;
@@ -1099,6 +1106,31 @@ function finishReview(r) {
   if (T.asks.length) S.suggestion = (S.suggestion ? S.suggestion + ' ' : '') + 'Bigger change to consider (needs your OK): ' + T.asks.join(', ') + '.';
   log('Loss review: ' + r.text);
 }
+// Owner (Dec 3, 1:32 PM CT, C): stops and targets sized to the coin's normal swing on the trade's own timeframe,
+// never past -10%. Range = median high-to-low of the last 20 bars: 5-min (scalp), 1 h (intraday), 4 h (day hold),
+// daily (swing). Stop 2.5x / 1.5x / 1.2x / 1x that range (3-10%); the half-gain lock arms at 1x (min 4%); the first
+// third sells at 2x (min 8%). Lock arms at +8% at the latest. Trades without a saved plan (bought before 1:30 PM Dec 3) count as intraday.
+const VP = {scalp: {stop: 2.5, arm: 2, tp: 4}, intraday: {stop: 1.5, arm: 1, tp: 2}, day: {stop: 1.2, arm: 1, tp: 2}, swing: {stop: 1, arm: 1, tp: 2}};
+function barRange(cls) {
+  if (cls === 'scalp') return noisePct();
+  const h1 = S.bars?.h1 || [], med = bs => { if (bs.length < 6) return null; const r = bs.slice(-20).map(b => (b[1] / b[2] - 1) * 100).sort((a, c) => a - c); return r[r.length >> 1]; };
+  if (cls === 'intraday') return med(h1);
+  if (cls === 'day') { const h4 = []; for (const [t, h, l, c] of h1) { const kk = Math.floor(t / 1.44e7), b = h4[h4.length - 1]; if (b && b[4] === kk) { b[1] = Math.max(b[1], h); b[2] = Math.min(b[2], l); } else h4.push([t, h, l, c, kk]); } return med(h4); }
+  return med(S.bars?.d1 || []);
+}
+function setVolPlan(p, price) {
+  const cls = p.thesis?.cls || 'intraday', rg = barRange(cls); if (!rg) return; // no candles yet: try again next step
+  const m = VP[cls], stopPct = Math.min(10, Math.max(3, m.stop * rg)), arm = Math.min(8, Math.max(4, m.arm * rg)), tp1 = Math.min(15, Math.max(8, m.tp * rg)); // ChatGPT/owner (1:42 PM): the profit lock arms at +8% and the first third sells at +15% at the latest
+  const stop = p.entry * (1 - stopPct / 100), protectedNow = (p.stopFloor || 0) >= p.entry || p.locked || p.half;
+  const old = p.stopFloor;
+  p.vp = {cls, range: Math.round(rg * 100) / 100, stopPct: Math.round(stopPct * 10) / 10, arm: Math.round(arm * 10) / 10, tp1: Math.round(tp1 * 10) / 10, at: now(), legacy: !p.thesis};
+  // Owner + ChatGPT (Dec 3, 1:42 PM CT): an EXISTING open trade's stop is never widened (it can only move up).
+  // A NEW trade (saved plan, under 10 min old) gets the swing-sized stop, still capped at -10%.
+  const fresh = p.thesis && now() - p.at < 10 * 60e3;
+  if (!protectedNow && !(S.tune?.stopPct) && stop < price) p.stopFloor = fresh ? Math.max(stop, p.minStop || 0) : Math.max(p.stopFloor || 0, stop);
+  log('Exit plan sized to ' + cfg.coinName + '\'s normal ' + cls + ' swing (' + p.vp.range + '% per bar): stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' + (old && Math.abs(old - p.stopFloor) > 1e-12 ? ', was ' + ((old / p.entry - 1) * 100).toFixed(1) + '%' : '') + '), profit lock from +' + p.vp.arm + '%, a third at +' + p.vp.tp1 + '%.');
+  decide('vol_plan', {...p.vp, stopFloor: p.stopFloor, oldStop: old});
+}
 function exitReason(p, price, prev, info) {
   const ch = (price / p.entry - 1) * 100;
   p.peak = Math.max(p.peak, price); p.low = Math.min(p.low ?? p.entry, price);
@@ -1106,6 +1138,12 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
   if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
+  // Owner (Dec 3, 1:32 PM CT, C): sell early when the trade's reason is gone. The trade's own timeframe score has to
+  // fall 30+ points from the buy to under 40, while the price is under the buy, for 3 minutes in a row.
+  { const cls = p.thesis?.cls, e = cls ? p.thesis.tf?.[cls] : null, n = cls && S.tfConf ? S.tfConf[cls] : null;
+    // DISPLAY ONLY for now (owner + ChatGPT, 1:42 PM CT): shown as a warning on the dashboard, never sells by itself.
+    if (e != null && n != null && e - n >= 30 && n < 40 && price < p.entry && now() - p.at > 10 * 60e3) { p.crashSince ||= now(); if (now() - p.crashSince >= 3 * 60e3 && !p.confCrash) { p.confCrash = {at: now(), cls, from: e, to: n}; log('Warning (display only): ' + cls + ' confidence fell from ' + e + ' to ' + n + ' while the trade is under its buy price. Not selling on this yet.'); decide('conf_crash_warning', p.confCrash); } }
+    else { p.crashSince = 0; p.confCrash = null; } }
   // Owner (Dec 2): no tiny take-profits ("+4 cents isn't making us any money"). Profit-taking sells only happen once the
   // trade is up a real dollar amount: at least $1, or 10% of what was put in if bigger. Stops and rug exits are unchanged.
   const gainUsd = p.qty * price - p.cost - 0.1; // after ~sell costs
@@ -1133,20 +1171,22 @@ function exitReason(p, price, prev, info) {
     if (T.stopPct && p.stopFloor >= price) p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
     log('New exit plan: stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%), a third at +' + (S.tune?.tp1 ?? 15) + '%, then a 12% trailing stop.' + (S.tune && (S.tune.stopPct || S.tune.tp1) ? ' (tuned for this coin)' : ''));
   }
+  if (p.rules === 2 && !p.vp) setVolPlan(p, price);
   if (p.rules === 2) {
     if (p.bounce && price >= p.bounce.res * 1.03) { // broke through resistance: lift the stop under it, aim for the next line
       const old = p.bounce.res, nx = levelsAt(price).res;
       p.bounce.res = nx ? nx.v : old * 1.3; p.bounce.legs = (p.bounce.legs || 0) + 1; p.stopFloor = Math.max(p.stopFloor, old * 0.97);
       log('Broke through resistance. Stop moved up under it to ' + mcOrPx(p.stopFloor) + '.');
     }
-    if (p.peak >= p.entry * 1.08) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR);
+    const arm = 1 + (p.vp?.arm ?? 8) / 100;
+    if (p.peak >= p.entry * arm) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR);
     // Review fix 4 (Dec 3, from complete-trade data: 5 of 7 trades that reached +8% closed at break-even or worse).
     // From +8% the stop keeps HALF of the best gain (peak +8% -> stop +4%, +20% -> +10%), plus the 12% trail once that
     // is higher. This is a protective stop, so the $1/10% minimum for profit-taking sells doesn't apply to it.
-    if (p.peak >= p.entry * 1.08) { const lock = p.entry * (1 + (p.peak / p.entry - 1) / 2); if (lock > p.stopFloor) { p.stopFloor = lock; p.locked = true; } p.stopFloor = Math.max(p.stopFloor, p.peak * 0.88); }
+    if (p.peak >= p.entry * arm) { const lock = p.entry * (1 + (p.peak / p.entry - 1) / 2); if (lock > p.stopFloor) { p.stopFloor = lock; p.locked = true; } p.stopFloor = Math.max(p.stopFloor, p.peak * 0.88); }
     if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR, p.peak * 0.88);
     if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half || p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
-    const tp1 = S.tune?.tp1 ?? 15;
+    const tp1 = S.tune?.tp1 ?? p.vp?.tp1 ?? 15;
     if (!p.half && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3];
     return null;
   }
@@ -1184,7 +1224,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03c'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03d'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1439,11 +1479,16 @@ async function step() {
   if (S.afterRug) spend *= 0.5; // first buy after a rug sell: half size
   if (spend < 3 && bal >= 3) spend = 3; // owner (Dec 3): spend the cash. A small calculated size buys the $3 minimum instead of skipping
   spend = Math.min(spend, bal);
+  // Owner (Dec 3, 1:32 PM CT, A): once the wallet is over $150, a buy is staged: 40% now, then 25% / 20% / 15% of the
+  // planned size as adds, each needing the same fresh evidence as any add. Below $150 the later stages would fall under
+  // the $3 minimum, so buys stay single.
+  let stage = null;
+  if (total >= (cfg.stagedFromUsd ?? 150) && spend * 0.15 >= 3) { stage = {max: spend, next: [0.25, 0.20, 0.15]}; spend = spend * 0.4; }
   let rsvNote = '';
   if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
   if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
   if (spend < 3) { if (live) releaseCash(0); if (rsvNote) { S.waiting = 'Cash on hand is reserved by other bots buying right now' + rsvNote; return; } S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
-  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + rsvNote + ', confidence ' + C.score + '/100';
+  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + rsvNote + (stage ? ', first 40% of a staged ' + usd(stage.max) + ' position' : '') + ', confidence ' + C.score + '/100';
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     // Dec 3 fix: the cap used to be min(buy level, price + 1%), but the check compares the WORST fill (price + 1% slippage
@@ -1459,6 +1504,7 @@ async function step() {
       capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION,
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION}};
+    if (stage) S.pos.stage = stage;
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
     S.pos.exec = execRecord('buy', px.coin, r.cost, r.qty, r);
@@ -1503,8 +1549,9 @@ function trackPullback(p, price) {
 }
 async function maybeAdd(p, px, info, C, T) {
   trackPullback(p, px.coin);
-  S.addWhy = p.adopted ? 'No adds: taken over from the wallet' : (p.adds || 0) >= PYR_MAX_ADDS ? 'No adds: already added ' + PYR_MAX_ADDS + ' times' : C.score < 75 ? 'No add: confidence ' + C.score + ' (needs 75+)' : !p.pb ? 'No add yet: waits for a 3% pullback that holds' : px.coin <= p.pbHi ? 'No add yet: waits for a new high after the pullback' : px.coin < p.entry * 1.05 ? 'No add: trade not +5% yet' : 'Add possible: checking size and market';
-  if (p.adopted || (p.adds || 0) >= PYR_MAX_ADDS || C.score < 75) return;
+  const maxAdds = p.stage ? 3 : PYR_MAX_ADDS;
+  S.addWhy = p.adopted ? 'No adds: taken over from the wallet' : (p.adds || 0) >= maxAdds ? 'No adds: already added ' + maxAdds + ' times' : C.score < 75 ? 'No add: confidence ' + C.score + ' (needs 75+)' : !p.pb ? 'No add yet: waits for a 3% pullback that holds' : px.coin <= p.pbHi ? 'No add yet: waits for a new high after the pullback' : px.coin < p.entry * 1.05 ? 'No add: trade not +5% yet' : 'Add possible: checking size and market';
+  if (p.adopted || (p.adds || 0) >= maxAdds || C.score < 75) return;
   // Owner (Dec 3, 1:32 PM CT, "B yes"): an add needs FRESH evidence, not just a high score. Confidence has to be higher
   // than at the buy (or 90+ if the buy was already 90+), and the trade's own timeframe score (from its saved plan)
   // has to be 60+. The size check below also makes sure a stop right after the add can't lose more than the first buy risked.
@@ -1527,7 +1574,7 @@ async function maybeAdd(p, px, info, C, T) {
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
   const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
-  let spend = Math.min(base / 2 ** n, room, bal);
+  let spend = Math.min(p.stage?.next?.length ? p.stage.max * p.stage.next[0] : base / 2 ** n, room, bal);
   { // worst case if the stop hits right after the add (2% slippage on the way out) must not lose more than the first buy risked
     const first = p.capIn - (p.addLog || []).reduce((a, x) => a + (x.cost || 0), 0), risk = first * Math.min(10, p.thesis?.expectedDownsidePct ?? 10) / 100;
     const q2 = p.qty + spend / px.coin, avg2 = (p.cost + spend) / q2, floor2 = Math.max(p.stopFloor || 0, avg2 * BE_FLOOR, p.pbLow && p.pbLow * 0.98 > avg2 ? p.pbLow * 0.98 : 0);
@@ -1545,7 +1592,7 @@ async function maybeAdd(p, px, info, C, T) {
     S.pendingTx = null; initPosTrack(p);
     p.capIn += r.cost; p.addLog.push({at: now(), cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, conf: C.score, tf: S.tfConf ? {best: S.tfConf.best, scalp: S.tfConf.scalp, intraday: S.tfConf.intraday, day: S.tfConf.day, swing: S.tfConf.swing} : null, peakBefore: p.peak, stopBefore: p.stopFloor ?? null});
     decide('add', {n, cost: r.cost, sig: r.sig});
-    p.baseCost = base; p.adds = n; p.added = true;
+    p.baseCost = base; p.adds = n; p.added = true; if (p.stage?.next?.length) p.stage.next.shift();
     p.cost += r.cost; p.qty += r.qty; p.entry = p.cost / p.qty;
     p.minStop = Math.max(p.minStop || 0, p.entry * BE_FLOOR, held && held * 0.98 > p.entry ? held * 0.98 : 0);
     if (p.bounce) p.bounce.stop = Math.max(p.bounce.stop, p.minStop);
