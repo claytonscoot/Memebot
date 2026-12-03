@@ -104,6 +104,9 @@ async function load() {
   // Owner (Dec 3): Robinhood-style. One compact row per trade/bot with the % move; tap the row for every detail.
   const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
   if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
+  // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
+  if ($('strip')) { const L = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.c2?.score ?? -1) - (a.S.c2?.score ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
+  { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
   $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
   const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
   $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
@@ -141,6 +144,13 @@ const pctPill = v => !Number.isFinite(v) ? '<span class="pct flat">–</span>' :
 const mcOnly = (S, v) => { const s = supplyOf(S); return v && s ? kmc(v * s) + ' MC' : v ? px(v) : '–'; };
 const short = (t, n = 60) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const row = (k, l, r, more) => `<details class="row" data-k="${esc(k)}"${OPEN.has(k) ? ' open' : ''}><summary><div class="l">${l}</div><div class="r">${r}</div>${CHEV}</summary><div class="more">${more}</div></details>`;
+const C2N = {scalp: 'SCALP', intraday: 'INTRADAY', day: 'DAY HOLD', swing: 'SWING'};
+const c2col = (c2) => !c2 || c2.score == null || c2.status === 'DATA LOADING' ? 'c-n' : !c2.safe ? 'c-r' : c2.score >= 75 ? 'c-g' : c2.score >= 60 ? 'c-y' : c2.score >= 45 ? 'c-o' : 'c-r';
+function c2arrow(S) { const t = (S.c2Trail || []).filter(x => x[2] === S.c2?.cls); if (t.length < 6) return ''; const d = t[t.length - 1][1] - t[t.length - 6][1]; return d >= 5 ? ' ↑' : d <= -5 ? ' ↓' : ' →'; }
+function chip(b) {
+  const S = b.S, c = S.c2;
+  return `<div class="chip"><span class="dotc ${c2col(c)}"></span><b>${esc(b.name)}</b> ${c && c.score != null ? c.score + c2arrow(S) : 'N/A'}<br><span class="s">${esc(c?.cls ? C2N[c.cls] : '—')} · ${esc(S.pos ? (c?.status || 'HOLD') : (c?.status || 'DATA LOADING'))}</span></div>`;
+}
 // ---------- Ticker (Dec 3 timeframe assignment): one swipeable card per open trade ----------
 const TFN = {scalp: 'Scalp', intraday: 'Intraday', day: 'Day hold', swing: 'Swing'};
 const dur = ms => ms < 3.6e6 ? Math.round(ms / 60e3) + ' min' : ms < 864e5 ? (ms / 3.6e6).toFixed(1) + ' h' : (ms / 864e5).toFixed(1) + ' days';
@@ -162,7 +172,7 @@ function tickCard(b) {
 <span>Whole trade</span><div><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${out ? ' (incl. ' + usd(out) + ' already sold)' : ''}</div>
 <span>Stop</span><div>${p.stopFloor ? mc(S, p.stopFloor) + ' (' + (stopPct >= 0 ? '+' : '') + stopPct.toFixed(1) + '%)' : '–'}</div>
 <span>Protection</span><div>${esc(prot)}</div>${p.vp ? `<span>Sized to</span><div>${esc(TFN[p.vp.cls] || p.vp.cls)} swing ${p.vp.range}%/bar: stop −${p.vp.stopPct}%, lock +${p.vp.arm}%, third +${p.vp.tp1}%</div>` : ''}${p.stage?.next?.length ? `<span>Staged</span><div>${p.stage.next.length} more stage${p.stage.next.length > 1 ? 's' : ''} of ${usd(p.stage.max)} plan</div>` : ''}</div>
-${tf ? `<div class="tf">Experimental by timeframe: Scalp ${tf.scalp} · Intraday ${tf.intraday} · Day ${tf.day} · Swing ${tf.swing} (best: ${esc(TFN[tf.best])})</div>` : ''}
+${S.c2 && S.c2.score != null ? `<div class="tf"><span class="dotc ${c2col(S.c2)}"></span><b>v2 ${S.c2.score}${c2arrow(S)} · ${esc(S.c2.status)}</b> · data ${S.c2.reliability}/100 · trading cost ${S.c2.execution}/100${S.c2.tf?.[S.c2.cls]?.rr != null ? ' · reward/risk ' + S.c2.tf[S.c2.cls].rr : ''} <span class="tag">experimental, display only</span></div>` : ''}${tf ? `<div class="tf">Experimental by timeframe: Scalp ${tf.scalp} · Intraday ${tf.intraday} · Day ${tf.day} · Swing ${tf.swing} (best: ${esc(TFN[tf.best])})</div>` : ''}
 <div class="dec">${esc(dec)}</div>${warn}</div>`;
 }
 function posRow(b) {

@@ -112,6 +112,11 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 h2.sec{font-size:18px;margin:26px 0 8px;display:flex;gap:8px;align-items:baseline}
 .list{background:var(--panel);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
 .list:empty{display:none}
+.strip{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;-webkit-overflow-scrolling:touch}
+.chip{flex:0 0 auto;border:1px solid var(--rule);border-radius:8px;padding:5px 9px;font-size:12px;line-height:1.35;white-space:nowrap}
+.chip b{font-size:13px}.chip .s{color:var(--mute)}
+.dotc{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:baseline}
+.c-g{background:#0a9d4a}.c-y{background:#d4a017}.c-o{background:#e0782b}.c-r{background:#d8382c}.c-n{background:var(--rule)}
 .ticker{display:flex;gap:10px;overflow-x:auto;padding:2px 0 10px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
 .tk{flex:0 0 min(86vw,330px);scroll-snap-align:start;border:1px solid var(--rule);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45}
 .tk .h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}.tk .h b{font-size:16px}
@@ -147,11 +152,13 @@ details[open]>summary .chev{transform:rotate(180deg)}
   <a href="#tests" id="tabTests" role="tab" aria-selected="false">Tests &amp; Screener</a>
 </nav>
 <div class="view" id="realView">
+<div class="strip" id="strip" hidden></div>
 <section class="hero">
   <div class="tiny"><span class="tag">REAL MONEY</span> Bot wallet total</div>
   <div class="big" id="wallet">–</div>
   <div class="delta" id="allTime">&nbsp;</div>
   <div class="sub" id="solSplit" style="font-size:13px;margin-top:4px;line-height:1.5"></div>
+  <div class="sub" id="expo" style="font-size:13px"></div>
   <div class="chg" id="pnl"></div>
   <div class="minis">
     <div><span>Closed trades</span><b id="livePnl">–</b></div>
