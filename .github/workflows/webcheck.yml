@@ -6,7 +6,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - run: |
           mkdir out; cd out
@@ -15,6 +15,11 @@ jobs:
           for f in wallet history helius breaker audit market-history equity control wallet-alert; do curl -s -m 40 "$S/state/audit-data/$f.json" -o "$f.json"; done
           curl -s -m 60 "$S/state-all" -o state-all.json
           curl -s -m 20 "$S/" -o health.json
+          G=https://api.geckoterminal.com/api/v2/networks/solana/pools
+          for pool in zxTpi4BtaWX3mgdAPoezkMD1hxx8CdeCfrqXMWvSCLX FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo; do
+            curl -s -m 20 "$G/$pool" -o "pool-$pool.json"; sleep 2.5
+            for tf in "minute 1" "minute 5" "minute 15" "hour 1" "hour 4" "day 1"; do set -- $tf; curl -s -m 20 "$G/$pool/ohlcv/$1?aggregate=$2&limit=1000&currency=usd" -o "ohlcv-$pool-$1$2.json"; sleep 2.5; done
+          done
           ls -la > check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/* . && git add -A
