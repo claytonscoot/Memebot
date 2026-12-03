@@ -76,11 +76,17 @@ async function load() {
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
   $('progT').textContent = usd(Math.max(0, livePnl)) + ' of $' + GOAL + ' won back (' + (prog * 100).toFixed(1) + '%).';
   $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
-  $('bots').innerHTML = live.map(card).join('') || '<div class="empty">No real-money bots running.</div>';
+  // owner (Dec 3): current trades at the top
+  const liveSorted = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.pos?.at || 0) - (a.S.pos?.at || 0));
+  $('bots').innerHTML = liveSorted.map(card).join('') || '<div class="empty">No real-money bots running.</div>';
   $('testBots').innerHTML = bots.filter(b => b.S.mode !== 'live').map(card).join('') || '<div class="empty">No practice bots.</div>';
   const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
-  $('trades').innerHTML = all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td>${t.sup && t.entry ? kmc(t.entry * t.sup) + ' → ' + kmc(t.exit * t.sup) : '–'}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
-  $('tradesE').hidden = all.length > 0;
+  const open = live.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost).sort((a, b) => b.S.pos.at - a.S.pos.at).map(b => {
+    const p = b.S.pos, v = p.value ?? p.cost, sup = supplyOf(b.S);
+    return `<tr style="background:rgba(127,127,127,.10)"><td><b>OPEN</b> · ${esc(when(p.at))}</td><td><b>${esc(b.name)}</b></td><td>${sup ? kmc(p.entry * sup) + ' → now ' + kmc((b.S.price || p.entry) * sup) : '–'}</td><td class="${v>=p.cost?'up':'dn'}">${sgn(v - p.cost)}</td><td class="n">Holding ${usd(p.cost)}${p.added ? ' (added once)' : ''}</td></tr>`;
+  }).join('');
+  $('trades').innerHTML = open + all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td>${t.sup && t.entry ? kmc(t.entry * t.sup) + ' → ' + kmc(t.exit * t.sup) : '–'}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
+  $('tradesE').hidden = all.length > 0 || !!open;
 }
 // Plain-English "when it buys / sells" note for each dip bot
 function plain(b, S) {
