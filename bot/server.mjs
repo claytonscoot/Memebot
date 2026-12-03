@@ -152,7 +152,7 @@ async function bounceWatch() {
 let bounceSaidAt = 0;
 
 // ---- shared price feed ----
-let prices = {}, priceAt = 0, mints = new Set();
+let prices = {}, priceAt = 0, priceAtMs = {}, mints = new Set();
 async function priceLoop() {
   for (;;) {
     try {
@@ -161,7 +161,9 @@ async function priceLoop() {
         const r = await fetch(`${JUP}/price/v3?ids=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)});
         if (r.ok) Object.assign(got, await r.json());
       }
-      if (got[SOL]) { prices = got; priceAt = now(); }
+      // Dec 3: keep each coin's last price on its own clock. Jupiter sometimes leaves a coin out of one answer, and
+      // replacing the whole list made that bot blind ("No price from Jupiter", LEAN missed a minute+ while holding).
+      if (got[SOL]) { priceAt = now(); for (const [m, v] of Object.entries(got)) if (v?.usdPrice) { prices[m] = v; priceAtMs[m] = priceAt; } }
     } catch (e) {}
     await new Promise(r => setTimeout(r, 3000));
   }
@@ -261,7 +263,8 @@ function handle(req, res) {
   if (u.pathname === '/prices') {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
-    return res.end(JSON.stringify(now() - priceAt < 20e3 ? {[id]: prices[id], [SOL]: prices[SOL]} : {}));
+    const ok = m => prices[m] && now() - (priceAtMs[m] || 0) < 45e3; // a few missed updates are fine; older is not
+    return res.end(JSON.stringify(ok(id) && ok(SOL) ? {[id]: prices[id], [SOL]: prices[SOL]} : {}));
   }
   // Live results for the dashboard (only once this server is the one trading for real)
   const m = u.pathname.match(/^\/state\/([a-z0-9-]+)\/([A-Za-z0-9_-]+\.json)$/);
