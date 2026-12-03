@@ -302,6 +302,25 @@ async function cfTick() {
   finally { cfBusy = false; }
 }
 setInterval(() => cfTick().catch(() => {}), 2500);
+// MB-53 (Dec 3): GeckoTerminal refuses most requests from this server. A free GitHub Actions job (candles.yml) downloads
+// the candles this server asks for and publishes them; the server reads that file every 3 min and uses whichever copy
+// of each chart is newer. The server's own downloads keep running as before.
+setInterval(() => { try { const t = Date.now(), cs = Object.values(CF).filter(c => t - c.wantAt < 2 * 3.6e6);
+  fs.writeFileSync(`${branchDir('audit-data')}/candle-wants.json`, JSON.stringify({at: t, coins: cs.map(c => ({mint: c.mint, pool: c.pool, prio: c.prio, hourlyAgeMin: c.h1 ? Math.round((t - c.h1.at) / 6e4) : null, dailyAgeMin: c.d1 ? Math.round((t - c.d1.at) / 6e4) : null}))})); } catch (e) {} }, 60e3);
+const RELAY = {reads: 0, ok: 0, used: 0, at: 0, fileAt: 0};
+async function readRelay() {
+  RELAY.reads++;
+  try {
+    const r = await fetch('https://raw.githubusercontent.com/claytonscoot/Memebot/candle-data/candles.json?t=' + Date.now(), {signal: AbortSignal.timeout(20000)});
+    if (!r.ok) return; const d = await r.json(); RELAY.ok++; RELAY.at = Date.now(); RELAY.fileAt = d.at || 0;
+    for (const [m, x] of Object.entries(d.coins || {})) {
+      const c = CF[m]; if (!c) continue;
+      if (x.pool && !c.pool) c.pool = x.pool;
+      for (const k of ['h1', 'd1']) if (x[k]?.rows?.length && (!c[k] || x[k].at > c[k].at)) { c[k] = {rows: x[k].rows, at: x[k].at, pool: x.pool, src: 'relay'}; RELAY.used++; }
+    }
+  } catch (e) {}
+}
+setTimeout(readRelay, 20e3); setInterval(readRelay, 3 * 60e3);
 const CF_SPAN = {h1: 3.6e6, d1: 864e5, m5: 3e5};
 function cfAnswer(mint) {
   const c = CF[mint]; if (!c) return {mint, missing: true};
@@ -311,7 +330,7 @@ function cfAnswer(mint) {
 }
 setInterval(() => { try { const t = Date.now(), cs = Object.values(CF).filter(c => t - c.wantAt < 2 * 3.6e6);
   fs.writeFileSync(`${branchDir('audit-data')}/candle-feed.json`, JSON.stringify({at: t, coins: cs.length, withHourly: cs.filter(c => c.h1).length, withDaily: cs.filter(c => c.d1).length,
-    staleHourly: cs.filter(c => c.h1 && t - c.h1.at > (CF_MAX[c.prio] || CF_MAX[9])[0] * 60e3).length, missing: cs.filter(c => !c.h1 || !c.d1).map(c => ({mint: c.mint, err: c.err || 'not loaded yet'})), backoffMs: cfBackoffMs, ...CF_STATS})); } catch (e) {} }, 60e3);
+    staleHourly: cs.filter(c => c.h1 && t - c.h1.at > (CF_MAX[c.prio] || CF_MAX[9])[0] * 60e3).length, missing: cs.filter(c => !c.h1 || !c.d1).map(c => ({mint: c.mint, err: c.err || 'not loaded yet'})), backoffMs: cfBackoffMs, relay: typeof RELAY === 'undefined' ? null : RELAY, ...CF_STATS})); } catch (e) {} }, 60e3);
 
 // ---- shared price feed ----
 let prices = {}, priceAt = 0, priceAtMs = {}, mints = new Set();

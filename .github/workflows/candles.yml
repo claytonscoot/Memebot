@@ -1,0 +1,49 @@
+name: Candle relay (read-only)
+
+# MB-53 (Dec 3): GeckoTerminal refuses most candle requests from the Render server, so this free Actions job downloads
+# hourly and daily candles for the coins the live server asks for and publishes them on the candle-data branch.
+# Public market data only: no wallet, no keys, no trades.
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: candles
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Relay candles every 15 minutes for about 5.5 hours
+        run: |
+          git config user.name "candles"
+          git config user.email "candles@users.noreply.github.com"
+          git fetch -q origin candle-data && git worktree add -B candle-data out origin/candle-data || git worktree add --orphan -b candle-data out
+          S=https://memebot-live-bots.onrender.com
+          END=$(( $(date +%s) + 330*60 ))
+          while [ $(date +%s) -lt $END ]; do
+            START=$(date +%s)
+            curl -s -m 30 "$S/state/audit-data/candle-wants.json" > wants.json || true
+            BUDGET_MS=720000 timeout 14m node bot/candle-relay.mjs wants.json out/candles.json || echo "relay cut short"
+            if [ -s out/candles.json ]; then
+              (cd out && git add candles.json && git commit -q --amend -m "Candles" 2>/dev/null || git commit -q -m "Candles"; git push -q -f origin candle-data) || echo "push failed"
+            fi
+            WAIT=$(( 900 - ($(date +%s) - START) )); [ $WAIT -gt 0 ] && sleep $WAIT
+          done
+      - name: Start the next run
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run candles.yml --ref main -R ${{ github.repository }}
