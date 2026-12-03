@@ -649,7 +649,10 @@ async function step() {
   S.buyPlan = usd(spend) + ' = ' + (S.strongBuy ? 25 : pct) + '% of the ' + usd(total) + ' balance' + (S.downMarket ? ', halved for the down market' : '');
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
-    const limit = Math.min(S.buyAt || Infinity, px.coin * (1 + BUY_SLIP() / 100));
+    // Dec 3 fix: the cap used to be min(buy level, price + 1%), but the check compares the WORST fill (price + 1% slippage
+    // tolerance + fees), so near the buy level every quote failed ("Worst possible fill above the limit") and FLOAT never bought.
+    // Now: the buy level, or price + slippage + 1.5% room, whichever is higher, never more than 3% over the price just checked.
+    const limit = Math.min(px.coin * 1.03, Math.max(S.buyAt || 0, px.coin * (1 + (BUY_SLIP() + 1.5) / 100)));
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin};
     if (S.bounceBuy) {
