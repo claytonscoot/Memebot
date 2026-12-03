@@ -140,7 +140,7 @@ for (const x of coins) {
       budget: 5, buySize: 5, dipFromHighPct: 0, pullbackPct: 10, maxPullbackPct: 35, pullbackWindowMin: 60, bouncePct: 2,
       partialTpPct: 7, partialFrac: 0.5, runTrailPct: 15, takeProfitPct: 0, stopLossPct: 20,
       waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5,
-      dailyLossLimit: 5, totalLossLimit: 10, maxBuysPerDay: 6, minLiquidity: 40000, solReserve: 0.02, reserveUsd: 20,
+      dailyLossLimit: 5, totalLossLimit: 10, maxBuysPerDay: 6, minLiquidity: 40000, solReserve: 0.02,
       rugGuard: true, maxTop10Pct: 35, withdrawTo: ''}, null, 1));
     continue;
   }
@@ -150,7 +150,7 @@ for (const x of coins) {
     budget: 5, buySize: 5, dipFromHighPct: x.rule.dip, takeProfitPct: x.rule.tp, stopLossPct: x.rule.sl,
     waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
     maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1, dailyLossLimit: 5, totalLossLimit: 10, maxBuysPerDay: 4,
-    minLiquidity: 40000, solReserve: 0.02, reserveUsd: 20, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''
+    minLiquidity: 40000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''
   };
   fs.writeFileSync(`${DIR}/${key}-config.json`, JSON.stringify(cfg, null, 1));
 }

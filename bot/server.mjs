@@ -125,7 +125,7 @@ async function bounceWatch() {
       coinName: c.symbol, contract: c.mint, pool: w.pool || '', auto: true, bounceOnly: true,
       budget: 25, buySize: 25, takeProfitPct: 30, stopLossPct: 15, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
       maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5, dailyLossLimit: 8, totalLossLimit: 25, maxBuysPerDay: 4,
-      minLiquidity: 50000, solReserve: 0.02, reserveUsd: 20, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
+      minLiquidity: 50000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
     changed = true; say(`[bounce] ${c.symbol} is ${off.toFixed(1)}% above a support line: starting its bot`);
   }
   fs.writeFileSync(`${dir}/active.json`, JSON.stringify(fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => { const c = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); return {key: f.replace('-config.json', ''), mint: c.contract, symbol: c.coinName}; })));

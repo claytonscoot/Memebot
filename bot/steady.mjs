@@ -725,10 +725,10 @@ async function step() {
   S.waiting = why || 'Buying';
   if (why) return;
   // Owner (Dec 2): no fixed dollar buys. Every buy is a share of the TOTAL balance (SOL + coins held in the bot wallet):
-  // 10% normally, 25% on a strong signal, half in a down market. Never under $3, and always leaves $20 cash in the wallet.
+  // 10% normally, 25% on a strong signal, half in a down market. Never under $3. Uses the whole balance except ~0.022 SOL kept for fees.
   // It grows automatically as the balance grows.
   const cash = await T.balanceUsd(px.sol);
-  const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
+  const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
   const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
@@ -741,7 +741,7 @@ async function step() {
   if (S.afterRug) spend *= 0.5; // first buy after a rug sell: half size
   spend = Math.min(spend, bal);
   if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
-  if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the $20 reserve)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
+  if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
   S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + ', confidence ' + C.score + '/100';
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
@@ -784,7 +784,7 @@ async function maybeAdd(p, px, info, C, T) {
   if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
   const cash = await T.balanceUsd(px.sol);
-  const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
+  const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
   const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
   const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
   const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
