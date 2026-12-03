@@ -214,7 +214,7 @@ async function setupLive() {
     async buy(spendUsd, price, info, solPrice, limit) {
       // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
       // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
-      const sol0 = await solBalCached();
+      const sol0 = await solBalFresh(); // fresh: other bots share this wallet (a cached reading made TERMINUS look like a $33.86 buy)
       let tok0 = null; try { tok0 = await tokBal(); } catch (e) {}
       let quotedQty = null;
       const lamports = Math.floor(spendUsd / solPrice * 1e9);
@@ -238,7 +238,10 @@ async function setupLive() {
       try { sol1 = await solBalFresh(); } catch (e) {}
       try { if (tok0) tok1 = await tokBal(); } catch (e) {}
       const qty = tok0 && tok1 ? tok1.ui - tok0.ui : quotedQty;
-      const cost = sol1 != null && sol0 - sol1 > 0 ? (sol0 - sol1) * solPrice : spendUsd + 0.02;
+      // Another bot can buy or sell in the same seconds, so the wallet's SOL change is only trusted when it's close to the
+      // amount this bot actually swapped; otherwise use the swapped amount plus fees.
+      const diff = sol1 != null ? (sol0 - sol1) * solPrice : null;
+      const cost = diff != null && diff >= spendUsd * 0.95 && diff <= spendUsd * 1.1 + 0.1 ? diff : spendUsd + 0.02;
       if (!(tok0 && tok1)) log('Couldn\'t re-read the coin balance after the buy (busy Solana server): recorded the quoted amount');
       if (qty <= 0) throw new Error('Swap confirmed but no JIMMY arrived. Check ' + sig);
       return {cost, qty, entry: cost / qty, sig};
@@ -269,7 +272,9 @@ async function setupLive() {
         throw e;
       });
       let sol1 = null; try { sol1 = await solBalFresh(); } catch (e) {}
-      return {out: sol0 != null && sol1 != null ? (sol1 - sol0) * solPrice : (quoted ?? 0), sig};
+      const gotSol = sol0 != null && sol1 != null ? (sol1 - sol0) * solPrice : null;
+      const out = gotSol != null && quoted != null && Math.abs(gotSol - quoted) > Math.max(0.5, quoted * 0.15) ? quoted : (gotSol ?? quoted ?? 0); // another bot's trade in the same seconds can skew the SOL change
+      return {out, sig};
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal,
@@ -291,6 +296,19 @@ async function setupLive() {
       return usdTotal;
     }
   };
+}
+
+// One-time fix (Dec 3, 04:16 UTC): TERMINUS's buy was recorded as $33.86 because the bot used a SOL reading taken before
+// STANK's $19.31 buy. It really spent $14.43 (+fees) and sold for the recorded amount, a real loss of about $0.33, not $19.74.
+function fixTerminus() {
+  for (const t of S.closed || []) {
+    if (t.sig?.startsWith('62Yr3KqB') && !t.fixed && t.cost > 30) {
+      const right = 14.45, delta = t.cost - right;
+      t.cost = right; t.pnl = t.out - right; t.entry = t.entry * right / (right + delta); t.fixed = 'cost corrected: a stale wallet reading had added STANK\'s buy';
+      S.totalPnl += delta; if (S.day && S.day.key === dayKey(t.at)) S.day.pnl += delta;
+      log('Corrected the TERMINUS trade record: real cost $14.45, real result ' + sgn(t.pnl) + ' (it was recorded as -$19.74 by mistake)');
+    }
+  }
 }
 
 // ---------- the rules ----------
@@ -883,6 +901,7 @@ async function walletCheck() {
 }
 // Dec 3: a failed start-up wallet read no longer blocks the bot (it only looks for leftover coins, which the normal
 // 2-minute adopt check also does). Bots also start a few seconds apart so they don't all hit Solana at once.
+try { fixTerminus(); } catch (e) {}
 if (process.env.STATE_ROOT) await sleep(Math.random() * 20e3);
 await walletCheck();
 
