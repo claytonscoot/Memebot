@@ -480,6 +480,18 @@ function othersHolding() {
   } catch (e) { return null; }
   return out;
 }
+// Dec 3: open trades across ALL bots (their result files sit together on the server), valued at their last price.
+// Used for the account total when the wallet's coin accounts can't be read (the free Solana server keeps refusing).
+function openTradesUsd() {
+  const root = process.env.STATE_ROOT; if (!root) return 0;
+  let sum = 0;
+  try {
+    for (const b of fs.readdirSync(root)) for (const f of fs.readdirSync(root + '/' + b).filter(f => f.endsWith('.json'))) {
+      try { const o = JSON.parse(fs.readFileSync(root + '/' + b + '/' + f, 'utf8')); if (o.mode === 'live' && o.pos) sum += (o.pos.qty && o.pos.last ? o.pos.qty * o.pos.last : o.pos.cost) || 0; } catch (e) {}
+    }
+  } catch (e) {}
+  return sum;
+}
 function strongSignal(info) {
   if (cfg.kind === 'new' || S.downMarket || !live) return null;
   if (!(info?.buy5m > info?.sell5m)) return null;
@@ -732,7 +744,7 @@ async function step() {
   // It grows automatically as the balance grows.
   const cash = await T.balanceUsd(px.sol);
   const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
-  const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
+  const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
   const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why;
@@ -742,6 +754,7 @@ async function step() {
   let spend = total * pct / 100;
   if (halve) spend *= 0.5;
   if (S.afterRug) spend *= 0.5; // first buy after a rug sell: half size
+  if (spend < 3 && bal >= 3) spend = 3; // owner (Dec 3): spend the cash. A small calculated size buys the $3 minimum instead of skipping
   spend = Math.min(spend, bal);
   if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
   if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
@@ -788,7 +801,7 @@ async function maybeAdd(p, px, info, C, T) {
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
   const cash = await T.balanceUsd(px.sol);
   const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
-  const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
+  const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
   const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
   const spend = Math.min(base / 2 ** n, room, bal);
