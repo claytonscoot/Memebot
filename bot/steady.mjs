@@ -712,7 +712,7 @@ async function maybeAdd(p, px, info, C, T) {
   const cash = await T.balanceUsd(px.sol);
   const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
   const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
-  const spend = Math.min(p.cost * 0.5, total * 0.125, bal);
+  const spend = Math.min(Math.max(p.cost * 0.5, 3), total * 0.125, bal);
   if (spend < 3) return;
   p.added = true; // one try per trade, even if the buy fails
   try {
