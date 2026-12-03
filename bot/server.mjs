@@ -360,12 +360,12 @@ function stopBot(id) { const b = bots.get(id); if (b?.proc) { const pr = b.proc;
 let memSaidAt = 0;
 // Dec 3 2:37 PM CT: Render killed the server for going over 2 GB. Every deploy started all ~32 bot threads in the
 // same second and each loaded its history/candles at once (spikes of 2.0-2.1 GB, steady state ~1.4-1.6 GB).
-// Now bots start one at a time, 2.5 s apart: bots holding a trade and the owner's bots first.
+// Now bots start one at a time, 2.5 s apart: bots holding a trade first, then the owner's bots, then the rest.
 const startQ = []; let startPumping = false;
-function queueStart(c, first) {
+function queueStart(c, rank) {
   if (startQ.some(x => x.id === c.id)) return;
-  if (first) startQ.splice(startQ.findIndex(x => !x._first) === -1 ? startQ.length : startQ.findIndex(x => !x._first), 0, Object.assign(c, {_first: true}));
-  else startQ.push(c);
+  c._rank = rank; const i = startQ.findIndex(x => x._rank > rank);
+  if (i === -1) startQ.push(c); else startQ.splice(i, 0, c);
   if (!startPumping) pumpStart();
 }
 function pumpStart() {
@@ -398,7 +398,7 @@ function reconcile() {
       let holding = false; try { holding = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {}
       const rss = process.memoryUsage().rss;
       if (/^(auto|bounce)-/.test(c.id) && !holding && rss > 1.6e9) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
-      queueStart(c, holding || !/^(auto|bounce)-/.test(c.id));
+      queueStart(c, holding ? 0 : /^(auto|bounce)-/.test(c.id) ? 2 : 1);
     }
     else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }
     else if (!b.proc) startBot(c);
