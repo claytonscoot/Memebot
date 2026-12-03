@@ -1757,13 +1757,14 @@ function makeThesis(p, C, pct, total) {
     targetPct: Math.round(up * 10) / 10, targetBasis: res && res > p.entry ? 'next resistance' : 'first sale at +15%', stopDistancePct: Math.round(down * 10) / 10,
     rewardRisk: Math.round((up - 1.2) / (down + 1.2) * 100) / 100, expectedReturn: 'not calibrated yet (needs win rates per trade type)', v2: S.c2 ? {score: S.c2.score, status: S.c2.status, reliability: S.c2.reliability, execution: S.c2.execution, best: S.c2.best} : null,
     invalidation: 'stop hit' + (sup ? ', or price under support ' + sup.toPrecision(4) : '') + ', or a rug flag', profitMethod: 'third at +15%; from +8% the stop keeps half the best gain; 12% trailing stop; break-even floor +1.5%',
-    allocPct: pct, allocUsd: Math.round(p.cost * 100) / 100, maxAllocPct: PYR_CAP * 100, maxAllocUsd: Math.round(total * PYR_CAP * 100) / 100, experimental: true};
+    allocPct: pct, allocUsd: Math.round(p.cost * 100) / 100, maxAllocPct: null, maxAllocUsd: PYR_CAP_USD, experimental: true};
 }
 // Pyramiding (owner approved, Dec 3). Only with high confidence (75+). Adds only into strength: the trade has to pull
 // back at least 3% from its high, hold above the break-even stop, then make a NEW high. Each add is half the one before
 // (first buy, then 1/2, then 1/4 of it: at most 2 adds). One coin never goes over 28% of the account. After every add
 // the stop moves up so the whole position is at break-even or better (and under the pullback low that just held).
-const PYR_MAX_ADDS = 2, PYR_CAP = 0.28;
+// Owner (Dec 3, 2:33 PM CT): the per-coin cap is a flat $20 (money in, first buy + adds), not 28% of the account.
+const PYR_MAX_ADDS = 2, PYR_CAP_USD = 20;
 function trackPullback(p, price) {
   p.hi = Math.max(p.hi || p.entry, price);
   if (price <= p.hi * 0.97) { p.pb = true; p.pbLow = Math.min(p.pbLow ?? price, price); p.pbHi = p.pbHi ?? p.hi; }
@@ -1795,7 +1796,7 @@ async function maybeAdd(p, px, info, C, T) {
   const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
-  const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
+  const room = PYR_CAP_USD - Math.max(p.cost, p.qty * px.coin);             // keep this coin at $20 or less (owner, 2:33 PM CT)
   let spend = Math.min(p.stage?.next?.length ? p.stage.max * p.stage.next[0] : base / 2 ** n, room, bal);
   { // worst case if the stop hits right after the add (2% slippage on the way out) must not lose more than the first buy risked
     const first = p.capIn - (p.addLog || []).reduce((a, x) => a + (x.cost || 0), 0), risk = first * Math.min(10, p.thesis?.stopDistancePct ?? p.thesis?.expectedDownsidePct ?? 10) / 100;
@@ -1809,7 +1810,7 @@ async function maybeAdd(p, px, info, C, T) {
   if (live && spend >= 3) { try { spend = reserveCash(spend, bal, 'add').grant; } catch (e) { return; } }
   const held = p.pbLow;
   p.pb = false; p.pbLow = null; p.pbHi = null;                               // the next add needs a fresh pullback + new high
-  if (spend < 3) { if (live) releaseCash(0); log('Pyramid add skipped: size ' + usd(Math.max(0, spend)) + ' (cap is 28% of the account, $3 minimum)'); return; }
+  if (spend < 3) { if (live) releaseCash(0); log('Pyramid add skipped: size ' + usd(Math.max(0, spend)) + ' (cap is $20 per coin, $3 minimum)'); return; }
   try {
     const limit = px.coin * (1 + (BUY_SLIP() + 1.5) / 100);
     live?.setSwapLabel?.('add', 'pyramid add ' + n, px.coin);
