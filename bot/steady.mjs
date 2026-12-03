@@ -1068,6 +1068,36 @@ function rugRecheck(price, info) {
   return null;
 }
 const mcOrPx = v => { const m = mcapOf(v, info); return m ? k(m) + ' MC' : '$' + v.toPrecision(4); };
+// Owner (Dec 3, 5:36 PM CT, "Yes enact all of them"): three entry-quality rules from the real-candle simulation
+// (bot/sim/entry-sim.mjs, report MEMEBOT_SECTION45_CONSOLIDATED_REPORT_DEC3.md section 13). Together (rule N6) they
+// took the simulated loss from -$82 to about break-even, on few trades (41), so this is a trial, not proof.
+//  1. Swing fits the stop: skip a coin whose normal hourly swing x1.5 is over 10% (the stop cap): ordinary wiggles
+//     would stop it out.
+//  2. Enough movement: skip a coin whose normal hourly swing is under 3%: it can't beat ~3% round-trip costs.
+//  3. No chasing: skip when this hour's rise is over 0.6x the coin's normal hourly swing, or the price is 4%+ above its
+//     3-hour average (the sim used 4 h; the bot keeps 3 h of prices).
+// The normal hourly swing is the median of the last 20 hourly candles; without candles, the bot's own last 3 hours.
+function hourSwing() {
+  const c = barRange('intraday'); if (c) return {pct: c, src: 'hourly candles'};
+  const h = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6); if (!h.length || now() - h[0][0] < 55 * 60e3) return null;
+  const r = [];
+  for (let end = now(); end - 60 * 60e3 >= h[0][0] - 60e3; end -= 60 * 60e3) {
+    const xs = h.filter(([t]) => t > end - 60 * 60e3 && t <= end).map(x => x[1]); if (xs.length >= 10) r.push((Math.max(...xs) / Math.min(...xs) - 1) * 100);
+  }
+  if (!r.length) return null; r.sort((a, b) => a - b); return {pct: r[r.length >> 1], src: 'own prices, ' + r.length + ' h'};
+}
+function entryQuality(price, info) {
+  const sw = hourSwing();
+  if (!sw) return 'Entry check: normal hourly swing not measured yet (needs hourly candles or 1 h of prices)';
+  const s = sw.pct;
+  S.entryQ = {swing: Math.round(s * 100) / 100, src: sw.src, at: now()};
+  if (s * 1.5 > 10) return 'Entry check: swings too much for the stop (normal hourly swing ' + s.toFixed(1) + '%, x1.5 is over the 10% stop cap)';
+  if (s < 3) return 'Entry check: moves too little to beat trading costs (normal hourly swing ' + s.toFixed(1) + '%, needs 3%+)';
+  if (info?.ch1h != null && info.ch1h > 0.6 * s) return 'Entry check: no chasing (up ' + info.ch1h.toFixed(1) + '% this hour, over 0.6x its normal ' + s.toFixed(1) + '% swing)';
+  const xs = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6).map(x => x[1]);
+  if (xs.length >= 30) { const avg = xs.reduce((a, b) => a + b, 0) / xs.length, ext = (price / avg - 1) * 100; if (ext >= 4) return 'Entry check: no chasing (' + ext.toFixed(1) + '% above its 3-hour average)'; }
+  return null;
+}
 function canBuy(price, info) {
   if (S.pos) return 'Already holding';
   { const pz = live && buyPause(); if (pz) return 'Buying is PAUSED (' + pz + '). Open trades keep their stops.'; }
@@ -1087,7 +1117,10 @@ function canBuy(price, info) {
   // 10 "up on the day" points plus a penalty that grows with the drop (1 point per 3%, max 15, inside confidence()),
   // and then needs confidence 70+ to buy. A recovering coin with strong flow, trend and support can still qualify.
   if (info.ch24h < -1) { const C = confidence(price, info); if (C.score < 70) return 'Down today (' + info.ch24h.toFixed(1) + '%): confidence ' + C.score + '/100 after the down-day penalty, needs 70+'; }
-  if (info.ch1h == null || !(info.ch1h > 0)) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour). Needs up on the hour';
+  // Owner (Dec 3, 5:36 PM CT, "Yes enact all of them"): "up this hour" is a WEIGHTED factor, no longer a hard block.
+  // The simulation and the skipped-buy tracker showed the hard block stopped more winners (12) than losers (7). A coin
+  // not up on the hour misses the 15 "1h trend up" points inside confidence and needs confidence 70+ to buy.
+  if (info.ch1h == null || !(info.ch1h > 0)) { const C = confidence(price, info); if (C.score < 70) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour): confidence ' + C.score + '/100, needs 70+ when not up on the hour'; }
   { const g = reviewGate(price); if (g) return g; }
   { // Review strategy fix 2 (Dec 3): post-pump guard. A coin can be "up today" while it is dumping from a spike, so also
     // check how far it sits under its 24h high. Far under the high (35%+), or 20%+ under after a 100%+ day, while the
@@ -1122,6 +1155,7 @@ function canBuy(price, info) {
     S.downMarket = true;
   }
   if (cfg.buyNowId && S.buyNowDone !== cfg.buyNowId) { S.buyAt = price * 1.01; S.buyNow = true; return null; } // owner asked for a one-time buy now
+  { const q = entryQuality(price, info); if (q) return q; }
   // Owner (Dec 2): bounce buy on every coin. Buys when either the bounce rule or the coin's own rule says yes.
   S.bounceBuy = null;
   if (cfg.bounceRule !== false) {
@@ -1439,7 +1473,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03g'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03h'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
