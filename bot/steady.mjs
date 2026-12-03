@@ -276,10 +276,23 @@ async function setupLive() {
       let tok;
       try { tok = await tokBal(pos.qty > 0); }
       catch (e) {
+        // Dec 3: STANK's stop-loss sell failed for minutes: Solana servers wouldn't give the balance, and the recorded
+        // amount was 0.08% more than the wallet really held (coin-side fee), so every sell was refused "insufficient funds".
+        // Now ask Jupiter for the balance first (a different service), and if that fails too, sell a bit under the record,
+        // stepping lower after each refusal.
         const dec = info?.decimals ?? cfg.decimals;
-        if (!(pos.qty > 0) || dec == null) throw e;
-        tok = {raw: BigInt(Math.floor(pos.qty * 10 ** dec * 0.9999)), dec, ui: pos.qty};
-        log('Couldn\'t read the coin balance (busy Solana server), selling the amount recorded at the buy');
+        try {
+          const j = await getJSON(JUP + '/ultra/v1/balances/' + kp.publicKey.toBase58());
+          const b = j?.[MINT];
+          if (b && b.amount != null) { tok = {raw: BigInt(b.amount), dec: dec ?? 6, ui: Number(b.uiAmount)}; log('Coin balance read from Jupiter (Solana server busy): ' + tok.ui); }
+          else if (j && typeof j === 'object' && j.SOL) { tok = {raw: 0n, dec: dec ?? 6, ui: 0}; }
+        } catch (e2) {}
+        if (!tok) {
+          if (!(pos.qty > 0) || dec == null) throw e;
+          const f = [0.995, 0.98, 0.95, 0.9][Math.min(3, S.sellShrink || 0)];
+          tok = {raw: BigInt(Math.floor(pos.qty * 10 ** dec * f)), dec, ui: pos.qty * f};
+          log('Couldn\'t read the coin balance (busy Solana server), selling ' + (f * 100).toFixed(1) + '% of the amount recorded at the buy');
+        }
       }
       if (tok.raw === 0n) return {out: 0, note: 'no coins left in the wallet'};
       let quoted = null;
@@ -781,9 +794,9 @@ async function step() {
           const liqs = rugAt(60).map(r => r[1]).filter(Number.isFinite);
           S.rugExit = {at: now(), price: px.coin, liq: info?.liq ?? null, liqBefore: liqs.length ? Math.max(...liqs) : null, count: recent.length, why: ex[0]};
         } else if (pnl > 0) { S.rugExit = null; S.rugExits = []; }
-        S.pos = null; S.lastExitAt = now();
+        S.pos = null; S.lastExitAt = now(); S.sellShrink = 0;
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
-      } catch (e) { log('Sell failed, will retry: ' + e.message); }
+      } catch (e) { if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1; log('Sell failed, will retry: ' + e.message); }
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
     if (S.pos) {
