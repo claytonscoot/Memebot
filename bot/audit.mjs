@@ -1,6 +1,9 @@
 // Read-only wallet audit: where did the money go? Writes out/audit.json. No keys needed.
 import fs from 'node:fs';
-const W = '8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra', RPC = 'https://api.mainnet-beta.solana.com';
+const W = '8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra';
+// Dec 3: the public mainnet-beta server kept refusing us (rate limits), so "Where the money went" stopped updating.
+// Use the server's own RPC (same one the bots use) first, then fall back to the others.
+const RPCS = [...new Set([process.env.RPC_URL, 'https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'].filter(Boolean))];
 const SOL = 'So11111111111111111111111111111111111111112';
 const OUT = process.env.AUDIT_OUT || 'out/audit.json';
 // Incremental: reuse transactions already looked up last time, only fetch the new ones (the server runs this every 2 min)
@@ -8,12 +11,18 @@ let prev = null; try { prev = JSON.parse(fs.readFileSync(OUT, 'utf8')); } catch 
 const known = new Map((prev?.txs || []).map(t => [t.sig, t]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function rpc(method, params) {
-  for (let i = 0; i < 8; i++) {
-    const r = await fetch(RPC, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params})});
-    if (r.status === 429) { await sleep(1500 * (i + 1)); continue; }
-    const j = await r.json(); if (j.error) throw new Error(JSON.stringify(j.error)); return j.result;
+  let last = '';
+  for (let i = 0; i < 9; i++) {
+    const url = RPCS[i % RPCS.length];
+    try {
+      const r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), signal: AbortSignal.timeout(20000)});
+      if (!r.ok) { last = url + ' HTTP ' + r.status; await sleep(1000 * (i + 1)); continue; }
+      const j = await r.json();
+      if (j.error) { last = url + ' ' + JSON.stringify(j.error).slice(0, 120); await sleep(1000 * (i + 1)); continue; }
+      return j.result;
+    } catch (e) { last = url + ' ' + e.message; await sleep(1000 * (i + 1)); }
   }
-  throw new Error('rate limited');
+  throw new Error(method + ' failed: ' + last);
 }
 async function solPriceAt(ms) {
   try { const r = await fetch(`https://api.binance.us/api/v3/klines?symbol=SOLUSDT&interval=1m&startTime=${ms - 60e3}&limit=2`); const j = await r.json(); return Number(j[0][4]); } catch (e) { return null; }
@@ -23,7 +32,7 @@ let before;
 for (;;) { const r = await rpc('getSignaturesForAddress', [W, {limit: known.size ? 100 : 1000, before}]); const i = r.findIndex(x => known.has(x.signature)); if (i >= 0) { sigs.push(...r.slice(0, i)); break; } sigs.push(...r); if (r.length < (known.size ? 100 : 1000)) break; before = r[r.length - 1].signature; }
 const txs = [...known.values()];
 for (const s of sigs.reverse()) {
-  const t = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0}]); await sleep(150);
+  let t; try { t = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0}]); } catch (e) { console.error('skipped one transaction for now: ' + e.message.slice(0, 80)); break; } await sleep(150);
   if (!t) continue;
   const keys = t.transaction.message.accountKeys.map(k => k.pubkey);
   const i = keys.indexOf(W); if (i < 0) continue;
