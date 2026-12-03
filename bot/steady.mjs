@@ -574,7 +574,7 @@ function high24() {
 }
 function seedFrom(rows) { // rows: [ts(sec), o, h, l, c] 5-minute candles
   S.hi = S.hi || [];
-  for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
+  for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 4 * 3.6e6) S.hist.push([ts * 1000, +c]); }
   S.hist.sort((a, b) => a[0] - b[0]); S.hi.sort((a, b) => a[0] - b[0]);
   if (rows.length) { S.seeded = true; log('Loaded ' + rows.length + ' price candles (shared candle feed). 24h high is $' + Math.max(...S.hi.map(x => x[1])).toPrecision(4)); }
 }
@@ -586,7 +586,7 @@ async function seedHistory() {
     const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/minute?aggregate=5&limit=300&currency=usd&token=base');
     const rows = d?.data?.attributes?.ohlcv_list || [];
     S.hi = S.hi || [];
-    for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
+    for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 4 * 3.6e6) S.hist.push([ts * 1000, +c]); }
     S.hist.sort((a, b) => a[0] - b[0]);
     S.hi.sort((a, b) => a[0] - b[0]);
     if (rows.length) { S.seeded = true; log('Loaded ' + rows.length + ' price candles. 24h high is $' + Math.max(...S.hi.map(x => x[1])).toPrecision(4)); }
@@ -1095,8 +1095,10 @@ function entryQuality(price, info) {
   if (s * 1.5 > 10) return 'Entry check: swings too much for the stop (normal hourly swing ' + s.toFixed(1) + '%, x1.5 is over the 10% stop cap)';
   if (s < 3) return 'Entry check: moves too little to beat trading costs (normal hourly swing ' + s.toFixed(1) + '%, needs 3%+)';
   if (info?.ch1h != null && info.ch1h > 0.6 * s) return 'Entry check: no chasing (up ' + info.ch1h.toFixed(1) + '% this hour, over 0.6x its normal ' + s.toFixed(1) + '% swing)';
-  const xs = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6).map(x => x[1]);
-  if (xs.length >= 30) { const avg = xs.reduce((a, b) => a + b, 0) / xs.length, ext = (price / avg - 1) * 100; if (ext >= 4) return 'Entry check: no chasing (' + ext.toFixed(1) + '% above its 3-hour average)'; }
+  // Dec 3 6:25 PM CT: 4-hour average, the value the entry simulation tested (3 h was only the bot's memory length).
+  // Same data: 4 h blocks 9 of 268 moments that 3 h let through, never the reverse; -$0.48 vs -$1.87 over ~41 trades.
+  const xs = S.hist.filter(([t]) => t >= now() - 4 * 3.6e6).map(x => x[1]);
+  if (xs.length >= 30) { const avg = xs.reduce((a, b) => a + b, 0) / xs.length, ext = (price / avg - 1) * 100; if (ext >= 4) return 'Entry check: no chasing (' + ext.toFixed(1) + '% above its 4-hour average)'; }
   return null;
 }
 function canBuy(price, info) {
@@ -1474,7 +1476,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03h'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03i'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1607,7 +1609,7 @@ async function step() {
   const prev = S.hist.length ? S.hist[S.hist.length - 1][1] : null;
   S.hist.push([now(), px.coin]);
   updateReviews(px.coin);
-  S.hist = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6);
+  S.hist = S.hist.filter(([t]) => t >= now() - 4 * 3.6e6); // 4 h: the anti-chasing check uses the 4-hour average (the tested value)
   noteHigh(px.coin);
   await refreshLevels();
   if (S.levels) { const l = levelsAt(px.coin); S.levels.support = l.sup?.v ?? null; S.levels.resistance = l.res?.v ?? null; S.levels.next = l.next?.v ?? null; S.levels.supSrc = l.sup?.src; S.levels.resSrc = l.res?.src; }

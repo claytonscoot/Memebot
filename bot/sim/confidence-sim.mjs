@@ -1,0 +1,129 @@
+// Hard entry filters vs graduated, cost-aware confidence, on REAL 5-minute candles (no wallet, no signer, no network).
+// node bot/sim/confidence-sim.mjs candles.json outDir
+// Every variant sells with the SAME live exit rules (J) and the same costs/fill rules as exit-sim.mjs.
+// PROXY: the live confidence() needs order flow, support lines and Jupiter data that old candles don't have. The score
+// below is a candle-only stand-in for the confidence ENGINE design (section 13), not the live score. Label it as proxy.
+import fs from 'node:fs';
+import {J, SCEN, simulate, stats, features, sma, setSeed, rand, clamp} from './exit-sim.mjs';
+const [IN = 'candles.json', OUT = 'sim-out'] = process.argv.slice(2);
+fs.mkdirSync(OUT, {recursive: true});
+const data = JSON.parse(fs.readFileSync(IN, 'utf8'));
+const NON_MEME = /^(SPYx|GLDx|NVDAx|CRCLx|SPCXx|SPCX|MU|JUP|JupUSD|JupSOL|RAY|wNEAR|ZEC|HYPE|STRK|CASH|MET|PUMP|TRUMP)$/;
+const coins = data.coins.filter(c => c.bars.length >= 400);
+const COST = 3; // % typical round trip at $10 (fees + slippage), from the exit simulation
+
+// market breadth at each 5-min time: median 1-h change of all coins (for relative strength)
+const byT = new Map();
+for (const c of coins) { const b = c.bars; for (let i = 12; i < b.length; i++) { const k = b[i][0]; if (!byT.has(k)) byT.set(k, []); byT.get(k).push((b[i][4] / b[i - 12][4] - 1) * 100); } }
+const mkt = new Map([...byT].map(([k, a]) => { a.sort((x, y) => x - y); return [k, a.length >= 8 ? a[a.length >> 1] : null]; }));
+
+function look(b, i) {
+  const f = features(b, i), c = b[i][4];
+  const ch1h = (c / b[i - 12][4] - 1) * 100, up1h = ch1h > 0;
+  const trend = c > sma(b, i, 12) && sma(b, i, 12) > sma(b, i - 6, 12);
+  const vol = b.slice(i - 12, i + 1).reduce((s, x) => s + x[5], 0), volPrev = b.slice(i - 24, i - 12).reduce((s, x) => s + x[5], 0);
+  const hi24 = Math.max(...b.slice(i - 288, i).map(x => x[2])), notPumped = c < hi24 * 0.97 || c > hi24;
+  const ext = {h2: (c / sma(b, i, 24) - 1) * 100, h3: (c / sma(b, i, 36) - 1) * 100, h4: (c / sma(b, i, 48) - 1) * 100, h6: (c / sma(b, i, 72) - 1) * 100};
+  const hl = [0, 1, 2].map(k => Math.min(...b.slice(i - 12 * (k + 1) + 1, i - 12 * k + 1).map(x => x[3])));
+  const higherLows = hl[0] > hl[1] && hl[1] > hl[2];
+  const turning = c > b[i][1] && b[i - 1][4] > b[i - 1][1] && c > b[i - 2][4];
+  const m = mkt.get(b[i][0]); const rel = m == null ? null : ch1h - m;
+  return {...f, c, ch1h, up1h, trend, volUp: vol > volPrev, notPumped, ext, higherLows, turning, mkt1h: m, rel, ch24: (c / b[i - 288][4] - 1) * 100};
+}
+
+// ---- candle-only proxy of a graduated confidence engine (0-100) ----
+// Opportunity factors are weighted; nothing here is a hard block except risk compatibility (swing x1.5 must fit the
+// -10% stop cap: a trade that needs a wider stop can't qualify however good it looks, section 6).
+function score(x, extKey = 'h4', steep = false) {
+  const s = x.hrRange; if (!s) return null;
+  let p = 50; const parts = {};
+  const add = (k, v) => { parts[k] = Math.round(v * 10) / 10; p += v; };
+  add('trend', x.trend ? 8 : -4);
+  add('volume', x.volUp ? 6 : -2);
+  add('hourly (weighted)', x.up1h ? 5 : 0);
+  add('higher lows', x.higherLows ? 6 : 0);
+  // volatility suitability: best around 3-6%/h, fading smoothly (no cliff at 3.00)
+  if (steep) { // G: same factors, but the evidence-backed ones (swing 3-6%, no chasing, trend+volume) weigh much more
+    add('trend+volume', x.trend && x.volUp ? 10 : -10); add('hourly (weighted)', x.up1h ? 6 : -4);
+    add('volatility fit', s < 6 ? clamp((s - 3) * 12, -36, 12) : clamp(12 - (s - 6) * 8, -20, 12));
+    add('chasing (hour)', -clamp((x.ch1h / s - 0.45) * 60, 0, 30)); add('chasing (avg)', -clamp((x.ext[extKey] - 3) * 12, 0, 30));
+    add('recovery', x.ext.h4 < -5 && x.turning ? 25 : 0); add('pumped (24-h high)', x.notPumped ? 0 : -15);
+    if (x.rel != null) add('relative strength', clamp(x.rel * 1.5, -8, 8));
+    return {score: clamp(Math.round(p), 0, 100), parts};
+  }
+  add('volatility fit', s < 6 ? clamp((s - 1.5) * 5, -5, 12) : clamp(12 - (s - 6) * 6, -15, 12));
+  // cost-aware expected move: a normal 4-6 h move (~2x hourly swing) minus the ~3% round trip
+  add('net move after costs', clamp((2 * s - COST) * 1.5, -12, 10));
+  // graduated anti-chasing: grows with how stretched the hour is vs normal swing, and with distance over the average
+  add('chasing (hour)', -clamp((x.ch1h / s - 0.4) * 20, 0, 18));
+  add('chasing (avg)', -clamp((x.ext[extKey] - 2) * 3, 0, 18));
+  // recovery: under the 4-h average but turning up with higher lows
+  add('recovery', x.ext.h4 < -3 && x.turning ? (x.higherLows ? 10 : 5) : 0);
+  // relative strength vs the median coin this hour
+  if (x.rel != null) add('relative strength', clamp(x.rel * 1.5, -8, 8));
+  return {score: clamp(Math.round(p), 0, 100), parts};
+}
+
+const riskFits = x => x.hrRange && x.hrRange * 1.5 <= 10;
+const N6 = (x, k) => x.trend && x.volUp && x.notPumped && x.up1h && riskFits(x) && x.hrRange >= 3 && x.ch1h < 0.6 * x.hrRange && x.ext[k] < 4;
+const V = {
+  'A previous funded entry (momentum, hourly-up hard)': x => x.trend && x.volUp && x.notPumped && x.up1h,
+  'B live 2026-12-03h hard filters, 3-h average (as deployed)': x => N6(x, 'h3'),
+  'B4 same, 4-h average (as simulated)': x => N6(x, 'h4'),
+  'B2 same, 2-h average': x => N6(x, 'h2'),
+  'B6 same, 6-h average': x => N6(x, 'h6'),
+  'B-no3 live filters without the 3% minimum (3-h)': x => x.trend && x.volUp && x.notPumped && x.up1h && riskFits(x) && x.ch1h < 0.6 * x.hrRange && x.ext.h3 < 4,
+  'B-2.5 live filters with a 2.5% minimum (3-h)': x => x.trend && x.volUp && x.notPumped && x.up1h && riskFits(x) && x.hrRange >= 2.5 && x.ch1h < 0.6 * x.hrRange && x.ext.h3 < 4,
+  'E recovery (D2: dip turning up, swing fits stop)': x => x.ext.h4 < -5 && x.turning && riskFits(x),
+};
+for (const t of [60, 65, 70, 75, 80, 85, 90, 95]) V[`C graduated proxy score >= ${t} (risk fit hard)`] = x => riskFits(x) && x.sc >= t;
+V['F graduated >= 75 AND (momentum OR recovery) setup'] = x => riskFits(x) && x.sc >= 75 && ((x.trend && x.volUp) || (x.ext.h4 < -3 && x.turning));
+for (const t of [60, 65, 70, 75, 80, 85]) V[`G steep graduated proxy >= ${t} (risk fit hard)`] = x => riskFits(x) && x.sg >= t;
+V['C + hard 3% minimum, score >= 70'] = x => riskFits(x) && x.hrRange >= 3 && x.sc >= 70;
+V['R random (baseline)'] = x => x.rnd < 1 / 60;
+
+function entries(coin, rule) {
+  const b = coin.bars, out = []; let last = -1e9;
+  for (let i = 300; i < b.length - 13; i++) {
+    if (b[i][0] - last < 12 * 3.6e6) { rand(); continue; }
+    if (b[i + 1][0] - b[i][0] > 30 * 60e3) { rand(); continue; }
+    const x = look(b, i); const sc = score(x); x.sc = sc?.score ?? -1; x.parts = sc?.parts; const g = score(x, 'h4', true); x.sg = g?.score ?? -1; x.gparts = g?.parts; x.rnd = rand();
+    if (rule(x)) { out.push({i, x}); last = b[i][0]; }
+  }
+  return out;
+}
+const half = arr => { const s = [...arr].sort((a, b) => a.at - b.at), m = s.length >> 1; return [s.slice(0, m), s.slice(m)]; };
+// rough 90% interval on expectancy (normal approx): shows how little 30-60 trades can prove
+const ci = rs => { const d = rs.filter(r => !r.open).map(r => r.pnl); if (d.length < 5) return null; const m = d.reduce((a, b) => a + b, 0) / d.length, sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / (d.length - 1)); return [+(m - 1.645 * sd / Math.sqrt(d.length)).toFixed(3), +(m + 1.645 * sd / Math.sqrt(d.length)).toFixed(3)]; };
+const res = {at: new Date().toISOString(), candlesFrom: new Date(data.at).toISOString(), coins: coins.length, exitRules: 'J (live)', proxy: true, variants: {}}, rows = [];
+for (const [name, rule] of Object.entries(V)) {
+  setSeed(12345);
+  const E = coins.map(c => ({c, idx: entries(c, rule)}));
+  const per = {entries: E.reduce((s, e) => s + e.idx.length, 0)};
+  for (const [sn, sc] of Object.entries(SCEN)) {
+    const rs = E.flatMap(e => e.idx.map(({i, x}) => ({...simulate(e.c, i, J, sc), i, x})));
+    per[sn] = stats(rs);
+    if (sn !== 'typical') continue;
+    per.ci90PerTrade = ci(rs);
+    const [h1, h2] = half(rs); per.firstHalf = stats(h1).net; per.secondHalf = stats(h2).net;
+    per.memeOnly = stats(rs.filter(r => !NON_MEME.test(r.coin)));
+    per.byMarket = {}; for (const [k, f] of [['market down (median coin < -1%/h)', r => r.x.mkt1h != null && r.x.mkt1h < -1], ['market flat', r => r.x.mkt1h != null && Math.abs(r.x.mkt1h) <= 1], ['market up (> +1%/h)', r => r.x.mkt1h > 1]]) { const g = rs.filter(f); if (g.length) per.byMarket[k] = stats(g); }
+    for (const r of rs) rows.push({variant: name, coin: r.coin, at: new Date(r.at).toISOString(), open: r.open, why: r.why, pnl: r.pnl, mfe: r.mfe, mae: r.mae, holdMin: r.holdMin,
+      swing: r.x.hrRange, ch1h: r.x.ch1h, ext3h: r.x.ext.h3, ext4h: r.x.ext.h4, rel: r.x.rel, score: r.x.sc, steepScore: r.x.sg, parts: JSON.stringify(r.x.parts || {})});
+  }
+  res.variants[name] = per;
+}
+// 3-h vs 4-h: how often do they disagree on the SAME candidate moments (all N6 candidates without the average check)?
+{ let both = 0, only3 = 0, only4 = 0, neither = 0;
+  for (const c of coins) { const b = c.bars; for (let i = 300; i < b.length - 13; i++) { const x = look(b, i);
+    if (!(x.trend && x.volUp && x.notPumped && x.up1h && riskFits(x) && x.hrRange >= 3 && x.ch1h < 0.6 * x.hrRange)) continue;
+    const a = x.ext.h3 < 4, d = x.ext.h4 < 4; if (a && d) both++; else if (a) only3++; else if (d) only4++; else neither++; } }
+  res.avgWindowAgreement = {candidateMoments: both + only3 + only4 + neither, bothPass: both, only3hPasses: only3, only4hPasses: only4, bothBlock: neither}; }
+fs.writeFileSync(OUT + '/confidence-sim-results.json', JSON.stringify(res, null, 1));
+const keys = Object.keys(rows[0] || {});
+fs.writeFileSync(OUT + '/confidence-sim-positions.csv', keys.join(',') + '\n' + rows.map(r => keys.map(k => typeof r[k] === 'number' ? +r[k].toFixed(4) : JSON.stringify(r[k] ?? '')).join(',')).join('\n'));
+for (const [n, p] of Object.entries(res.variants)) {
+  const t = p.typical;
+  console.log(n.slice(0, 58).padEnd(58), 'n', String(t.complete).padStart(3), '| fav', String(p.favorable.net).padStart(7), '| typ', String(t.net).padStart(7), `(${t.expectancy}/tr, 90% ${JSON.stringify(p.ci90PerTrade)})`, '| str', String(p.stressed.net).padStart(7), '| win', t.winRate, 'PF', t.profitFactor, 'DD', t.maxDrawdown, '| halves', p.firstHalf, p.secondHalf);
+}
+console.log(res.avgWindowAgreement);
