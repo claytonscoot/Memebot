@@ -4,9 +4,9 @@ import fs from 'node:fs'; import path from 'node:path'; import {fileURLToPath} f
 const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'server.mjs'), 'utf8');
 const block = src.slice(src.indexOf('// ---- MB-48 (Dec 3'), src.indexOf('// ---- Shared candle feed (Dec 3')).replace(/^setInterval\(.*$/m, '');
 const results = []; const ok = (c, m) => { if (!c) throw new Error(m); };
-async function scenario(name, plain, fakeFetch, fn) {
+async function scenario(name, plain, fakeFetch, fn, conc = '1') {
   const make = new Function('fetch', 'JUP', 'fs', 'branchDir', 'process', 'AbortSignal', block + '\nreturn {jupQueued, JQ};');
-  const Q = make(fakeFetch, 'https://jup.test', fs, () => '/tmp', {env: {JUP_GAP_MS: '20', JUP_CONC: '1'}}, AbortSignal);
+  const Q = make(fakeFetch, 'https://jup.test', fs, () => '/tmp', {env: {JUP_GAP_MS: '20', JUP_CONC: conc}}, AbortSignal);
   try { results.push({name, plain, ok: true, notes: await fn(Q)}); } catch (e) { results.push({name, plain, ok: false, notes: e.message}); }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -47,6 +47,34 @@ const resp = (status, body = '{}') => ({status, ok: status < 300, text: async ()
     JQ.backoffUntil = Date.now() + 8000; const t0 = Date.now();
     const r = await jupQueued('/EMERGENCY', {prio: 1}); const dt = Date.now() - t0;
     ok(r.status === 200 && dt < 800, 'emergency took ' + dt + ' ms'); JQ.backoffUntil = 0; await p0; return 'went out after ' + dt + ' ms of an 8 s pause'; }); }
+
+
+// 5. an expired request is never sent afterwards (ChatGPT supplement, Dec 3)
+{ const sent = []; await scenario('Expired request is never sent later', 'A buy quote expires during a pause; after the pause ends it is still never sent to Jupiter',
+  async url => { sent.push(url); return resp(200); },
+  async ({jupQueued, JQ}) => {
+    JQ.backoffUntil = Date.now() + 1500; let err = null;
+    try { await jupQueued('/swap/v1/quote?EXPIRES', {prio: 7, maxWaitMs: 500}); } catch (e) { err = e; }
+    await sleep(1800); await jupQueued('/later', {prio: 7});
+    ok(err && /timeout/.test(err.message), 'should time out'); ok(!sent.some(u => /EXPIRES/.test(u)), 'expired request was sent: ' + sent);
+    return 'refused at its limit; after the pause only the new request was sent (' + sent.length + ' call)'; }); }
+
+// 6. duplicate GETs share one request
+{ const sent = []; await scenario('Duplicate requests share one call', 'Three identical price requests waiting together are sent to Jupiter once',
+  async url => { sent.push(url); await sleep(20); return resp(200, '{"p":1}'); },
+  async ({jupQueued, JQ}) => {
+    JQ.backoffUntil = Date.now() + 200;
+    const r = await Promise.all([jupQueued('/price/v3?ids=X', {prio: 8}), jupQueued('/price/v3?ids=X', {prio: 8}), jupQueued('/price/v3?ids=X', {prio: 4})]);
+    ok(r.every(x => x.status === 200), 'all answered'); ok(sent.length === 1, 'sent ' + sent.length + ' times');
+    return '3 requests answered by ' + sent.length + ' call'; }); }
+
+// 7. a slot is kept free for protective sells
+{ const order = []; await scenario('A slot stays free for sells', 'With 2 parallel slots and slow buy quotes waiting, a sell quote starts at once instead of waiting behind them',
+  async url => { order.push([url, Date.now()]); await sleep(/SELL/.test(url) ? 10 : 400); return resp(200); },
+  async ({jupQueued}) => {
+    const ps = []; for (let i = 0; i < 4; i++) ps.push(jupQueued('/swap/v1/quote?buy' + i, {prio: 7}));
+    await sleep(30); const t0 = Date.now(); const s = await jupQueued('/swap/v1/quote?SELL', {prio: 2}); const dt = Date.now() - t0;
+    await Promise.all(ps); ok(dt < 200, 'sell waited ' + dt + ' ms'); return 'sell answered after ' + dt + ' ms while buy quotes took 400 ms each'; }, '2'); }
 
 const pass = results.filter(r => r.ok).length;
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + '\n     ' + r.plain + '\n     -> ' + r.notes);

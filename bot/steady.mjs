@@ -94,6 +94,7 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
   async prices() {
     // On the always-on server, one shared price feed serves every coin (fewer calls to Jupiter)
     const j = process.env.PRICE_FEED ? await getJSON(process.env.PRICE_FEED + '?ids=' + MINT) : await getJSON(JUP + '/price/v3?ids=' + MINT + ',' + SOL);
+    S.priceSrc = j?.[MINT]?.src || 'jupiter'; // Dec 3: 'dexscreener' when the server's backup price was used
     return {coin: num(j?.[MINT]?.usdPrice), sol: num(j?.[SOL]?.usdPrice), at: num(j?.[MINT]?.at) || now()}; // review C: freshness tag
   },
   async info() {
@@ -347,7 +348,7 @@ async function setupLive() {
       log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
     }
     T.confirmed = now();
-    S.lastSwapTiming = {kind: T.kind, at: T.trigger, sim: T.sim || null, sentVia: T.sentVia || null, quoteIn: T.quoteIn, decisionPrice: T.decisionPrice ?? null, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
+    S.lastSwapTiming = {kind: T.kind, at: T.trigger, sim: T.sim || null, sentVia: T.sentVia || null, quoteIn: T.quoteIn, decisionPrice: T.decisionPrice ?? null, priceSrc: T.priceSrc ?? null, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
     if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
     return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
   }
@@ -390,7 +391,7 @@ async function setupLive() {
   return {
     addr,
     resolveTx,
-    setSwapLabel(kind, why, price) { swapKind = kind; swapWhy = why; swapUrgent = false; swapTiming = {kind, trigger: now(), decisionPrice: price ?? null}; },
+    setSwapLabel(kind, why, price) { swapKind = kind; swapWhy = why; swapUrgent = false; swapTiming = {kind, trigger: now(), decisionPrice: price ?? null, priceSrc: S.priceSrc || null}; },
     async buy(spendUsd, price, info, solPrice, limit) {
       // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
       // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
@@ -1245,7 +1246,7 @@ function startReview(t, p, why) {
 // result, provider and timings. Kept in S.execLog (last 200) and the decision log.
 function execRecord(kind, decisionPrice, usdAmt, qty, r) {
   const t = S.lastSwapTiming || {}, fill = qty > 0 ? usdAmt / qty : null;
-  const x = {at: now(), coin: cfg.coinName, kind, sig: r?.sig || null, decisionPrice, fill, qty, usd: usdAmt,
+  const x = {at: now(), coin: cfg.coinName, kind, priceSrc: S.lastSwapTiming?.priceSrc ?? null, sig: r?.sig || null, decisionPrice, fill, qty, usd: usdAmt,
     fillVsDecisionPct: fill && decisionPrice ? (fill / decisionPrice - 1) * 100 : null, impactPct: t.priceImpactPct ?? null,
     feeLamports: r?.feeLamports ?? null, sim: t.sim ?? null, sentVia: t.sentVia ?? null, provider: t.rpc ?? null,
     triggerToQuoteMs: t.triggerToQuoteMs ?? null, quoteToSendMs: t.quoteToSendMs ?? null, sendToConfirmMs: t.sendToConfirmMs ?? null, totalMs: t.totalMs ?? null,

@@ -190,40 +190,61 @@ const JQ_GAP = +(process.env.JUP_GAP_MS || 150), JQ_CONC = +(process.env.JUP_CON
 const JQ = {q: [], active: 0, lastAt: 0, backoffUntil: 0, backoffMs: 0, seq: 0, timer: null,
   stats: {since: Date.now(), byPrio: {}, limited: 0, timeouts: 0, errors: 0}};
 const jqMaxWait = p => p <= 3 ? 20e3 : p <= 5 ? 30e3 : p <= 7 ? 15e3 : 60e3;
+// Dec 3 6 PM CT (ChatGPT supplement): success rates by request TYPE, so selling reliability is measured on its own.
+function jqKind(path, prio) {
+  if (path.startsWith('/price/')) return 'prices';
+  if (path.startsWith('/tokens/')) return 'token info';
+  if (path.startsWith('/ultra/v1/balances')) return 'balances';
+  const sell = prio <= 4, research = prio >= 9;
+  if (path.startsWith('/swap/v1/quote')) return research ? 'research quote' : sell ? 'sell quote' : 'buy quote';
+  if (path.startsWith('/swap/v1/swap')) return research ? 'research swap build' : sell ? 'sell swap build' : 'buy swap build';
+  return 'other';
+}
+function jqKs(k) { return (JQ.stats.byKind ||= {})[k] ||= {requests: 0, ok: 0, refusedFinal: 0, expiredUnsent: 0, errors: 0, attempts: 0, attempts429: 0, shared: 0, waitMsSum: 0, waitMsMax: 0}; }
 function jupQueued(path, {method = 'GET', body = null, prio = 8, maxWaitMs, label = ''} = {}) {
   { const k = prio + ' ' + (label || path.split('?')[0].slice(0, 22)); (JQ.stats.byLabel ||= {})[k] = (JQ.stats.byLabel[k] || 0) + 1; }
+  const kind = jqKind(path, prio), ks = jqKs(kind); ks.requests++;
+  // Duplicate GETs (same path) already waiting share ONE request instead of queueing again (a bot that gave up and
+  // asked again, or two bots asking for the same thing): saves capacity for protective sells.
+  if (method === 'GET') { const dup = JQ.q.find(x => x.method === 'GET' && x.path === path); if (dup) { ks.shared++; dup.prio = Math.min(dup.prio, prio); return new Promise((resolve, reject) => dup.extra.push({resolve, reject})); } }
   return new Promise((resolve, reject) => {
-    JQ.q.push({path, method, body, prio, label, at: Date.now(), until: Date.now() + (maxWaitMs || jqMaxWait(prio)), tries: 0, resolve, reject, seq: JQ.seq++});
+    JQ.q.push({path, method, body, prio, label, kind, extra: [], at: Date.now(), until: Date.now() + (maxWaitMs || jqMaxWait(prio)), tries: 0, resolve, reject, seq: JQ.seq++});
     jqPump();
   });
 }
 function jqStat(p) { return JQ.stats.byPrio[p] ||= {n: 0, ok: 0, limited: 0, timeouts: 0, waitMsSum: 0, waitMsMax: 0, upMsSum: 0}; }
+const jqAll = (it, fn) => { fn(it); for (const x of it.extra) fn(x); };
 function jqPump() {
   clearTimeout(JQ.timer); JQ.timer = null;
   const t = Date.now();
-  for (const it of [...JQ.q]) if (t > it.until) { JQ.q.splice(JQ.q.indexOf(it), 1); JQ.stats.timeouts++; jqStat(it.prio).timeouts++; it.reject(Object.assign(new Error('queue timeout'), {status: 503})); }
+  // An expired request is removed here, BEFORE it can be sent: it is never sent late (and the queue only fetches quotes
+  // and unsigned transactions; nothing is signed or submitted here, so no request can execute a trade by itself).
+  for (const it of [...JQ.q]) if (t > it.until) { JQ.q.splice(JQ.q.indexOf(it), 1); JQ.stats.timeouts++; jqStat(it.prio).timeouts++; jqKs(it.kind).expiredUnsent++; jqAll(it, x => x.reject(Object.assign(new Error('queue timeout'), {status: 503}))); }
   if (!JQ.q.length) return;
   JQ.q.sort((a, b) => a.prio - b.prio || a.seq - b.seq);
   const head = JQ.q[0];
   // during a rate-limit pause only an emergency exit may go, and only after a short wait
   const pauseLeft = JQ.backoffUntil - t, gate = head.prio === 1 ? Math.min(pauseLeft, head.at + 300 - t) : pauseLeft;
   const wait = Math.max(gate, JQ.lastAt + JQ_GAP - t);
-  if (JQ.active >= JQ_CONC) return; // a finishing request pumps again
+  // one of the parallel slots is kept free for protective sells (priority 1-3)
+  if (JQ.active >= JQ_CONC || (JQ_CONC > 1 && head.prio > 3 && JQ.active >= JQ_CONC - 1)) return; // a finishing request pumps again
   if (wait > 0) { JQ.timer = setTimeout(jqPump, Math.max(5, Math.min(wait, Math.min(...JQ.q.map(x => x.until)) - t + 1))); return; } // wake for the next send or the next expiry
   JQ.q.shift(); JQ.active++; JQ.lastAt = t; head.tries++;
-  const st = jqStat(head.prio), waited = t - head.at, t1 = Date.now();
-  fetch(JUP + head.path, {method: head.method, body: head.body, headers: {accept: 'application/json', ...(head.body ? {'content-type': 'application/json'} : {})}, signal: AbortSignal.timeout(15000)})
+  const st = jqStat(head.prio), ks = jqKs(head.kind), waited = t - head.at, t1 = Date.now(); ks.attempts++;
+  fetch(JUP + head.path, {method: head.method, body: head.body, headers: {accept: 'application/json', ...(head.body ? {'content-type': 'application/json'} : {})}, signal: AbortSignal.timeout(Math.max(3000, Math.min(15000, head.until - Date.now() + 5000)))})
     .then(async r => {
       const text = await r.text();
       if (r.status === 429) {
-        JQ.stats.limited++; st.limited++;
+        JQ.stats.limited++; st.limited++; ks.attempts429++;
         JQ.backoffMs = Math.min(5e3, JQ.backoffMs ? JQ.backoffMs * 2 : 1000); JQ.backoffUntil = Date.now() + JQ.backoffMs; // short: prices and sells can't wait long
         if (head.tries < (head.prio <= 3 ? 4 : 2) && Date.now() < head.until) { JQ.q.push(head); return; } // back in line, keeps its priority
-      } else if (r.ok) { JQ.backoffMs = 0; }
+        ks.refusedFinal++;
+      } else if (r.ok) { JQ.backoffMs = 0; ks.ok++; } else ks.errors++;
       st.n++; if (r.ok) st.ok++; st.waitMsSum += waited; st.waitMsMax = Math.max(st.waitMsMax, waited); st.upMsSum += Date.now() - t1;
-      head.resolve({status: r.status, text, waitedMs: waited});
+      ks.waitMsSum += waited; ks.waitMsMax = Math.max(ks.waitMsMax, waited);
+      jqAll(head, x => x.resolve({status: r.status, text, waitedMs: waited}));
     })
-    .catch(e => { JQ.stats.errors++; st.n++; head.reject(e); })
+    .catch(e => { JQ.stats.errors++; st.n++; ks.errors++; jqAll(head, x => x.reject(e)); })
     .finally(() => { JQ.active--; jqPump(); });
 }
 // a plain fetch-like helper for the server's own Jupiter calls (feeds, wallet snapshot)
@@ -299,7 +320,7 @@ async function priceLoop() {
     try {
       const all = [SOL, ...mints], got = {};
       for (let i = 0; i < all.length; i += 50) {
-        const r = await jupFetch(`/price/v3?ids=${all.slice(i, i + 50).join(',')}`, 2, 'price feed');
+        const r = await jupFetch(`/price/v3?ids=${all.slice(i, i + 50).join(',')}`, 4, 'price feed');
         if (r.ok) Object.assign(got, await r.json());
       }
       // Dec 3: keep each coin's last price on its own clock. Jupiter sometimes leaves a coin out of one answer, and
@@ -312,7 +333,7 @@ async function priceLoop() {
 // Dec 3 4:10 PM CT: second, free price source. Jupiter refused ~80% of the server's requests at 4 PM, so prices aged
 // up to 15 s. DexScreener (separate service, 300 calls/min free) is read every 4 s; a bot gets Jupiter's price when it
 // is under 10 s old, otherwise DexScreener's (under 15 s old), otherwise Jupiter's up to 45 s as before.
-let dsPrices = {}, dsAtMs = {}, dsStats = {calls: 0, ok: 0, fail: 0};
+let dsPrices = {}, dsAtMs = {}, dsStats = {calls: 0, ok: 0, fail: 0}, dsPool = {}, dsCheck = {}, dsBadUntil = {}, dsUsed = {};
 async function dexLoop() {
   for (;;) {
     try {
@@ -323,19 +344,36 @@ async function dexLoop() {
         if (!r.ok) { dsStats.fail++; continue; }
         dsStats.ok++;
         const best = {};
+        // exact contract only (the pool's BASE token must be our mint), deepest pool with $10K+ liquidity
         for (const p of await r.json()) { const m = p?.baseToken?.address, px = Number(p?.priceUsd), liq = Number(p?.liquidity?.usd) || 0;
-          if (m && px > 0 && (!best[m] || liq > best[m].liq)) best[m] = {px, liq}; }
-        const t = now(); for (const [m, b] of Object.entries(best)) { dsPrices[m] = b.px; dsAtMs[m] = t; }
+          if (p?.chainId === 'solana' && m && px > 0 && liq >= 10000 && (!best[m] || liq > best[m].liq)) best[m] = {px, liq, pool: p.pairAddress, dex: p.dexId, quote: p.quoteToken?.symbol}; }
+        const t = now();
+        for (const [m, b] of Object.entries(best)) {
+          dsPrices[m] = b.px; dsAtMs[m] = t; dsPool[m] = {pool: b.pool, dex: b.dex, liq: Math.round(b.liq), quote: b.quote};
+          // Check against Jupiter when Jupiter has a price under 20 s old: record the gap; over 3% = don't use the
+          // backup for that coin for 10 min (it may be the wrong pool or a thin one).
+          if (prices[m]?.usdPrice && t - (priceAtMs[m] || 0) < 20e3) {
+            const dev = (b.px / prices[m].usdPrice - 1) * 100, c = dsCheck[m] ||= {n: 0, maxAbs: 0, sumAbs: 0, over3: 0};
+            c.n++; c.sumAbs += Math.abs(dev); c.maxAbs = Math.max(c.maxAbs, Math.abs(dev)); c.last = Math.round(dev * 100) / 100;
+            if (Math.abs(dev) > 3) { c.over3++; dsBadUntil[m] = t + 10 * 60e3; }
+          }
+        }
       }
     } catch (e) { dsStats.fail++; }
     await new Promise(r => setTimeout(r, 4000));
   }
 }
 dexLoop();
+// What the dashboard and the report read: per coin, which pool the backup price comes from and how far it was from
+// Jupiter's price. A market price is NOT a sale price: every sell still gets its own executable Jupiter quote.
+setInterval(() => { try { const t = now(); fs.writeFileSync(`${branchDir('audit-data')}/price-sources.json`, JSON.stringify({at: t, dex: dsStats,
+  coins: Object.fromEntries([SOL, ...mints].map(m => [m, {jupiterAgeS: priceAtMs[m] ? Math.round((t - priceAtMs[m]) / 1000) : null, dexAgeS: dsAtMs[m] ? Math.round((t - dsAtMs[m]) / 1000) : null,
+    pool: dsPool[m] || null, vsJupiter: dsCheck[m] ? {n: dsCheck[m].n, avgAbsPct: +(dsCheck[m].sumAbs / dsCheck[m].n).toFixed(2), maxAbsPct: +dsCheck[m].maxAbs.toFixed(2), over3: dsCheck[m].over3, lastPct: dsCheck[m].last} : null,
+    backupOff: dsBadUntil[m] > t, servedFromBackup: dsUsed[m] || 0}]))})); } catch (e) {} }, 60e3);
 function bestPrice(m) {
   const t = now(), ja = t - (priceAtMs[m] || 0), da = t - (dsAtMs[m] || 0);
   if (prices[m] && ja < 10e3) return {...prices[m], at: priceAtMs[m], src: 'jupiter'};
-  if (dsPrices[m] && da < 15e3) return {usdPrice: dsPrices[m], at: dsAtMs[m], src: 'dexscreener'};
+  if (dsPrices[m] && da < 15e3 && !(dsBadUntil[m] > t)) { dsUsed[m] = (dsUsed[m] || 0) + 1; return {usdPrice: dsPrices[m], at: dsAtMs[m], src: 'dexscreener', pool: dsPool[m]?.pool, poolLiq: dsPool[m]?.liq}; }
   if (prices[m] && ja < 45e3) return {...prices[m], at: priceAtMs[m], src: 'jupiter'};
   return null;
 }
