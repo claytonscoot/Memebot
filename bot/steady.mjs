@@ -751,7 +751,7 @@ function exitReason(p, price, prev, info) {
   //  - sell a third at +15% (when that's a real amount), the rest trails 12% under its high, never under break-even
   // Open trades switch over only if they're above -10% right now (switching must never force an instant loss-sell).
   if (p.rules !== 2 && price > p.entry * 0.9) {
-    p.rules = 2;
+    p.rules = 2; p.peak = price; // count highs from the switch on, so an old high can't trigger an instant break-even sell
     const sup = p.bounce ? p.bounce.sup : levelsAt(p.entry)?.sup?.v;
     const supStop = sup && sup < p.entry ? sup * 0.97 : 0;
     p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
