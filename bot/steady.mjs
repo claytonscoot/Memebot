@@ -63,7 +63,9 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
     return {coin: num(j?.[MINT]?.usdPrice), sol: num(j?.[SOL]?.usdPrice)};
   },
   async info() {
-    const r = await getJSON(JUP + '/tokens/v2/search?query=' + MINT);
+    // On the server, one shared feed serves every coin's info (Dec 3: per-bot calls kept getting "too many requests")
+    let r = process.env.INFO_FEED ? await getJSON(process.env.INFO_FEED + '?ids=' + MINT).catch(() => []) : [];
+    if (!Array.isArray(r) || !r.length) r = await getJSON(JUP + '/tokens/v2/search?query=' + MINT);
     const t = (Array.isArray(r) ? r : []).find(x => (x.id || x.address) === MINT); // exact contract match only
     if (!t) return null;
     const mc = num(t.mcap ?? t.fdv), up = num(t.usdPrice);

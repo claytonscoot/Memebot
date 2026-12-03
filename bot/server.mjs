@@ -167,6 +167,24 @@ async function priceLoop() {
   }
 }
 
+// ---- shared coin-info feed (Dec 3): ~30 bots each asking Jupiter for coin info got "too many requests", so bots
+// (LEAN etc.) went blind: no rug data, no confidence, no adds. Now one call every 15 s covers every coin (50 per call). ----
+let infos = {}, infoAtMs = {};
+async function infoLoop() {
+  for (;;) {
+    const all = [...mints];
+    for (let i = 0; i < all.length; i += 50) {
+      try {
+        const r = await fetch(`${JUP}/tokens/v2/search?query=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(10000)});
+        if (r.ok) { const j = await r.json(); for (const t of Array.isArray(j) ? j : []) { const id = t.id || t.address; if (id) { infos[id] = t; infoAtMs[id] = now(); } } }
+      } catch (e) {}
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    await new Promise(r => setTimeout(r, 15000));
+  }
+}
+infoLoop();
+
 // ---- bots ----
 const bots = new Map(); // id -> {proc, cfgText, coin}
 const restarting = new Set();
@@ -177,7 +195,7 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, GH_TOKEN: '', KV_URL: ''};
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, GH_TOKEN: '', KV_URL: ''};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
   proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
@@ -235,6 +253,11 @@ function runAuto() {
 http.createServer((req, res) => { try { handle(req, res); } catch (e) { say('web error: ' + e.message); try { res.end(); } catch (e2) {} } }).listen(PORT, () => say('Listening on ' + PORT));
 function handle(req, res) {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/info') {
+    const id = u.searchParams.get('ids'); mints.add(id);
+    res.writeHead(200, {'content-type': 'application/json'});
+    return res.end(JSON.stringify(infos[id] && now() - infoAtMs[id] < 45e3 ? [infos[id]] : []));
+  }
   if (u.pathname === '/prices') {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
@@ -370,7 +393,7 @@ reconcile();
 setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
 setInterval(keepLock, 10e3);
 setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}`); } catch (e) {} } }, 5 * 60e3);
-setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
+setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
