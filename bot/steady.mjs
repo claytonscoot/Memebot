@@ -1505,6 +1505,12 @@ async function maybeAdd(p, px, info, C, T) {
   trackPullback(p, px.coin);
   S.addWhy = p.adopted ? 'No adds: taken over from the wallet' : (p.adds || 0) >= PYR_MAX_ADDS ? 'No adds: already added ' + PYR_MAX_ADDS + ' times' : C.score < 75 ? 'No add: confidence ' + C.score + ' (needs 75+)' : !p.pb ? 'No add yet: waits for a 3% pullback that holds' : px.coin <= p.pbHi ? 'No add yet: waits for a new high after the pullback' : px.coin < p.entry * 1.05 ? 'No add: trade not +5% yet' : 'Add possible: checking size and market';
   if (p.adopted || (p.adds || 0) >= PYR_MAX_ADDS || C.score < 75) return;
+  // Owner (Dec 3, 1:32 PM CT, "B yes"): an add needs FRESH evidence, not just a high score. Confidence has to be higher
+  // than at the buy (or 90+ if the buy was already 90+), and the trade's own timeframe score (from its saved plan)
+  // has to be 60+. The size check below also makes sure a stop right after the add can't lose more than the first buy risked.
+  { const c0 = p.thesis?.entryConf ?? p.ctx?.conf ?? null, cls = p.thesis?.cls, tfs = cls && S.tfConf ? S.tfConf[cls] : null;
+    if (c0 != null && !(C.score > c0 || (c0 >= 90 && C.score >= 90))) { S.addWhy = 'No add: confidence ' + C.score + ' has not risen since the buy (' + c0 + ')'; return; }
+    if (tfs != null && tfs < 60) { S.addWhy = 'No add: ' + cls + ' score ' + tfs + ' (needs 60+)'; return; } }
   if (!p.pb || px.coin <= p.pbHi) return;                                   // needs a pullback that held, then a new high
   if (px.coin < p.entry * 1.05) return;                                      // and the trade clearly in profit
   if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
@@ -1522,6 +1528,11 @@ async function maybeAdd(p, px, info, C, T) {
   const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
   const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
   let spend = Math.min(base / 2 ** n, room, bal);
+  { // worst case if the stop hits right after the add (2% slippage on the way out) must not lose more than the first buy risked
+    const first = p.capIn - (p.addLog || []).reduce((a, x) => a + (x.cost || 0), 0), risk = first * Math.min(10, p.thesis?.expectedDownsidePct ?? 10) / 100;
+    const q2 = p.qty + spend / px.coin, avg2 = (p.cost + spend) / q2, floor2 = Math.max(p.stopFloor || 0, avg2 * BE_FLOOR, p.pbLow && p.pbLow * 0.98 > avg2 ? p.pbLow * 0.98 : 0);
+    const worst = floor2 * q2 * 0.98 + (p.outSoFar || 0) - (p.capIn + spend);
+    if (worst < -risk) { S.addWhy = 'No add: a stop right after it could lose ' + usd(-worst) + ', more than the first buy risked (' + usd(risk) + ')'; return; } }
   if (live && spend >= 3) { try { spend = reserveCash(spend, bal, 'add').grant; } catch (e) { return; } }
   const held = p.pbLow;
   p.pb = false; p.pbLow = null; p.pbHi = null;                               // the next add needs a fresh pullback + new high
