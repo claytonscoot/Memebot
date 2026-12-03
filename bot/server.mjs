@@ -650,7 +650,7 @@ started = true;
 reconcile();
 setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
 setInterval(keepLock, 10e3);
-setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}`); } catch (e) {} } }, 5 * 60e3);
+setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}${o.ready ? ' | ' + o.ready.kind + ' check ' + (o.ready.ok ? 'READY' : 'NOT ready (' + o.ready.stage + ': ' + String(o.ready.why || '').slice(0, 80) + ')') + ' ' + Math.round((Date.now() - o.ready.at) / 60e3) + ' min ago' : ''}`); } catch (e) {} } }, 5 * 60e3);
 setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)

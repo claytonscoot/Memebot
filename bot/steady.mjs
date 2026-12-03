@@ -463,6 +463,33 @@ async function setupLive() {
       const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${MINT}&outputMint=${SOL}&amount=${t.raw}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`).catch(() => null);
       return Number(q?.outAmount) > 0 ? {ok: true, why: 'balance ' + t.ui + ', quote OK'} : {ok: false, why: 'no sell quote'};
     },
+    // Owner (Dec 3, 2:10 PM CT: "make sure the bot can make purchases and sells"): a readiness check that runs the
+    // whole swap path EXCEPT signing and sending: balance read, Jupiter quote, Jupiter swap build, our pre-sign check,
+    // Solana's free test run, and the trading lock. Nothing is signed, so nothing can be sent or spent.
+    async dryRun(kind, solPrice) {
+      const R = {kind, at: now(), ok: false, stage: 'balance'};
+      try {
+        let inM, outM, amt;
+        if (kind === 'sell') {
+          let t = await tokFromFeed().catch(() => null); if (!t || t.raw === 0n) t = await tokBal().catch(() => null); if (!t) t = await this.jupBal().catch(() => null);
+          if (!t || t.raw === 0n) { R.why = t ? 'wallet shows none of this coin' : 'coin balance unreadable'; return R; }
+          inM = MINT; outM = SOL; amt = t.raw.toString(); R.qty = t.ui;
+        } else { inM = SOL; outM = MINT; amt = String(Math.floor(3 / solPrice * 1e9)); R.usd = 3; }
+        R.stage = 'jupiter_quote';
+        const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${inM}&outputMint=${outM}&amount=${amt}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`);
+        R.impactPct = Number(q.priceImpactPct) || 0; if (kind === 'sell') R.quoteUsd = Number(q.outAmount) / 1e9 * solPrice;
+        R.stage = 'jupiter_swap';
+        const sw = await getJSON(JUP + '/swap/v1/swap', {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
+          prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
+        const tx = VersionedTransaction.deserialize(Buffer.from(sw.swapTransaction, 'base64'));
+        R.stage = 'pre_sign_check'; const bad = checkTx(tx, q, inM, outM, amt); if (bad) { R.why = bad; return R; }
+        R.stage = 'simulation';
+        const sim = await connT.simulateTransaction(tx, {sigVerify: false, replaceRecentBlockhash: true, commitment: 'processed'});
+        if (sim?.value?.err) { R.why = 'test run says it would fail: ' + JSON.stringify(sim.value.err).slice(0, 100); return R; }
+        R.stage = 'lock'; const lp = leaseProblem(kind); if (lp) { R.why = lp; return R; }
+        R.ok = true; R.stage = 'ready'; return R;
+      } catch (e) { R.why = String(e.message).slice(0, 120); R.rateLimited = /429|Too Many/i.test(e.message); return R; }
+    },
     // Dec 3: the coin balance from Jupiter (a different service than the busy Solana servers). null if unknown.
     tokFromFeed,
     async jupBal() {
@@ -1807,6 +1834,15 @@ while (now() < end) {
     else if (S.blocked) { S.waiting = S.blocked; if (/^Couldn't read/.test(S.blocked) && now() - walletCheckAt > 60e3) await walletCheck(); }
     else await step();
     S.lastError = null;
+    // Readiness check (dry run, never signed): holding = can it SELL right now (every 10 min); not holding = can it BUY (every 30 min).
+    if (live && S.readyNext == null) S.readyNext = now() + (S.pos ? 30e3 : 60e3 + Math.random() * 9 * 60e3); // spread the first checks out
+    if (live && !S.pendingTx && !S.exitPending && !exitBusy() && S.solPrice && now() >= S.readyNext) {
+      const kind = S.pos ? 'sell' : 'buy'; S.readyNext = now() + (S.pos ? 10 : 30) * 60e3 + Math.random() * 60e3;
+      const r = await live.dryRun(kind, S.solPrice); const was = S.ready; S.ready = r;
+      (S.readyLog ||= []).unshift({at: r.at, kind, ok: r.ok, stage: r.stage, why: r.why || null}); S.readyLog = S.readyLog.slice(0, 20);
+      if (!was || was.ok !== r.ok || was.kind !== r.kind) log('Readiness check (' + kind + ', dry run, nothing signed): ' + (r.ok ? 'READY. Quote, swap build, safety check, test run and trading lock all passed' + (r.quoteUsd ? ' (would get ' + usd(r.quoteUsd) + ')' : '') : 'NOT ready at step "' + r.stage + '": ' + r.why));
+      decide('readiness', {kind, ok: r.ok, stage: r.stage, why: r.why || null});
+    }
   } catch (e) { S.lastError = e.message; log('Check failed: ' + e.message); }
   S.tick++;
   try { const q = await equity(); if (Number.isFinite(q)) S.equity = q; } catch (e) {}
