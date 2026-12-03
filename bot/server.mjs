@@ -77,7 +77,7 @@ setTimeout(() => { try {
   const lr = [...lq].map(([t, v]) => new Date(t * 120e3).toISOString().slice(11, 16) + '=' + Math.round(v / 1000) + 'K');
   for (let i = 0; i < lr.length; i += 40) say('[warren-look] liq ' + lr.slice(i, i + 40).join(' '));
   say('[warren-look] supply ' + (S.info?.supply ?? S.info?.mc / S.price) + ' trades ' + JSON.stringify((S.closed || []).slice(0, 6).map(c => [new Date(c.at).toISOString().slice(11, 16), c.entry, c.exit, +c.pnl.toFixed(2), c.why.slice(0, 40)])));
-} catch (e) { say('[warren-look] ' + e.message); } }, 90e3);
+} catch (e) { say("[warren-look] " + e.message); } }, 300e3);
 async function bounceWatch() {
   if (!started) return;
   let list; try { list = JSON.parse(fs.readFileSync(`${ROOT}/bot/bounce-coins.json`, 'utf8')); } catch (e) { return; }
