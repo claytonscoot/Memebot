@@ -273,7 +273,7 @@ function drawScreener() {
   const key = $('sort').value;
   let cs = SCR.coins.filter(c => FILTER === 'all' ? true : FILTER === 'safe' ? c.safe : c.flags?.[FILTER]);
   cs.sort((a, b) => key === 'ageHours' ? (a.ageHours ?? 1e9) - (b.ageHours ?? 1e9) : (b[key] ?? -1e18) - (a[key] ?? -1e18));
-  $('scrStatus').textContent = `${SCR.coins.length} coins listed${SCR.scanned ? ' (from ' + SCR.scanned + ' checked across ' + SCR.lists + ' Jupiter lists)' : ''}, ${cs.length} shown. Updated ${ago(SCR.updated)}. A flag is a pattern, not a buy signal.`;
+  $('scrStatus').textContent = `${SCR.coins.length} coins listed${SCR.scanned ? ' (from ' + SCR.scanned + ' checked across ' + SCR.lists + ' Jupiter lists)' : ''}, ${cs.length} shown. Updated ${ago(SCR.updated)}. A flag is a pattern, not a buy signal.` + (SCR.tiers ? ` Funnel: ${SCR.tiers.broad} found → ${SCR.tiers.liquidityOk} with $40K+ liquidity → ${SCR.tiers.listed} listed → ${SCR.tiers.passSafety} pass every safety check → ${SCR.tiers.autoCandidates} can be tested for real money. Most common reasons: ` + Object.entries(SCR.rejectReasons || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => k + ' (' + v + ')').join(', ') + '.' : '');
   $('coins').innerHTML = cs.map(c => {
     const f = c.flags || {};
     const flags = [f.longHandle && `<span class="flag hot">Long handle${c.handleMinutes ? ' · ' + age(c.handleMinutes / 60) : ''}</span>`, f.cupHandle && '<span class="flag hot">Cup &amp; handle</span>', f.uptrend1h && '<span class="flag ok">1h up</span>', f.volumeSpike && '<span class="flag ok">Volume spike</span>', c.safe ? '<span class="flag ok">Passes safety</span>' : `<span class="flag bad">Risky: ${esc((c.safeFails || []).join(', ') || 'failed checks')}</span>`].filter(Boolean).join(' ');

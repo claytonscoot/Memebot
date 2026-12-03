@@ -358,6 +358,34 @@ function startBot(c) {
 }
 function stopBot(id) { const b = bots.get(id); if (b?.proc) { const pr = b.proc; stopping.set(id, Promise.race([pr.terminate().catch(() => {}), new Promise(r => setTimeout(r, 10e3))]).then(() => stopping.delete(id))); } bots.delete(id); }
 let memSaidAt = 0;
+// Dec 3 2:37 PM CT: Render killed the server for going over 2 GB. Every deploy started all ~32 bot threads in the
+// same second and each loaded its history/candles at once (spikes of 2.0-2.1 GB, steady state ~1.4-1.6 GB).
+// Now bots start one at a time, 2.5 s apart: bots holding a trade and the owner's bots first.
+const startQ = []; let startPumping = false;
+function queueStart(c, first) {
+  if (startQ.some(x => x.id === c.id)) return;
+  if (first) startQ.splice(startQ.findIndex(x => !x._first) === -1 ? startQ.length : startQ.findIndex(x => !x._first), 0, Object.assign(c, {_first: true}));
+  else startQ.push(c);
+  if (!startPumping) pumpStart();
+}
+function pumpStart() {
+  const c = startQ.shift(); if (!c) { startPumping = false; return; }
+  startPumping = true;
+  if (!bots.get(c.id)?.proc && !restarting.has(c.id) && coinList().some(x => x.id === c.id)) startBot(c);
+  setTimeout(pumpStart, 2500);
+}
+// Memory relief: if the process goes over 1.85 GB, stop ONE screener/bounce bot that holds no trade (nothing is sold;
+// it restarts later when memory is back under 1.6 GB). The owner's bots and bots holding a trade are never stopped.
+setInterval(() => {
+  const rss = process.memoryUsage().rss; if (rss < 1.85e9) return;
+  for (const [id, b] of bots) {
+    if (!/^(auto|bounce)-/.test(id) || !b.proc) continue;
+    let holding = true; try { holding = !!JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')).pos; } catch (e) {}
+    if (holding) continue;
+    say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: pausing screener bot ${id} (no open trade) to stay under the 2 GB limit`);
+    stopBot(id); return;
+  }
+}, 20e3);
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
@@ -369,8 +397,8 @@ function reconcile() {
       // bot with no open trade waits while memory is over 1.75 GB; the owner's bots and any bot holding a trade always start.
       let holding = false; try { holding = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {}
       const rss = process.memoryUsage().rss;
-      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > 1.75e9) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
-      startBot(c);
+      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > 1.6e9) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
+      queueStart(c, holding || !/^(auto|bounce)-/.test(c.id));
     }
     else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }
     else if (!b.proc) startBot(c);
@@ -783,7 +811,7 @@ setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); 
 setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && !exitBusy() && runAuto(), 5 * 60e3);
-setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);
+setTimeout(runAudit, 3 * 60e3); setInterval(() => started && runAudit(), 2 * 60e3);
 setTimeout(walletSnap, 20e3); setInterval(walletSnap, 2 * 60e3);
 setTimeout(readWalletFeed, 5e3); setInterval(() => { if (!exitBusy() || !walletFeed || now() - walletFeed.at > 60e3) readWalletFeed().catch(() => {}); }, 30e3);
 setTimeout(tradeHistory, 25e3); setInterval(tradeHistory, 60e3);

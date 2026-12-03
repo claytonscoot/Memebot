@@ -92,7 +92,13 @@ const coins = [];
 const save = () => {
   for (const r of coins) { const ch = chartCache[r.mint]; if (ch) { Object.assign(r, {spark5m: ch.spark5m, spark1h: ch.spark1h, spark1d: ch.spark1d, flags: ch.flags, handleMinutes: ch.handleMinutes, cupBreakout: ch.cupBreakout, chartAgeMin: Math.round((Date.now() - ch.at) / 6e4)}); } }
   fs.writeFileSync('pool-cache.json', JSON.stringify(poolCache)); fs.writeFileSync('twin-cache.json', JSON.stringify(twinCache)); fs.writeFileSync('chart-cache.json', JSON.stringify(chartCache));
-  fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), lists: LISTS.length, scanned: pool.size, eligible: all.length, note: 'Read-only screener. breadth = one of the 50 coins the down-market rule reads. Safety checks are marked in safeFails; flags come from 5m and 1h candles (chartAgeMin = minutes since the chart was refreshed).', coins}, null, 1));
+  // Tiered discovery (master assignment #4): how many coins reach each level, and why the rest stop.
+  const nonStable = [...pool.values()].filter(t => !STABLE.test(t.symbol || '')), why = {};
+  for (const t of nonStable) if ((t.liquidity || 0) < MIN_LIQ) why['Liquidity under $40K'] = (why['Liquidity under $40K'] || 0) + 1;
+  for (const r of coins) for (const m of r.safeFails) why[m] = (why[m] || 0) + 1;
+  const tiers = {broad: pool.size, notStablecoin: nonStable.length, liquidityOk: all.length, listed: coins.length, passSafety: coins.filter(r => r.safe).length,
+    autoCandidates: coins.filter(r => r.safe && !r.isNew && r.holders >= 2000 && r.liq >= 50000 && (r.top10Pct ?? 100) <= 35).length};
+  fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), lists: LISTS.length, scanned: pool.size, eligible: all.length, tiers, rejectReasons: why, note: 'Read-only screener. breadth = one of the 50 coins the down-market rule reads. Safety checks are marked in safeFails; flags come from 5m and 1h candles (chartAgeMin = minutes since the chart was refreshed).', coins}, null, 1));
 };
 // phase 1: every coin's numbers and rug checks (fast, Jupiter only)
 for (const t of picked) {
