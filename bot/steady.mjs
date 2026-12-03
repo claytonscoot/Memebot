@@ -845,13 +845,20 @@ function strongSignal(info) {
 // Decides buy size (25% of the balance when high) and whether the bot may add to a trade it already holds.
 // Owner (Dec 3, review #5): unknown or stale market = down market. Only bots with the market filter switched off skip it.
 const marketDown = () => cfg.marketFilter === false || process.env.MOCK_MARKET ? false : !S.market || !!S.market.unknown || S.market.up1h < (cfg.downMarketBreadth ?? 0.40);
+const clamp01 = v => Math.max(0, Math.min(1, v));
 function confidence(price, info) {
   let n = 0; const yes = [], no = [];
   const add = (ok, pts, good, bad) => { if (ok) { n += pts; yes.push(good); } else if (bad) no.push(bad); };
   const holdMin = S.pos ? Math.max(1, (now() - S.pos.at) / 60e3) : 0;
   const red = info ? (rugFlags(info, holdMin) || (S.pos ? null : chartFlags(price))) : ['no coin data'];
   add(!red, 20, 'rug check clean', 'rug flag');
-  add(S.market && !S.market.unknown && !marketDown(), 15, 'market OK', S.market && !S.market.unknown ? 'market down' : 'no market reading');
+  // Owner (Dec 3, 2:19 PM CT): a red market is a WEIGHTED part of confidence, not a block. Market health gives 0-15
+  // points by breadth (share of the 50 top coins up this hour): 15 at 50%+, 0 at 20% or less. Under 40% there is also
+  // a penalty of up to 15 (40% -> 0, 0% -> 15). No reading counts as a weak market (30%), never as healthy.
+  { const known = S.market && !S.market.unknown, b = known && Number.isFinite(S.market.up1h) ? S.market.up1h : 0.3;
+    const pts = Math.round(15 * clamp01((b - 0.2) / 0.3)), pen = b < 0.4 ? Math.round((0.4 - b) / 0.4 * 15) : 0;
+    n += pts - pen;
+    if (pts >= 15) yes.push('market OK'); else no.push((known ? 'market weak (' + Math.round(b * 100) + '% of top coins up)' : 'no market reading (counted as weak)') + ': ' + pts + '/15' + (pen ? ', −' + pen : '')); }
   add(info?.buy5m > info?.sell5m, 15, 'more buyers than sellers', 'more sellers than buyers');
   add(uptrend1h(price) === true, 15, '1h trend up', '1h trend not up');
   const sup = S.levels?.support, nearSup = sup && price >= sup * 0.98 && price <= sup * 1.08;
@@ -1103,18 +1110,12 @@ function canBuy(price, info) {
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
   S.downMarket = false;
   if (marketDown()) {
-    // Owner (Dec 3, 4 AM CT, after a night of stop-outs in a falling market): when under 40% of top coins are rising,
-    // EVERY bot (bounce, new-coin, high-confidence) buys only a coin showing real strength: up over the last hour
-    // (and beating the market), more buyers than sellers, and confidence 75+. Everything else waits.
-    const known = S.market && !S.market.unknown;
-    const head = known ? `Market is down (only ${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up this hour). ` : `No fresh market reading (${S.market?.why || 'not loaded yet'}), so down-market rules apply. `;
-    const mine = own1h(price), bar = Math.max(0, known ? S.market.med1h : 0) + 2;
-    if (mine == null || mine < bar) return head + `Waiting: this coin isn't rising against it (${mine == null ? '?' : mine.toFixed(1) + '%'} this hour, needs ${bar.toFixed(1)}%+)`;
-    const b = info.buy1h ?? info.buy5m, sl = info.sell1h ?? info.sell5m;
-    if (!(b > sl)) return head + `Waiting: more sellers than buyers (${b == null ? '?' : usd(b, 0)} bought vs ${sl == null ? '?' : usd(sl, 0)} sold, ${info.buy1h != null ? '1h' : '5 min'})`;
-    const C = confidence(price, info);
-    if (C.score < 75) return head + `Waiting: confidence ${C.score}/100, needs 75+ in a down market`;
-    S.downMarket = true; // passed all three: allowed
+    // Owner (Dec 3, 2:19 PM CT): "the red market should not stop buys if confidence is high". The old down-market block
+    // (coin up against the market + more buyers than sellers + 75+) is replaced: the weak market is already taken out of
+    // confidence (fewer market points plus a penalty), and the coin needs confidence 70+ after that, like a down day.
+    const C = confidence(price, info), known = S.market && !S.market.unknown;
+    if (C.score < 70) return (known ? `Market is down (${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up). ` : 'No fresh market reading (counted as weak). ') + `Confidence ${C.score}/100 after the market penalty, needs 70+`;
+    S.downMarket = true;
   }
   if (cfg.buyNowId && S.buyNowDone !== cfg.buyNowId) { S.buyAt = price * 1.01; S.buyNow = true; return null; } // owner asked for a one-time buy now
   // Owner (Dec 2): bounce buy on every coin. Buys when either the bounce rule or the coin's own rule says yes.
@@ -1434,7 +1435,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03f'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03g'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1788,11 +1789,8 @@ async function maybeAdd(p, px, info, C, T) {
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
   if (S.exitPending) return;
   if (live && buyPause()) return; // owner's buy pause also stops adds
-  // Dec 3 review fix: adds follow the same down-market rule as buys (coin rising against the market, more buyers than sellers)
-  if (marketDown()) {
-    const mine = own1h(px.coin), bar = Math.max(0, S.market && !S.market.unknown ? S.market.med1h : 0) + 2, b = info?.buy1h ?? info?.buy5m, sl = info?.sell1h ?? info?.sell5m;
-    if (mine == null || mine < bar || !(b > sl)) return;
-  }
+  // Owner (Dec 3, 2:19 PM CT): adds follow buys, so a red market no longer blocks an add by itself; it lowers the
+  // confidence the add already needs (75+ and rising since the buy).
   const cash = await T.balanceUsd(px.sol);
   const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
