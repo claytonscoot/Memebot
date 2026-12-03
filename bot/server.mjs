@@ -191,6 +191,7 @@ const JQ = {q: [], active: 0, lastAt: 0, backoffUntil: 0, backoffMs: 0, seq: 0, 
   stats: {since: Date.now(), byPrio: {}, limited: 0, timeouts: 0, errors: 0}};
 const jqMaxWait = p => p <= 3 ? 20e3 : p <= 5 ? 30e3 : p <= 7 ? 15e3 : 60e3;
 function jupQueued(path, {method = 'GET', body = null, prio = 8, maxWaitMs, label = ''} = {}) {
+  { const k = prio + ' ' + (label || path.split('?')[0].slice(0, 22)); (JQ.stats.byLabel ||= {})[k] = (JQ.stats.byLabel[k] || 0) + 1; }
   return new Promise((resolve, reject) => {
     JQ.q.push({path, method, body, prio, label, at: Date.now(), until: Date.now() + (maxWaitMs || jqMaxWait(prio)), tries: 0, resolve, reject, seq: JQ.seq++});
     jqPump();
@@ -623,7 +624,10 @@ function handle(req, res) {
   if (u.pathname === '/jupq') { // bot threads' Jupiter calls (MB-48 queue)
     const path = u.searchParams.get('path') || '', prio = Math.max(1, Math.min(9, +u.searchParams.get('p') || 8));
     if (!/^\/(swap\/v1\/(quote|swap)|ultra\/v1\/balances\/|tokens\/v2\/|price\/v3)/.test(path)) { res.writeHead(400); return res.end('{}'); }
-    const go = body => jupQueued(path, {method: req.method, body: body || null, prio, label: u.searchParams.get('l') || ''})
+    // Dec 3 4 PM CT: a bot gives up on its request after 15 s and asks again on its next step, but the queue kept the
+    // old copy for up to 60 s and still sent it: dead requests piled up (90 waiting) and kept Jupiter refusing us.
+    // Now a bot's request expires after 13 s, before the bot stops waiting for it.
+    const go = body => jupQueued(path, {method: req.method, body: body || null, prio, maxWaitMs: 13000, label: (u.searchParams.get('l') || '') + 'bot ' + path.split('?')[0].slice(0, 22)})
       .then(r => { res.writeHead(r.status, {'content-type': 'application/json', 'x-queue-wait-ms': String(r.waitedMs)}); res.end(r.text); })
       .catch(e => { res.writeHead(e.status || 502, {'content-type': 'application/json'}); res.end(JSON.stringify({error: e.message})); });
     if (req.method === 'POST') { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => go(b)); return; }
