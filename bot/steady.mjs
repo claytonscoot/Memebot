@@ -130,8 +130,15 @@ async function setupLive() {
   const solBalFresh = async () => { balVal = (await conn.getBalance(kp.publicKey)) / 1e9; balAt = now(); return balVal; };
   const solBal = solBalFresh;
   const solBalCached = async () => now() - balAt < 15e3 ? balVal : solBalFresh();
+  // Dec 3: with ~25 bots sharing the public Solana connection this call got "429 too many requests", which blocked whole
+  // bots ("Couldn't read the bot wallet") and could slow a sell. Now it retries with backoff and switches connections.
   const tokBal = async () => {
-    const r = await connIdx.getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk});
+    let r, err;
+    for (let i = 0; i < 8 && !r; i++) {
+      try { r = await (i % 2 ? conn : connIdx).getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk}); }
+      catch (e) { err = e; await sleep(400 * (i + 1) + Math.random() * 400); }
+    }
+    if (!r) throw err;
     let raw = 0n, dec = 6;
     for (const a of r.value) { const u = a.account.data.parsed.info.tokenAmount; raw += BigInt(u.amount); dec = u.decimals; }
     return {raw, dec, ui: Number(raw) / 10 ** dec};
@@ -790,8 +797,11 @@ async function walletCheck() {
   try {
     const t = await live.tokBal();
     if (t.ui > 0) log('The wallet holds some ' + cfg.coinName + ' with no trade recorded; it will be picked up and managed.');
-  } catch (e) { S.blocked = 'Couldn\'t read the bot wallet (' + e.message + '). Trying again in a minute.'; log(S.blocked); }
+  } catch (e) { log('Couldn\'t check the bot wallet for leftover coins (' + e.message.slice(0, 60) + '). Carrying on; the regular check picks them up.'); }
 }
+// Dec 3: a failed start-up wallet read no longer blocks the bot (it only looks for leftover coins, which the normal
+// 2-minute adopt check also does). Bots also start a few seconds apart so they don't all hit Solana at once.
+if (process.env.STATE_ROOT) await sleep(Math.random() * 20e3);
 await walletCheck();
 
 await seedHistory();
