@@ -599,9 +599,14 @@ function confidence(price, info) {
   const sup = S.levels?.support, nearSup = sup && price >= sup * 0.98 && price <= sup * 1.08;
   add(S.bounceBuy || nearSup || (S.pos?.bounce?.legs > 0), 15, S.pos?.bounce?.legs ? 'broke through resistance' : 'at support', 'not near support');
   add((info?.liq ?? 0) >= 100000, 10, 'liquidity $100K+', 'liquidity under $100K');
-  const d24 = price24hAgo();
-  add(d24 && price > d24, 10, 'up on the day', d24 ? 'down on the day' : 'no 24h reading');
-  return {score: n, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : '')};
+  const d24 = price24hAgo(), up24 = info?.ch24h != null ? info.ch24h > 0 : d24 ? price > d24 : null;
+  add(up24 === true, 10, 'up on the day', up24 === false ? 'down on the day' : 'no 24h reading');
+  // Owner (Dec 3): right after a losing sell on this coin, a "recent loss" penalty: -25 at the sell, fading to 0 over
+  // 30 minutes. Strong signals (a real V-bounce) can still outweigh it; weak ones can't.
+  const lossMin = S.lastLossAt && !S.pos ? (now() - S.lastLossAt) / 60e3 : 99;
+  if (lossMin < 30) { const pen = Math.round(25 * (1 - lossMin / 30)); n -= pen; no.push(`just lost on this coin (−${pen}, fades in ${Math.ceil(30 - lossMin)} min)`); }
+  n = Math.max(0, n);
+  return {score: n, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
 }
 // After a rug-warning sell (owner, Dec 3: "re-evaluate the position and adjust the limits", no long wait):
 // before buying the same coin again, liquidity has to have stopped draining, and the price has to be either clearly
@@ -758,7 +763,12 @@ function startReview(t, p, why) {
 function reviewGate(price) {
   const open = (S.reviews || []).filter(r => !r.done);
   const lvl = open.length ? Math.max(...open.map(r => r.exit)) : null;
-  return lvl && price < lvl ? 'Just lost on this coin: buys back only once it climbs above ' + mcOrPx(lvl) + ' where it sold (full review in progress)' : null;
+  if (lvl && price < lvl) return 'Just lost on this coin: buys back only once it climbs above ' + mcOrPx(lvl) + ' where it sold (full review in progress)';
+  if (S.lastLossAt && now() - S.lastLossAt < 30 * 60e3) { // the fading penalty only matters if confidence gates the buy
+    const C = confidence(price, info), bar = Math.max(60, S.tune?.minConf || 0);
+    if (C.score < bar) return `Just lost on this coin: confidence ${C.score} after the recent-loss penalty, needs ${bar}+ (a strong bounce can still clear it)`;
+  }
+  return null;
 }
 function updateReviews(price) {
   for (const r of S.reviews || []) {
