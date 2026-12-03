@@ -681,7 +681,7 @@ async function step() {
     }
     return;
   }
-  if (live && !S.pos && now() - (S.adoptAt || 0) > 2 * 60e3) {
+  if (live && !S.pos && now() - (S.adoptAt || 0) > (process.env.STATE_ROOT ? 10 : 2) * 60e3) { // every 10 min on the server: ~25 bots share one Solana connection
     S.adoptAt = now();
     try {
       const t = await live.tokBal(), val = t.ui * px.coin;

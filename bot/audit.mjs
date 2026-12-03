@@ -50,11 +50,15 @@ const deposits = txs.filter(x => x.kind === 'deposit');
 for (const d of deposits) if (!d.solPrice) d.solPrice = await solPriceAt(d.at);
 const nowPrice = await solPriceAt(Date.now() - 120e3);
 const bal = (await rpc('getBalance', [W])).value / 1e9;
-const accts = [];
-for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
-  const r = await rpc('getTokenAccountsByOwner', [W, {programId: prog}, {encoding: 'jsonParsed'}]);
-  for (const a of r.value) { const i = a.account.data.parsed.info; accts.push({acct: a.pubkey, mint: i.mint, ui: Number(i.tokenAmount.uiAmount || 0), lamports: a.account.lamports / 1e9}); }
-}
+let accts = [];
+// The coin-account lookup is the call the free Solana servers refuse most (403/429). If it fails, keep the last list
+// so the rest of the panel still refreshes.
+try {
+  for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+    const r = await rpc('getTokenAccountsByOwner', [W, {programId: prog}, {encoding: 'jsonParsed'}]);
+    for (const a of r.value) { const i = a.account.data.parsed.info; accts.push({acct: a.pubkey, mint: i.mint, ui: Number(i.tokenAmount.uiAmount || 0), lamports: a.account.lamports / 1e9}); }
+  }
+} catch (e) { console.error('coin accounts: kept the last list (' + e.message.slice(0, 80) + ')'); accts = (prev?.accounts || []).map(a => ({...a})); }
 const mints = accts.filter(a => a.ui > 0).map(a => a.mint);
 let px = {};
 if (mints.length) { try { px = await (await fetch('https://lite-api.jup.ag/price/v3?ids=' + mints.join(','))).json(); } catch (e) {} }
