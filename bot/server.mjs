@@ -521,7 +521,14 @@ async function closeEmptyAccounts() {
           const ix = new TransactionInstruction({programId: new PublicKey(prog), data: Buffer.from([9]), keys: [
             {pubkey: a.pubkey, isSigner: false, isWritable: true}, {pubkey: kp.publicKey, isSigner: false, isWritable: true}, {pubkey: kp.publicKey, isSigner: true, isWritable: false}]});
           const {blockhash} = await send.getLatestBlockhash();
-          const tx = new Transaction({feePayer: kp.publicKey, recentBlockhash: blockhash}).add(ix); tx.sign(kp);
+          const tx = new Transaction({feePayer: kp.publicKey, recentBlockhash: blockhash}).add(ix);
+          // Review (Dec 3): same pre-sign rules as trades. One instruction only: close-account on a token program, for an
+          // account holding zero coins, refund going to the bot wallet itself, and only while this copy holds the lock.
+          const me = kp.publicKey.toBase58(), only = tx.instructions.length === 1 ? tx.instructions[0] : null;
+          const okIx = only && only.programId.toBase58() === prog && only.data.length === 1 && only.data[0] === 9 && only.keys[1].pubkey.toBase58() === me && only.keys[2].pubkey.toBase58() === me;
+          if (!okIx || i.tokenAmount.amount !== '0' || tx.feePayer.toBase58() !== me) { say('Empty-account close refused by the pre-sign check'); continue; }
+          if (!kv || (await kv.get('lock')) !== ME) { say('Empty-account close skipped: this copy does not hold the trading lock'); return; }
+          tx.sign(kp);
           const sig = await send.sendRawTransaction(tx.serialize());
           for (let k = 0; k < 15; k++) { await new Promise(r => setTimeout(r, 2000)); const st = (await send.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st?.confirmationStatus) { if (!st.err) { n++; sol += a.account.lamports / 1e9; } break; } }
         } catch (e) { say('Could not close empty account for ' + i.mint.slice(0, 6) + ': ' + e.message.slice(0, 120)); }
