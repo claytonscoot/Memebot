@@ -642,6 +642,7 @@ function canBuy(price, info) {
   if (info.ch24h == null) return 'No 24h reading yet from Jupiter';
   if (info.ch24h < -1) return 'Daily trend down (' + info.ch24h.toFixed(1) + '% today). Needs up or flat on the day';
   if (info.ch1h == null || !(info.ch1h > 0)) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour). Needs up on the hour';
+  if (S.tune?.minConf) { const C = confidence(price, info); if (C.score < S.tune.minConf) return 'Tuned for this coin: needs confidence ' + S.tune.minConf + '+ (now ' + C.score + '), from its loss reviews'; }
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
     // plus the coin's current safety numbers. After a red flag it pauses 2 min, then buys if everything is clean again.
@@ -780,6 +781,24 @@ function finishReview(r) {
   S.suggestion = wider.length >= 2 && wider.length > right ? `Over ${done.length} losses, a wider stop (about −${Math.max(...wider)}%) would have won ${wider.length} of them. Suggest trying that for ${cfg.coinName} (needs your OK).`
     : right >= 2 && right >= done.length / 2 ? `Over ${done.length} losses, selling was right ${right} times (the coin kept falling). Current stop looks right for ${cfg.coinName}.`
     : done.length >= 3 && S.reviewStats.betterEntry >= 2 ? `${cfg.coinName} often comes back only to break-even after a loss: buying lower (a deeper pullback) would help.` : null;
+  // Owner (Dec 3): use each review to tune THIS coin's settings for its next buy. Clear, bounded fixes apply on their
+  // own (stop never wider than -10%, first sale never under +10%, confidence bar never over 75). Anything bigger is
+  // written as a suggestion for the owner.
+  const T = S.tune || (S.tune = {notes: []}), ask = [];
+  const note = m => { T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: ' + m); T.notes = T.notes.slice(0, 8); log('Tuned ' + cfg.coinName + ': ' + m); };
+  if (fix?.stopPct) {
+    if (fix.stopPct <= 10) { if (!T.stopPct || fix.stopPct > T.stopPct) { T.stopPct = fix.stopPct; note(`stop set to −${fix.stopPct}% (a −${fix.stopPct}% stop would have held and won)`); } }
+    else ask.push(`a −${fix.stopPct}% stop (past the −10% limit)`);
+  }
+  const upIn = pc(r.highIn);
+  if (upIn >= 10 && upIn < (T.tp1 ?? 15)) { const tp = Math.max(10, Math.floor(upIn) - 1); T.tp1 = tp; note(`first sale moved to +${tp}% (it reached +${upIn.toFixed(0)}% and then turned into a loss)`); }
+  if (!fix?.stopPct && c.conf != null && c.conf < 75) {
+    const m = Math.min(75, Math.max(T.minConf || 0, c.conf + 10));
+    if (m > (T.minConf || 0)) { T.minConf = m; note(`needs confidence ${m}+ to buy (this loss was bought at ${c.conf})`); }
+  }
+  if (fix?.rebuy) ask.push('buying again after a bounce');
+  T.asks = [...new Set([...ask, ...(T.asks || [])])].slice(0, 3);
+  if (T.asks.length) S.suggestion = (S.suggestion ? S.suggestion + ' ' : '') + 'Bigger change to consider (needs your OK): ' + T.asks.join(', ') + '.';
   log('Loss review: ' + r.text);
 }
 function exitReason(p, price, prev, info) {
@@ -804,8 +823,12 @@ function exitReason(p, price, prev, info) {
     p.rules = 2; p.peak = price; // count highs from the switch on, so an old high can't trigger an instant break-even sell
     const sup = p.bounce ? p.bounce.sup : levelsAt(p.entry)?.sup?.v;
     const supStop = sup && sup < p.entry ? sup * 0.97 : 0;
-    p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
-    log('New exit plan: stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%), a third at +15%, then a 12% trailing stop.');
+    const T = S.tune || {};
+    // per-coin tuning from loss reviews (owner, Dec 3): a tuned stop replaces the support stop, never past -10%
+    p.stopFloor = T.stopPct ? Math.max(p.entry * (1 - Math.min(10, T.stopPct) / 100), p.minStop || 0)
+      : Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
+    if (T.stopPct && p.stopFloor >= price) p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
+    log('New exit plan: stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%), a third at +' + (S.tune?.tp1 ?? 15) + '%, then a 12% trailing stop.' + (S.tune && (S.tune.stopPct || S.tune.tp1) ? ' (tuned for this coin)' : ''));
   }
   if (p.rules === 2) {
     if (p.bounce && price >= p.bounce.res * 1.03) { // broke through resistance: lift the stop under it, aim for the next line
@@ -816,7 +839,8 @@ function exitReason(p, price, prev, info) {
     if (p.peak >= p.entry * 1.08) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005);
     if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005, p.peak * 0.88);
     if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
-    if (!p.half && ch >= 15 && bigEnough) return ['Took a third off at +15%', false, 1 / 3];
+    const tp1 = S.tune?.tp1 ?? 15;
+    if (!p.half && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3];
     return null;
   }
   // Only for trades the bot pyramided into (owner, Dec 3: "case by case", keep each bot's own selling rules): sell a
