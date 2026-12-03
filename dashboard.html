@@ -95,6 +95,37 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 .flag.hot{background:var(--acc);border-color:var(--acc);color:#fff}
 .flag.ok{color:var(--up);border-color:currentColor}.flag.bad{color:var(--dn);border-color:currentColor}
 .test-tag{background:var(--mute)}
+.hero{padding-top:18px}
+.tiny{font-size:13px;color:var(--mute);display:flex;gap:8px;align-items:center}
+.delta{font-size:17px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+.delta .sub{font-weight:400;color:var(--mute);font-size:14px}
+.minis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
+.minis div{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:8px 10px}
+.minis span{display:block;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.minis i{font-style:normal}
+.minis b{font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:480px){.minis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+h2.sec{font-size:18px;margin:26px 0 8px;display:flex;gap:8px;align-items:baseline}
+.list{background:var(--panel);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
+.list:empty{display:none}
+details.row{border-bottom:1px solid var(--rule)}
+details.row:last-child{border-bottom:0}
+details.fold{margin-top:26px;background:var(--panel);border:1px solid var(--rule);border-radius:12px}
+details.row>summary{font-weight:400;list-style:none;display:grid;grid-template-columns:minmax(0,1fr) auto 22px;gap:10px;align-items:center;padding:12px 12px 12px 14px;min-height:60px;cursor:pointer}
+details.row>summary::-webkit-details-marker{display:none}
+.row .l b{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .l .sub,.row .r .sub{display:block;font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .r{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-variant-numeric:tabular-nums}
+.row .r b{font-size:16px;white-space:nowrap}
+.pct{display:inline-block;min-width:4.6em;text-align:center;font-weight:700;font-size:14px;padding:3px 8px;border-radius:6px;color:#fff;white-space:nowrap}
+.pct.up{background:#0a9d4a;color:#fff}.pct.dn{background:#d8382c;color:#fff}.pct.flat{background:var(--rule);color:var(--ink)}
+.chev{width:22px;height:22px;fill:none;stroke:var(--mute);stroke-width:2;transition:transform .15s}
+details[open]>summary .chev{transform:rotate(180deg)}
+.more{padding:0 14px 14px;border-top:1px dashed var(--rule)}
+.more .kv{margin-top:8px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--up);margin-right:6px;vertical-align:middle}
+.dot.off{background:var(--mute)}
+
 </style>
 </head>
 <body>
@@ -105,35 +136,33 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
   <a href="#tests" id="tabTests" role="tab" aria-selected="false">Tests &amp; Screener</a>
 </nav>
 <div class="view" id="realView">
-<p class="note"><span class="tag">REAL MONEY</span> Only real trades from the bot wallet are shown here.</p>
-<section class="panel" style="margin-top:20px">
-  <div class="readout"><div class="big" id="wallet">–</div><div class="chg" id="pnl"></div></div>
-  <div class="figs">
-    <div><span>Closed trades P&amp;L (after costs)</span><b id="livePnl">–</b></div>
-    <div><span>Open trades right now (<b id="nOpen" style="display:inline;font-size:inherit;color:inherit">–</b>)</span><b id="openPnl">–</b></div>
-    <div><span>Real trades closed</span><b id="nClosed">–</b></div>
+<section class="hero">
+  <div class="tiny"><span class="tag">REAL MONEY</span> Bot wallet total</div>
+  <div class="big" id="wallet">–</div>
+  <div class="delta" id="allTime">&nbsp;</div>
+  <div class="chg" id="pnl"></div>
+  <div class="minis">
+    <div><span>Closed trades</span><b id="livePnl">–</b></div>
+    <div><span>Open now (<i id="nOpen">–</i>)</span><b id="openPnl">–</b></div>
+    <div><span>Trades</span><b id="nClosed">–</b></div>
     <div><span>Win rate</span><b id="wr">–</b></div>
   </div>
-  <p class="note">Progress toward winning back $375</p>
   <div class="bar"><i id="prog" style="width:0"></i></div>
-  <p class="note" id="progT"></p>
-  <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits (see "Where the money went").</p>
-  <p class="note mono">Bot wallet: <span id="addr">–</span></p>
-  <div class="controls"><button class="go" id="refreshBtn">Refresh</button></div>
+  <p class="note" id="progT" style="margin-top:6px"></p>
 </section>
-<section class="panel" style="margin-top:20px">
-  <h2>Where the money went</h2>
-  <div class="scroll"><table><tbody id="money"></tbody></table></div>
-  <p class="note" id="moneyNote">Loading the wallet history…</p>
-</section>
-<h2 style="margin-top:24px">Real-money bots</h2>
-<div class="bots" id="bots"></div>
-<section class="panel" style="margin-top:20px">
-  <h2>All trades</h2>
-  <div class="scroll"><table><thead><tr><th>When</th><th>Coin</th><th>Bought → sold (MC)</th><th>P&amp;L</th><th>Why</th></tr></thead><tbody id="trades"></tbody></table></div>
-  <div class="empty" id="tradesE">No trades yet.</div>
-</section>
-<p class="note">Updates about every minute. The bots check prices every 15 seconds. Money amounts include swap fees, slippage and Solana network fees.</p>
+<h2 class="sec">Open trades</h2>
+<div class="list" id="positions"></div>
+<h2 class="sec">Bots watching <span class="sub" id="nWatch"></span></h2>
+<div class="list" id="bots"></div>
+<h2 class="sec">History</h2>
+<div class="list" id="trades"></div>
+<div class="empty" id="tradesE">No trades yet.</div>
+<details class="row fold"><summary><div class="l"><b>Where the money went</b><span class="sub">Deposits, SOL price, fees, trades</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+  <div class="more"><div class="scroll"><table><tbody id="money"></tbody></table></div><p class="note" id="moneyNote">Loading the wallet history…</p>
+  <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits.</p></div></details>
+<p class="note mono">Bot wallet: <span id="addr">–</span></p>
+<div class="controls"><button class="go" id="refreshBtn">Refresh</button></div>
+<p class="note">Updates about every minute. Tap any row to see its details.</p>
 </div>
 <div class="view" id="testView" hidden>
 <p class="note"><span class="tag test-tag">PRACTICE ONLY</span> Nothing on this tab uses real money.</p>

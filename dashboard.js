@@ -87,48 +87,84 @@ async function load() {
   $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
   // owner (Dec 3): current trades at the top
   const liveSorted = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.pos?.at || 0) - (a.S.pos?.at || 0));
-  $('bots').innerHTML = liveSorted.map(card).join('') || '<div class="empty">No real-money bots running.</div>';
+  // Owner (Dec 3): Robinhood-style. One compact row per trade/bot with the % move; tap the row for every detail.
+  const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
+  $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
+  const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
+  $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
+  $('bots').innerHTML = idle.map(botRow).join('') || '<div class="empty" style="padding:14px">No real-money bots running.</div>';
   $('testBots').innerHTML = bots.filter(b => b.S.mode !== 'live').map(card).join('') || '<div class="empty">No practice bots.</div>';
   const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
-  const open = live.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost).sort((a, b) => b.S.pos.at - a.S.pos.at).map(b => {
-    const p = b.S.pos, v = p.value ?? p.cost, sup = supplyOf(b.S);
-    return `<tr style="background:rgba(127,127,127,.10)"><td><b>OPEN</b> · ${esc(when(p.at))}</td><td><b>${esc(b.name)}</b></td><td>${sup ? kmc(p.entry * sup) + ' → now ' + kmc((b.S.price || p.entry) * sup) : '–'}</td><td class="${v>=p.cost?'up':'dn'}">${sgn(v - p.cost)}</td><td class="n">Holding ${usd(p.cost)}${p.added ? ' (added once)' : ''}</td></tr>`;
-  }).join('');
-  $('trades').innerHTML = open + all.map(t => `<tr><td>${esc(when(t.at))}</td><td>${esc(t.coin)}</td><td>${t.sup && t.entry ? kmc(t.entry * t.sup) + ' → ' + kmc(t.exit * t.sup) : '–'}</td><td class="${t.pnl>=0?'up':'dn'}">${sgn(t.pnl)}</td><td class="n">${esc(t.why)}</td></tr>`).join('');
-  $('tradesE').hidden = all.length > 0 || !!open;
+  $('trades').innerHTML = all.map(tradeRow).join('');
+  $('tradesE').hidden = all.length > 0;
+}
+// ---------- Robinhood-style rows ----------
+const OPEN = new Set(JSON.parse((() => { try { return localStorage.getItem('openRows') || '[]'; } catch (e) { return '[]'; } })()));
+document.addEventListener('toggle', e => {
+  const d = e.target; if (!d.dataset || !d.dataset.k) return;
+  d.open ? OPEN.add(d.dataset.k) : OPEN.delete(d.dataset.k);
+  try { localStorage.setItem('openRows', JSON.stringify([...OPEN].slice(-40))); } catch (e) {}
+}, true);
+const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>';
+const pctPill = v => !Number.isFinite(v) ? '<span class="pct flat">–</span>' : `<span class="pct ${v > 0.05 ? 'up' : v < -0.05 ? 'dn' : 'flat'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
+const mcOnly = (S, v) => { const s = supplyOf(S); return v && s ? kmc(v * s) + ' MC' : v ? px(v) : '–'; };
+const short = (t, n = 60) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const row = (k, l, r, more) => `<details class="row" data-k="${esc(k)}"${OPEN.has(k) ? ' open' : ''}><summary><div class="l">${l}</div><div class="r">${r}</div>${CHEV}</summary><div class="more">${more}</div></details>`;
+function posRow(b) {
+  const S = b.S, p = S.pos, v = p.value ?? p.cost, ch = (v / p.cost - 1) * 100;
+  return row('pos-' + b.key + '-' + p.at, `<b>${esc(b.name)}</b><span class="sub">${mcOnly(S, S.price)} · bought ${esc(ago(p.at))}</span>`,
+    `<b>${usd(v)}</b>${pctPill(ch)}`, cardBody(b));
+}
+function botRow(b) {
+  const S = b.S, ch = S.info?.ch24h;
+  const c = Number.isFinite(S.confidence) ? 'confidence ' + S.confidence : '';
+  return row('bot-' + b.key, `<b><span class="dot${Date.now() - (S.updated || 0) > 10 * 60e3 ? ' off' : ''}"></span>${esc(b.name)}</b><span class="sub">${mcOnly(S, S.price)}${c ? ' · ' + c : ''} · ${esc(short(S.waiting, 48))}</span>`,
+    `${pctPill(ch)}<span class="sub">24h</span>`, cardBody(b));
+}
+function tradeRow(t) {
+  const ch = t.cost ? t.pnl / t.cost * 100 : NaN;
+  const mcs = t.sup && t.entry ? kmc(t.entry * t.sup) + ' → ' + kmc(t.exit * t.sup) + ' MC' : '';
+  const more = `<div class="kv"><div><span>Sold</span>${esc(when(t.at))}</div><div><span>Put in</span>${usd(t.cost)}</div><div><span>Got back</span>${usd(t.out)}</div><div><span>Result</span><b class="${t.pnl >= 0 ? 'up' : 'dn'}">${sgn(t.pnl)}</b></div>${mcs ? `<div><span>Bought → sold</span>${mcs}</div>` : ''}${t.high && t.sup ? `<div><span>Highest while held</span>${kmc(t.high * t.sup)} MC</div>` : ''}${t.held ? `<div><span>Held</span>${Math.round(t.held / 60e3)} min</div>` : ''}</div><div class="now"><b>Why it sold:</b> ${esc(t.why)}</div>${t.sig ? `<div class="now"><a href="https://solscan.io/tx/${esc(t.sig)}" target="_blank" rel="noopener">See it on Solscan</a></div>` : ''}`;
+  return row('t-' + t.at + '-' + t.coin, `<b>${esc(t.coin)}</b><span class="sub">${esc(when(t.at))} · ${esc(short(t.why, 40))}</span>`,
+    `<b class="${t.pnl >= 0 ? 'up' : 'dn'}">${sgn(t.pnl)}</b>${pctPill(ch)}`, more);
 }
 // Plain-English "when it buys / sells" note for each dip bot
 function plain(b, S) {
   const c = S.cfg || {};
+  if (S.mode === 'live') return `<div class="now"><b>When it buys:</b> only when the coin is up (or flat) on the day and up on the hour, is at least 1 day old, the rug check is clean, and its own rule says yes. In a falling market it also needs more buyers than sellers and confidence 75+.<br><b>When it sells:</b> stop just under support, never more than −10%. Once up 8%, the stop moves to break-even. Sells a third at +15%, then the rest follows 12% under its highest price. Sells right away on rug warning signs.</div>`;
   if (c.pullbackPct) return `<div class="now"><b>When it buys:</b> ${esc(`On a small pullback: ${c.pullbackPct}-${c.maxPullbackPct ?? 35}% under its high of the last hour, once it bounces ${c.bouncePct ?? 2}% off the low` + (c.rugGuard ? ', and only if the rug check is clean.' : '.'))}<br><b>When it sells:</b> ${esc(`Sells half at +${c.partialTpPct}%. The rest rides with a stop at break-even that follows ${c.runTrailPct ?? 15}% under the highest price. Before that, the stop is −${c.stopLossPct}%. Sells right away on rug warning signs.`)}</div>`;
   if (!c.dipFromHighPct) return '';
   const buy = `Buys when the price drops ${c.dipFromHighPct}% under its highest price of the last 24 hours` + (c.requireUptrend1h ? ' and the 1-hour chart is turning back up' : '') + (c.require24hUp ? ', only while it is higher than 24 hours ago' : '') + (c.rugGuard ? ', and only if the rug check is clean' : '') + '.' + (S.buyAt ? ` Right now that is about ${S.buyAt && supplyOf(S) ? kmc(S.buyAt * supplyOf(S)) + ' market cap (' + px(S.buyAt) + ')' : px(S.buyAt)}.` : '');
   const sell = `Sells at +${c.takeProfitPct}% profit${c.tpAtSwingHigh ? ' (or sooner at the last 1-hour high, if that comes first)' : ''}, or cuts the loss at −${c.stopLossPct}%.` + (c.rugGuard ? ' Sells right away on rug warning signs (liquidity pulled, dev selling, big sell-off).' : '') + (c.rearmPct ? ` After a stop it waits for a ${c.rearmPct}% bounce before buying again.` : '');
   return `<div class="now"><b>When it buys:</b> ${esc(buy)}<br><b>When it sells:</b> ${esc(sell)}</div>`;
 }
-function card(b) {
+function card(b) { return `<section class="panel bot">${cardBody(b, true)}</section>`; }
+function cardBody(b, withTitle) {
     const S = b.S, c = S.cfg || {}, p = S.pos, isLive = S.mode === 'live';
     let posHtml = '<div class="now">No open position.</div>';
     if (b.key === 'scalper') posHtml = '<div class="now">' + (S.pos?.length || 0) + ' open practice positions.</div>';
     else if (p) {
       const v = p.value ?? p.cost, trailing = c.trailStartPct && p.peak / p.entry - 1 >= c.trailStartPct / 100, stop = trailing ? p.peak * (1 - c.trailPct / 100) : c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = p.tp ? p.tp : c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
       posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Sells at (take profit)</span>${mc(S, tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${mc(S, stop)}</div></div>`;
-      if (p.bounce) posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at (bounce)</span>${mc(S, p.entry)}</div><div><span>Next resistance${p.bounce.reached ? ' (reached, giving it room)' : ''}</span>${mc(S, p.bounce.res)}</div><div><span>Stop${p.bounce.legs ? ' (moved up)' : ' (under support)'}</span>${mc(S, p.bounce.stop)}</div></div>`;
+      if (p.rules === 2) {
+        const third = !p.half ? p.entry * 1.15 : null, be = p.stopFloor >= p.entry;
+        posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Highest so far</span>${mc(S, p.peak)}</div>${third ? `<div><span>Sells a third at (+15%)</span>${mc(S, third)}</div>` : `<div><span>Third already sold</span>rest rides</div>`}<div><span>${p.half ? 'Trailing stop (12% under high)' : be ? 'Stop (break-even)' : 'Stop'}</span>${mc(S, p.stopFloor)}</div></div>`;
+      } else if (p.bounce) posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at (bounce)</span>${mc(S, p.entry)}</div><div><span>Next resistance${p.bounce.reached ? ' (reached, giving it room)' : ''}</span>${mc(S, p.bounce.res)}</div><div><span>Stop${p.bounce.legs ? ' (moved up)' : ' (under support)'}</span>${mc(S, p.bounce.stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
     // Dec 3: real-money buys are a share of the whole balance set by confidence, not a fixed dollar amount
     const SIZE = () => isLive ? '10-25% of balance by confidence' : usd(c.buySize,0) + ' a buy';
     const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.pullbackPct ? `Buys ${c.pullbackPct}%+ pullbacks · half off at +${c.partialTpPct}% · runner rides · stop −${c.stopLossPct}% · ${SIZE(b)}` : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${SIZE(b)}` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
-    return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
+    return `${withTitle ? `<h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>` : ''}
       <div class="note" style="margin:0">${esc(rule)}</div>
-      ${plain(b, S)}${b.test ? '<div class="now">Why it was added: ' + esc(b.test) + '</div>' : ''}
+      ${p ? posHtml : ''}${plain(b, S)}${b.test ? '<div class="now">Why it was added: ' + esc(b.test) + '</div>' : ''}
       <div class="kv"><div><span>Now</span>${mc(S, S.price)}</div><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
       ${S.levels && (S.levels.support || S.levels.resistance) ? `<div class="kv"><div><span>Support (1h/daily/weekly)</span>${mc(S, S.levels.support)}</div><div><span>Resistance</span>${mc(S, S.levels.resistance)}</div><div><span>Next resistance</span>${mc(S, S.levels.next)}</div></div>` : ''}
       ${Number.isFinite(S.confidence) ? `<div class="now">Confidence: <b class="${S.confidence>=75?'up':S.confidence<50?'dn':''}">${S.confidence}/100 ${S.confidence>=75?'(high: buys 25% of balance, can add to a winner)':S.confidence>=50?'(medium: buys 15%)':'(low: buys 10%)'}</b><br><span class="note" style="margin:0">${esc(S.confWhy || '')}</span></div>` : ''}
       ${p && p.added ? `<div class="now">Added to this trade once (high confidence). Stop is at break-even: ${mc(S, p.minStop)}</div>` : ''}
-      ${posHtml}
+      ${p ? '' : posHtml}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
-      <div class="now"><a href="${b.page}">Details</a></div></section>`;
+      ${b.page && b.page !== '#' ? `<div class="now"><a href="${b.page}">Full page</a></div>` : ''}`;
   }
 
 // ---- Screener (Tests tab). Read-only list from the scanner job. ----
@@ -185,6 +221,7 @@ function showProgress() {
   // was SOL only and showed "Down $53". Use this page's own total (SOL cash + every open trade) against the deposits.
   if (deposited != null && lastWallet != null) walletNet = lastWallet - deposited;
   const net = walletNet ?? lastLivePnl; if (net == null) return;
+  if (deposited && lastWallet != null) { const d = lastWallet - deposited; $('allTime').innerHTML = `<span class="${d >= 0 ? 'up' : 'dn'}">${sgn(d)} (${d >= 0 ? '+' : ''}${(d / deposited * 100).toFixed(1)}%)</span> <span class="sub">since you deposited ${usd(deposited)}</span>`; }
   const prog = Math.max(0, Math.min(1, net / GOAL));
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
   $('progT').textContent = net >= 0
