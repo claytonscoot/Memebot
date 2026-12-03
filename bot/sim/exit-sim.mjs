@@ -4,9 +4,8 @@
 // execution delay are charged; candle highs are never used as fill prices; when a stop and a target are both inside
 // one candle the stop is assumed to come first (and the candle is counted as ambiguous).
 import fs from 'node:fs';
-const [IN = 'candles.json', OUT = 'sim-out'] = process.argv.slice(2);
-fs.mkdirSync(OUT, {recursive: true});
-const data = JSON.parse(fs.readFileSync(IN, 'utf8'));
+const MAIN = import.meta.url === `file://${process.argv[1]}`;
+const [IN = 'candles.json', OUT = 'sim-out'] = MAIN ? process.argv.slice(2) : [];
 const BAR = 5 * 60e3, SIZE = 10, FEE_SIDE = 0.0035, NET_FEE = 0.02, MAX_OBS = 48 * 12; // 48 h observation window
 const SCEN = {favorable: {slip: 0.003, stopSlip: 0.005, delay: false}, typical: {slip: 0.008, stopSlip: 0.015, delay: false}, stressed: {slip: 0.015, stopSlip: 0.03, delay: true}};
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -111,7 +110,13 @@ function stats(rs) {
     givebackPct: +(avg(done, 'mfe') - (avg(done, 'pnl') || 0) / SIZE * 100).toFixed(2), avgHoldMin: Math.round(avg(done, 'holdMin') || 0), costs: +done.reduce((s, r) => s + r.costs, 0).toFixed(2),
     ambiguousCandles: done.reduce((s, r) => s + r.amb, 0), stopOuts: done.filter(r => /stop loss/.test(r.why)).length, missedBig: done.filter(r => r.mfe >= 20 && r.pnl / SIZE * 100 < 5).length};
 }
+export {M, J, SCEN, simulate, stats, features, sma, hourBars, med, clamp, SIZE};
+export function setSeed(v) { seed = v; }
+export function rand() { return rnd(); }
 // ---- run ----
+if (MAIN) {
+fs.mkdirSync(OUT, {recursive: true});
+const data = JSON.parse(fs.readFileSync(IN, 'utf8'));
 const coins = data.coins.filter(c => c.bars.length >= 400);
 const res = {at: new Date().toISOString(), candlesFrom: new Date(data.at).toISOString(), coins: coins.length, barMin: 5, size: SIZE, feeSide: FEE_SIDE, netFee: NET_FEE, scenarios: SCEN, results: {}};
 const rows = [];
@@ -144,4 +149,5 @@ for (const kind of Object.keys(res.results)) {
   console.log(`\n== ${kind} entries: ${res.results[kind].entries} on ${res.results[kind].coinsWithEntries} coins (typical | stressed net) ==`);
   for (const [name, per] of Object.entries(res.results[kind].methods)) { const t = per.typical, s = per.stressed;
     console.log(name.padEnd(52), 'n', String(t.complete).padStart(3), 'net', String(t.net).padStart(7), 'win%', String(t.winRate).padStart(5), 'PF', String(t.profitFactor).padStart(5), 'avgW', t.avgWin, 'avgL', t.avgLoss, 'give', t.givebackPct, '| stressed', s.net, '| halves', per.firstHalf.net, per.secondHalf.net); }
+}
 }

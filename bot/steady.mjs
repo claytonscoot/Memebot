@@ -99,7 +99,11 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
   async info() {
     // On the server, one shared feed serves every coin's info (Dec 3: per-bot calls kept getting "too many requests")
     let r = process.env.INFO_FEED ? await getJSON(process.env.INFO_FEED + '?ids=' + MINT).catch(() => []) : [];
-    if (!Array.isArray(r) || !r.length) r = await jup('/tokens/v2/search?query=' + MINT, 8);
+    // Dec 3 3:45 PM CT: when the shared feed had no answer yet, every bot asked Jupiter itself on every step
+    // (~70 requests a minute), which kept Jupiter refusing ALL requests, sells included. Now a bot asks Jupiter
+    // itself at most once every 10 minutes, and only if the shared feed has nothing for its coin.
+    if ((!Array.isArray(r) || !r.length) && (!process.env.INFO_FEED || now() - (globalThis.__infoOwnAt || 0) > 10 * 60e3)) { globalThis.__infoOwnAt = now(); r = await jup('/tokens/v2/search?query=' + MINT, 8); }
+    else if ((!Array.isArray(r) || !r.length) && process.env.INFO_FEED) throw new Error('shared coin-info feed has no fresh data yet (keeping the last reading)');
     const t = (Array.isArray(r) ? r : []).find(x => (x.id || x.address) === MINT); // exact contract match only
     if (!t) return null;
     const mc = num(t.mcap ?? t.fdv), up = num(t.usdPrice);
