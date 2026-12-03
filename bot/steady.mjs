@@ -182,7 +182,11 @@ async function setupLive() {
     }
   };
   const solBal = solBalFresh;
-  const solBalCached = async () => now() - balAt < 15e3 ? balVal : solBalFresh();
+  // Shared wallet copy from the server (read once every 30 s for all bots). Used for routine checks only.
+  let feedAt = 0, feedVal = null;
+  const feed = async () => { if (!process.env.WALLET_FEED) return null; if (now() - feedAt < 5e3) return feedVal; feedAt = now(); try { const j = await getJSON(process.env.WALLET_FEED); feedVal = j?.at && now() - j.at < 75e3 ? j : null; } catch (e) { feedVal = null; } return feedVal; };
+  const solBalCached = async () => { if (now() - balAt < 15e3) return balVal; { const f = await feed(); if (f && f.at > balAt && f.at > (S.lastTradeAt || 0) + 15e3) { balVal = f.lamports / 1e9; balAt = f.at; return balVal; } } return solBalFresh(); };
+  const tokFromFeed = async () => { const f = await feed(); if (!f || f.at < (S.lastTradeAt || 0) + 15e3) return null; /* never trust a copy taken before this bot's last trade settled */ const t = f.tokens?.[MINT]; return t ? {raw: BigInt(t.raw), dec: t.dec, ui: t.ui} : {raw: 0n, dec: info?.decimals ?? cfg.decimals ?? 6, ui: 0}; };
   // Dec 3: with ~25 bots sharing the public Solana connection this call got "429 too many requests", which blocked whole
   // bots ("Couldn't read the bot wallet") and could slow a sell. Now it retries with backoff and switches connections.
   // Dec 3: read the coin balance straight from the wallet's own coin accounts (one per token program). That is an
@@ -282,7 +286,7 @@ async function setupLive() {
     // a restart, and nothing else is sent for this coin until that outcome is known.
     S.pendingTx = {sig, kind: swapKind, why: swapWhy, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight, sentAt: now()};
     save();
-    T.sent = now(); T.stage = 'send';
+    T.sent = now(); T.stage = 'send'; S.lastTradeAt = now();
     // The SAME signed transaction goes to Helius and the public server (same signature, so it can only land once).
     // If both refuse it, it stays "pending" and is resolved by its signature and blockhash expiry, never re-sent as a
     // new transaction while it might still land (review: no duplicates when switching providers).
@@ -437,6 +441,7 @@ async function setupLive() {
       return Number(q?.outAmount) > 0 ? {ok: true, why: 'balance ' + t.ui + ', quote OK'} : {ok: false, why: 'no sell quote'};
     },
     // Dec 3: the coin balance from Jupiter (a different service than the busy Solana servers). null if unknown.
+    tokFromFeed,
     async jupBal() {
       const j = await getJSON(JUP + '/ultra/v1/balances/' + kp.publicKey.toBase58());
       const b = j?.[MINT], dec = info?.decimals ?? cfg.decimals ?? 6;
@@ -446,6 +451,9 @@ async function setupLive() {
     },
     // Whole wallet value: all SOL plus every token it holds, priced by Jupiter. One snapshot, so it never double counts.
     async walletTotal(solPrice) {
+      const f = await feed();
+      if (f) { const held = {}; for (const [m, t] of Object.entries(f.tokens || {})) if (t.ui > 0) held[m] = t.ui; let usdTotal = f.lamports / 1e9 * solPrice; const mints = Object.keys(held);
+        if (mints.length) { const j = await getJSON(JUP + '/price/v3?ids=' + mints.join(',')); for (const m of mints) usdTotal += held[m] * (num(j?.[m]?.usdPrice) || 0); } return usdTotal; }
       let usdTotal = (await conn.getBalance(kp.publicKey)) / 1e9 * solPrice;
       const held = {};
       for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
@@ -1306,7 +1314,7 @@ async function step() {
     try {
       // Dec 3 review fix: a busy Solana server used to make this fail silently, so leftovers were never picked up.
       // Now Jupiter's balance read is the backup, failures are logged, and it retries in 2 min instead of 10.
-      let t = null; try { t = await live.tokBal(); } catch (e) { t = await live.jupBal(); }
+      let t = await live.tokFromFeed(); if (!t) { try { t = await live.tokBal(); } catch (e) { t = await live.jupBal(); } }
       if (!t) throw new Error('no balance reading from Solana or Jupiter');
       const val = t.ui * px.coin;
       if (val >= 0.5) {
@@ -1458,7 +1466,7 @@ async function walletCheck() {
   walletCheckAt = now(); S.blocked = null;
   if (!live || S.pos) return;
   try {
-    const t = await live.tokBal();
+    const t = (await live.tokFromFeed()) || await live.tokBal();
     if (t.ui > 0) log('The wallet holds some ' + cfg.coinName + ' with no trade recorded; it will be picked up and managed.');
   } catch (e) { log('Couldn\'t check the bot wallet for leftover coins (' + e.message.slice(0, 60) + '). Carrying on; the regular check picks them up.'); }
 }

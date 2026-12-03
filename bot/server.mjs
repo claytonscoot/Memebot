@@ -232,7 +232,7 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, GH_TOKEN: '', KV_URL: '',
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
     LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
@@ -313,11 +313,37 @@ async function walletSnap() {
   } catch (e) { if (now() - (walletSnapSaid || 0) > 5 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
 }
 let walletSnapSaid = 0;
+// ---- shared wallet feed (Dec 3): ~30 bots each reading the wallet made 54% of public Solana calls fail with "too
+// many requests". Now the server reads it ONCE every 30 s (SOL + every coin account) and the bots use that copy for
+// routine checks. Fresh reads still happen right before each buy and sell. Uses Helius while within the free budget. ----
+let walletFeed = null, feedFailSaid = 0;
+async function readWalletFeed() {
+  if (!started) return;
+  const {Connection, PublicKey} = await import('@solana/web3.js');
+  const H = JSON.parse((() => { try { return fs.readFileSync(`${branchDir('audit-data')}/helius.json`, 'utf8'); } catch (e) { return '{}'; } })());
+  const useH = process.env.HELIUS_URL && (H.total || 0) < 800000 && now() > heliusOffUntil;
+  const urls = [useH ? process.env.HELIUS_URL : null, process.env.RPC_URL, 'https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'].filter(Boolean);
+  for (const url of [...new Set(urls)]) {
+    const isH = url === process.env.HELIUS_URL;
+    try {
+      const c = new Connection(url, {commitment: 'confirmed', disableRetryOnRateLimit: true}), owner = new PublicKey(BOT_WALLET), tokens = {};
+      const lamports = await c.getBalance(owner); if (isH) serverHelius++;
+      for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+        const r = await c.getParsedTokenAccountsByOwner(owner, {programId: new PublicKey(prog)}); if (isH) serverHelius++;
+        for (const a of r.value) { const i = a.account.data.parsed.info, t = tokens[i.mint] ||= {raw: '0', ui: 0, dec: i.tokenAmount.decimals}; t.raw = (BigInt(t.raw) + BigInt(i.tokenAmount.amount)).toString(); t.ui += Number(i.tokenAmount.uiAmount || 0); }
+      }
+      walletFeed = {at: now(), via: isH ? 'Helius' : 'public', lamports, tokens};
+      return;
+    } catch (e) { if (isH && /429/.test(e.message)) heliusOffUntil = now() + 60e3; if (now() - feedFailSaid > 10 * 60e3) { feedFailSaid = now(); say('Shared wallet reading failed on ' + (isH ? 'Helius' : 'a public server') + ': ' + e.message.slice(0, 80)); } }
+  }
+}
+let serverHelius = 0, heliusOffUntil = 0;
 // Helius free-plan usage (Dec 3): add up every bot's count for this month; bots stop using Helius at 800,000.
 setInterval(() => {
   if (!started || !process.env.HELIUS_URL) return;
   const month = new Date().toISOString().slice(0, 7); let total = 0;
   for (const v of Object.values(stateFiles())) if (v?.helius?.month === month) total += v.helius.n || 0;
+  { const sf = `${branchDir('audit-data')}/helius-server.json`; let sv = {}; try { sv = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (e) {} if (sv.month !== month) sv = {month, n: 0}; sv.n += serverHelius; serverHelius = 0; fs.writeFileSync(sf, JSON.stringify(sv)); total += sv.n; }
   let prev = {}; const f = `${branchDir('audit-data')}/helius.json`; try { prev = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
   // a bot's count can drop when its thread restarts before saving; never let the month total go backwards
   if (prev.month === month) total = Math.max(total, prev.total || 0);
@@ -445,6 +471,7 @@ function handle(req, res) {
     const c = setPause('you pressed Pause on the dashboard', 'owner');
     res.writeHead(200, hdr); return res.end(JSON.stringify(c));
   }
+  if (u.pathname === '/wallet-feed') { res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(walletFeed || {})); }
   if (u.pathname === '/info') {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
@@ -624,6 +651,7 @@ setInterval(pushAll, 60e3);
 setInterval(() => started && !exitBusy() && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);
 setTimeout(walletSnap, 20e3); setInterval(walletSnap, 2 * 60e3);
+setTimeout(readWalletFeed, 5e3); setInterval(() => { if (!exitBusy() || !walletFeed || now() - walletFeed.at > 60e3) readWalletFeed().catch(() => {}); }, 30e3);
 setTimeout(tradeHistory, 25e3); setInterval(tradeHistory, 60e3);
 setInterval(() => !exitBusy() && bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
 process.on('SIGTERM', () => {
