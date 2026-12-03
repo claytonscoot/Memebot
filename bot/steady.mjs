@@ -173,6 +173,25 @@ async function setupLive() {
     for (const a of r.value) { const u = a.account.data.parsed.info.tokenAmount; raw += BigInt(u.amount); dec = u.decimals; }
     return {raw, dec, ui: Number(raw) / 10 ** dec};
   };
+  // Dec 3 (owner: "make sure that doesn't happen again"): read what THIS swap moved straight from its own transaction:
+  // the wallet's SOL change (fees included) and its coin change. Other bots trading the same wallet at the same moment
+  // can't skew it, unlike before/after balance readings. Returns null if the transaction can't be read.
+  async function txAmounts(sig) {
+    for (let i = 0; i < 8; i++) {
+      try {
+        const tx = await (i % 2 ? connIdx : conn).getTransaction(sig, {maxSupportedTransactionVersion: 0, commitment: 'confirmed'});
+        if (tx?.meta) {
+          const keys = tx.transaction.message.staticAccountKeys || tx.transaction.message.accountKeys || [];
+          const wi = keys.findIndex(k => (k.toBase58 ? k.toBase58() : String(k)) === addr);
+          if (wi < 0) return null;
+          const sum = arr => (arr || []).filter(b => b.owner === addr && b.mint === MINT).reduce((t, b) => t + Number(b.uiTokenAmount.uiAmount || 0), 0);
+          return {sol: (tx.meta.postBalances[wi] - tx.meta.preBalances[wi]) / 1e9, tok: sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances)};
+        }
+      } catch (e) {}
+      await sleep(800 * (i + 1));
+    }
+    return null;
+  }
   async function swap(inputMint, outputMint, amountRaw, check, slipPct = cfg.maxSlippagePct) {
     const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`);
     check(q); // throws if the price is too far off what we expect
@@ -234,16 +253,20 @@ async function setupLive() {
         const t = await tokBal(); if (tok0 && t.ui > tok0.ui) { log('Buy landed even though confirmation timed out: recording it'); return e.unconfirmed; }
         throw e;
       });
-      let sol1 = null, tok1 = null;
-      try { sol1 = await solBalFresh(); } catch (e) {}
-      try { if (tok0) tok1 = await tokBal(); } catch (e) {}
-      const qty = tok0 && tok1 ? tok1.ui - tok0.ui : quotedQty;
-      // Another bot can buy or sell in the same seconds, so the wallet's SOL change is only trusted when it's close to the
-      // amount this bot actually swapped; otherwise use the swapped amount plus fees.
-      const diff = sol1 != null ? (sol0 - sol1) * solPrice : null;
-      const cost = diff != null && diff >= spendUsd * 0.95 && diff <= spendUsd * 1.1 + 0.1 ? diff : spendUsd + 0.02;
-      if (!(tok0 && tok1)) log('Couldn\'t re-read the coin balance after the buy (busy Solana server): recorded the quoted amount');
-      if (qty <= 0) throw new Error('Swap confirmed but no JIMMY arrived. Check ' + sig);
+      balAt = 0; // other bots must re-read SOL after this trade
+      let cost = null, qty = null, how = 'from the transaction';
+      const tx = await txAmounts(sig);
+      if (tx && tx.sol < 0 && tx.tok > 0) { cost = -tx.sol * solPrice; qty = tx.tok; }
+      else { cost = spendUsd + 0.02; qty = quotedQty; how = 'from the quote (transaction not readable yet)'; }
+      // Sanity guard: the recorded buy must match what this bot swapped. If the cost is 20%+ off the intended size or the
+      // entry is 20%+ off the quoted price, use the swap's own numbers so a bad reading can never trigger a stop.
+      const quotedEntry = quotedQty ? spendUsd / quotedQty : null;
+      if (Math.abs(cost / spendUsd - 1) > 0.2 || (quotedEntry && Math.abs((cost / qty) / quotedEntry - 1) > 0.2)) {
+        log('Buy record looked wrong (' + usd(cost) + ' for ' + qty + ' coins, intended ' + usd(spendUsd) + '): using the swap amounts instead');
+        cost = spendUsd + 0.02; qty = quotedQty; how = 'from the quote (sanity check)';
+      }
+      if (!(qty > 0)) throw new Error('Swap confirmed but no coins arrived. Check ' + sig);
+      log('Buy recorded ' + how + ': ' + usd(cost) + ' for ' + qty.toPrecision(6) + ' ' + cfg.coinName);
       return {cost, qty, entry: cost / qty, sig};
     },
     async sell(pos, price, info, urgent, solPrice, frac = 1) {
@@ -271,9 +294,10 @@ async function setupLive() {
         const t = await tokBal(); if (t.raw < tok.raw) { log('Sell landed even though confirmation timed out: recording it'); return e.unconfirmed; }
         throw e;
       });
-      let sol1 = null; try { sol1 = await solBalFresh(); } catch (e) {}
-      const gotSol = sol0 != null && sol1 != null ? (sol1 - sol0) * solPrice : null;
-      const out = gotSol != null && quoted != null && Math.abs(gotSol - quoted) > Math.max(0.5, quoted * 0.15) ? quoted : (gotSol ?? quoted ?? 0); // another bot's trade in the same seconds can skew the SOL change
+      balAt = 0;
+      const tx = await txAmounts(sig);
+      let out = tx && tx.sol > 0 ? tx.sol * solPrice : (quoted ?? 0); // straight from this swap's own transaction
+      if (quoted && Math.abs(out / quoted - 1) > 0.2) { log('Sell record looked wrong (' + usd(out) + ' vs quoted ' + usd(quoted) + '): using the quote'); out = quoted; }
       return {out, sig};
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
