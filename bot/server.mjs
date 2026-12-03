@@ -295,7 +295,7 @@ async function walletSnap() {
     // Jupiter's balance read first; if it's busy ("too many requests"), read the same balances straight from Solana.
     let b = null, why = '';
     try { const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)}); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
-    if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { const f = botReading(); if (f) { lossStop(f.total); fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(f)); throw new Error(why + '; Solana ' + e.message + ' (used the bots\' own readings: $' + f.total.toFixed(2) + ')'); } throw new Error(why + '; Solana ' + e.message); });
+    if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { const f = botReading(); if (f) { lossStop(f.total, 'bots\' own readings'); fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(f)); throw new Error(why + '; Solana ' + e.message + ' (used the bots\' own readings: $' + f.total.toFixed(2) + ')'); } throw new Error(why + '; Solana ' + e.message); });
     const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
     const ids = [SOL, ...held.map(([m]) => m)], px = {};
     for (let i = 0; i < ids.length; i += 50) { try { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); } catch (e) {} }
@@ -321,7 +321,16 @@ setInterval(() => {
   let prev = {}; const f = `${branchDir('audit-data')}/helius.json`; try { prev = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
   // a bot's count can drop when its thread restarts before saving; never let the month total go backwards
   if (prev.month === month) total = Math.max(total, prev.total || 0);
-  fs.writeFileSync(f, JSON.stringify({at: now(), month, total, cap: 800000, freeLimit: 1000000}));
+  // today's calls by provider and method, errors, rate limits and average response time (all bots together)
+  const day = new Date().toISOString().slice(0, 10), agg = {};
+  for (const v of Object.values(stateFiles())) { const R = v?.rpcStats; if (!R || R.day !== day) continue;
+    for (const [prov, P] of Object.entries(R)) { if (prov === 'day') continue; const A = agg[prov] ||= {calls: 0, errors: 0, limited: 0, ms: 0, methods: {}};
+      A.calls += P.calls; A.errors += P.errors; A.limited += P.limited; A.ms += P.ms; for (const [m, n] of Object.entries(P.methods || {})) A.methods[m] = (A.methods[m] || 0) + n; } }
+  for (const A of Object.values(agg)) A.avgMs = A.calls ? Math.round(A.ms / A.calls) : null;
+  const dom = new Date().getUTCDate(), dim = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 0)).getUTCDate();
+  const fails = {}; for (const v of Object.values(stateFiles())) for (const [k, n] of Object.entries(v?.failStages || {})) fails[k] = (fails[k] || 0) + n;
+  fs.writeFileSync(f, JSON.stringify({at: now(), month, total, cap: 800000, freeLimit: 1000000, estimated: true, note: 'Counted by the bots (estimate). Helius does not report free-plan credits to the app; the Helius dashboard shows the provider-confirmed number.',
+    projectedMonth: Math.round(total + (agg.helius?.calls || 0) / Math.max(1, (now() - Date.parse(day + 'T00:00:00Z')) / 3.6e6) * 24 * (dim - dom)), today: agg, sellFailStages: fails}));
 }, 60e3);
 // Review (Dec 3): when both balance services refuse, the 60% loss stop still needs a total. Use the bots' own newest
 // SOL reading (each bot reads it before buying) plus what every open trade is worth now. Marked as such.
@@ -365,15 +374,20 @@ function setPause(why, by) {
   const n = {paused: true, why, by, at: now()};
   fs.writeFileSync(ctlFile(), JSON.stringify(n)); say('BUYING PAUSED: ' + why); return n;
 }
-function lossStop(total) {
+function lossStop(total, src) {
   if (!(total > 0)) return;
   const f = `${branchDir('audit-data')}/equity.json`;
   let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
-  h.push([now(), +total.toFixed(2)]); h = h.filter(([t]) => t >= now() - 24 * 3.6e6);
+  h.push([now(), +total.toFixed(2)]); h = h.filter(([t]) => t >= now() - 7 * 864e5); // keep a week of readings (survives restarts via memory)
   fs.writeFileSync(f, JSON.stringify(h));
-  const hi = Math.max(...h.map(x => x[1])), last2 = h.slice(-2);
+  const ctl = readCtl(), from = Math.max(now() - 24 * 3.6e6, ctl.resumedAt || 0), day = h.filter(([t]) => t >= from);
+  const hi = Math.max(...day.map(x => x[1])), last2 = day.slice(-2);
   // two readings in a row at or under 40% of the day's high (one odd reading can't trigger it)
-  if (last2.length === 2 && last2.every(x => x[1] <= hi * 0.4)) setPause(`the wallet fell 60%+ in a day ($${hi.toFixed(2)} high, $${total.toFixed(2)} now). Automatic stop`, 'loss stop');
+  const tripped = last2.length === 2 && last2.every(x => x[1] <= hi * 0.4);
+  // Status for the dashboard (review, Dec 3). A buy breaker only stops NEW buys; it does not protect open trades.
+  try { fs.writeFileSync(`${branchDir('audit-data')}/breaker.json`, JSON.stringify({at: now(), current: total, reference: hi, referenceFrom: from, declinePct: hi > 0 ? (1 - total / hi) * 100 : 0, thresholdPct: 60,
+    source: src || 'whole-wallet reading', status: ctl.paused ? 'buys paused' : tripped ? 'tripping' : 'armed', reason: ctl.paused ? ctl.why : null, readingsToday: day.length})); } catch (e) {}
+  if (tripped) setPause(`the wallet fell 60%+ in a day ($${hi.toFixed(2)} high, $${total.toFixed(2)} now). Automatic stop`, 'loss stop');
 }
 function checkResume() {
   const c = readCtl(); if (!c.paused) return;
@@ -381,7 +395,7 @@ function checkResume() {
   const at = Date.parse(r.resumeAt);
   if (at > c.at && at <= now() + 5 * 60e3) {
     fs.writeFileSync(ctlFile(), JSON.stringify({paused: false, resumedAt: now(), note: r.note || 'resumed by the owner', lastPause: c}));
-    try { fs.unlinkSync(`${branchDir('audit-data')}/equity.json`); } catch (e) {} // start the 60% day count fresh
+    // the 60% day count starts fresh from the resume, but the wallet history itself is kept (review, Dec 3)
     say('Buying RESUMED by the owner: ' + (r.note || ''));
   }
 }
