@@ -140,11 +140,12 @@ async function setupLive() {
     let raw = 0n, dec = null;
     for (const a of atas) {
       for (let i = 0; ; i++) {
-        try { const v = (await conn.getTokenAccountBalance(a)).value; raw += BigInt(v.amount); dec = v.decimals; break; }
+        // Dec 3: alternate between the two connections so one busy server ("too many requests") can't stall a sell
+        try { const v = (await (i % 2 ? connIdx : conn).getTokenAccountBalance(a)).value; raw += BigInt(v.amount); dec = v.decimals; break; }
         catch (e) {
           if (/could not find account|Invalid param: could not find|not found/i.test(e.message)) break; // no account = 0
-          if (i >= 4) throw e;
-          await sleep(400 * (i + 1) + Math.random() * 400);
+          if (i >= 7) throw e;
+          await sleep(500 * (i + 1) + Math.random() * 500);
         }
       }
     }
@@ -155,7 +156,7 @@ async function setupLive() {
     try { const t = await tokBalAta(); if (t.raw > 0n || !expectSome) return t; } catch (e) {} // zero while holding: double-check the slow way
     let r, err;
     for (let i = 0; i < 8 && !r; i++) {
-      try { r = await (i % 2 ? conn : connIdx).getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk}); }
+      try { r = await connIdx.getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk}); } // publicnode refuses this call (403), so only the index connection
       catch (e) { err = e; await sleep(400 * (i + 1) + Math.random() * 400); }
     }
     if (!r) throw err;
