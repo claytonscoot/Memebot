@@ -1700,8 +1700,12 @@ async function step() {
       const val = t.ui * px.coin;
       if (val >= 0.5) {
         // Cost basis: what was really paid (from the chain) when we know it; otherwise today's value, marked as such.
-        const known = ADOPT_COST[MINT];
-        const cost = known ? Math.min(1, t.ui / known.qty) * known.sol * known.solPrice : val;
+        let known = ADOPT_COST[MINT];
+        // MB-54 (Dec 3): the server keeps every buy the moment it fills; a buy of this coin in the last 3 days gives the
+        // real cost (in proportion if part of it was already sold).
+        if (!known && process.env.FILL_FEED) { try { const fl = await getJSON(process.env.FILL_FEED + '?mint=' + MINT); const b = (Array.isArray(fl) ? fl : []).filter(f => f.kind === 'buy' && f.qty > 0 && f.usd > 0 && now() - f.at < 72 * 3.6e6).pop();
+          if (b) known = {qty: b.qty, usd: b.usd, why: 'from its buy at ' + new Date(b.at).toISOString().slice(11, 16) + ' UTC (' + (b.sig || 'no sig').slice(0, 8) + '…), saved by the server'}; } catch (e) {} }
+        const cost = known ? Math.min(1, t.ui / known.qty) * (known.usd ?? known.sol * known.solPrice) : val;
         // Stops and targets count from the price when it was found (a stop measured from the old buy would sell at once).
         // Review B (MB-39): without a real buy cost the cost is UNKNOWN. Its result is shown as "cost unknown", never counted as profit or loss.
         S.pos = {cost, qty: t.ui, entry: px.coin, peak: px.coin, last: px.coin, at: now(), sig: null, adopted: true, costUnknown: !known, costSource: known ? known.why : 'unknown (value when found, used only for sizing)', rulesVersion: RULES_VERSION};
@@ -1766,6 +1770,7 @@ async function step() {
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
     S.pos.exec = execRecord('buy', px.coin, r.cost, r.qty, r);
+    if (process.env.FILL_FEED) fetch(process.env.FILL_FEED, {method: 'POST', body: JSON.stringify({mint: MINT, kind: 'buy', qty: r.qty, usd: r.cost, sig: r.sig || null, at: now()}), signal: AbortSignal.timeout(5000)}).catch(() => {}); // MB-54
     if (S.bounceBuy) {
       S.pos.bounce = {sup: S.bounceBuy.sup, res: S.bounceBuy.res, stop: S.bounceBuy.stop, legs: 0};
       log('Bounce buy: ' + S.bounceBuy.why);

@@ -399,7 +399,8 @@ infoLoop();
 // ---- bots ----
 const bots = new Map(); // id -> {proc, cfgText, coin}
 const restarting = new Set();
-const stopping = new Map(); // id -> promise: a bot's old thread must be fully stopped before a new one starts (review A)
+const stopping = new Map();
+const fills = {}; // mint -> last 10 fills (MB-54) // id -> promise: a bot's old thread must be fully stopped before a new one starts (review A)
 function startBot(c) {
   const old = bots.get(c.id);
   if (old?.proc) { // never two copies of one bot (it double-bought Jellykit at 23:22): wait for the old thread to end
@@ -414,7 +415,7 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, CANDLE_FEED: `http://127.0.0.1:${PORT}/candles`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, CANDLE_FEED: `http://127.0.0.1:${PORT}/candles`, FILL_FEED: `http://127.0.0.1:${PORT}/fill`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
     LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
@@ -706,6 +707,17 @@ function handle(req, res) {
     res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(cfAnswer(mint)));
   }
   if (u.pathname === '/wallet-feed') { res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(walletFeed || {})); }
+  // MB-54 (Dec 3): every fill is saved to the memory store the moment it happens (not with the 5-s state save), so a
+  // trade adopted after a crash gets its REAL cost from its buy, not its value when found (QI: $7.18 vs $7.23).
+  if (u.pathname === '/fill') {
+    if (req.method === 'POST') { let b = ''; req.on('data', d => { b += d; }); req.on('end', async () => {
+      try { const f = JSON.parse(b); if (!f.mint) throw new Error('no mint'); const l = (fills[f.mint] ||= []); l.push({...f, savedAt: now()}); fills[f.mint] = l.slice(-10);
+        if (kv) await kv.set('fill:' + f.mint, JSON.stringify(fills[f.mint])); res.writeHead(200); res.end('{}'); } catch (e) { res.writeHead(400); res.end('{}'); } }); return; }
+    const m = u.searchParams.get('mint') || '';
+    (async () => { let l = fills[m]; if (!l && kv) { try { l = JSON.parse(await kv.get('fill:' + m) || '[]'); fills[m] = l; } catch (e) {} }
+      res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify(l || [])); })();
+    return;
+  }
   if (u.pathname === '/info') {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
