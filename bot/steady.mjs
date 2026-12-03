@@ -642,6 +642,7 @@ function canBuy(price, info) {
   if (info.ch24h == null) return 'No 24h reading yet from Jupiter';
   if (info.ch24h < -1) return 'Daily trend down (' + info.ch24h.toFixed(1) + '% today). Needs up or flat on the day';
   if (info.ch1h == null || !(info.ch1h > 0)) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour). Needs up on the hour';
+  { const g = reviewGate(price); if (g) return g; }
   if (S.tune?.minConf) { const C = confidence(price, info); if (C.score < S.tune.minConf) return 'Tuned for this coin: needs confidence ' + S.tune.minConf + '+ (now ' + C.score + '), from its loss reviews'; }
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
@@ -743,6 +744,21 @@ function startReview(t, p, why) {
   S.reviews.push({at: t.at, entry: p.entry, exit: t.exit, lowIn: p.low ?? t.exit, highIn: p.peak, kind, why, ctx: p.ctx || null,
     maxAfter: t.exit, minAfter: t.exit, maxAt: t.at, minBeforeMax: t.exit, done: false});
   t.review = 'Checking what ' + cfg.coinName + ' does over the next ' + REVIEW_H + ' hours to see if other settings would have won…';
+  // Quick lessons right at the sell (owner, Dec 3: "what if it buys it again after it lost?"). No timed block (owner's
+  // no-cooldown rule); instead a re-buy before the full review needs stronger proof:
+  //  - if the buy was made on weak signals, the confidence bar goes up now (the 4-hour review can relax it again)
+  //  - while the review is open, it only buys back once the price is back above where it sold (recovering, not sliding)
+  const T = S.tune || (S.tune = {notes: []}), c = p.ctx || {};
+  if (c.conf != null && c.conf < 75) {
+    const m = Math.min(75, Math.max(T.minConf || 0, c.conf + 10));
+    if (m > (T.minConf || 0)) { S.reviews[S.reviews.length - 1].prevMinConf = T.minConf || 0; T.minConf = m; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: right after the loss: needs confidence ' + m + '+ (bought at ' + c.conf + ')'); T.notes = T.notes.slice(0, 8); }
+  }
+  log('Quick loss review: a re-buy in the next ' + REVIEW_H + 'h needs the price back above ' + mcOrPx(t.exit) + (T.minConf ? ' and confidence ' + T.minConf + '+' : '') + '.');
+}
+function reviewGate(price) {
+  const open = (S.reviews || []).filter(r => !r.done);
+  const lvl = open.length ? Math.max(...open.map(r => r.exit)) : null;
+  return lvl && price < lvl ? 'Just lost on this coin: buys back only once it climbs above ' + mcOrPx(lvl) + ' where it sold (full review in progress)' : null;
 }
 function updateReviews(price) {
   for (const r of S.reviews || []) {
@@ -792,6 +808,7 @@ function finishReview(r) {
   }
   const upIn = pc(r.highIn);
   if (upIn >= 10 && upIn < (T.tp1 ?? 15)) { const tp = Math.max(10, Math.floor(upIn) - 1); T.tp1 = tp; note(`first sale moved to +${tp}% (it reached +${upIn.toFixed(0)}% and then turned into a loss)`); }
+  if (fix?.stopPct && r.prevMinConf != null && T.minConf > r.prevMinConf) { T.minConf = r.prevMinConf || undefined; note('confidence bar back to ' + (T.minConf || 'normal') + ' (the entry was fine; the stop was the problem)'); }
   if (!fix?.stopPct && c.conf != null && c.conf < 75) {
     const m = Math.min(75, Math.max(T.minConf || 0, c.conf + 10));
     if (m > (T.minConf || 0)) { T.minConf = m; note(`needs confidence ${m}+ to buy (this loss was bought at ${c.conf})`); }
