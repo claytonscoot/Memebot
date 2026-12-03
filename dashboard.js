@@ -59,14 +59,18 @@ async function load() {
   // shared wallet: newest SOL reading + every live open position
   // whole-wallet value measured in one go by whichever bot checked most recently (SOL + every coin held)
   const fresh = live.filter(b => b.S.walletTotalUsd != null).sort((a, b) => b.S.walletTotalAt - a.S.walletTotalAt)[0];
-  const wallet = fresh ? fresh.S.walletTotalUsd : null;
+  // Dec 3 fix: the whole-wallet reading needs a Solana lookup that often gets refused, and then it showed SOL only
+  // (about half the real value). Now: SOL cash (newest reading from any bot) + what every open trade is worth right now.
+  const solFresh = live.filter(b => Number.isFinite(b.S.walletUsd)).sort((a, b) => (b.S.updated || 0) - (a.S.updated || 0))[0];
+  const coinsUsd = live.reduce((a, b) => a + (b.S.pos && typeof b.S.pos === 'object' && b.S.pos.qty ? b.S.pos.qty * (b.S.price || b.S.pos.entry) : 0), 0);
+  const wallet = solFresh ? solFresh.S.walletUsd + coinsUsd : fresh ? fresh.S.walletTotalUsd : null;
   const hist = bots.filter(b => b.S.liveHistory).map(b => ({...b.S.liveHistory, name: b.name}));
   const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))));
   const livePnl = hist.reduce((a, h) => a + (h.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
   const newest = Math.max(0, ...live.map(b => b.S.updated || 0));
   $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
   $('wallet').textContent = wallet != null ? usd(wallet) : '–';
-  $('pnl').textContent = wallet != null ? 'in the bot wallet' : 'waiting for the first live reading';
+  $('pnl').textContent = wallet != null ? (solFresh ? usd(solFresh.S.walletUsd) + ' cash (SOL) + ' + usd(coinsUsd) + ' in ' + live.filter(b => b.S.pos && b.S.pos.qty).length + ' open trades' : 'in the bot wallet') : 'waiting for the first live reading';
   $('pnl').className = 'chg';
   $('livePnl').textContent = sgn(livePnl); $('livePnl').className = livePnl >= 0 ? 'up' : 'dn';
   $('nOpen').textContent = live.filter(b => b.S.pos).length;

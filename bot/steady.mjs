@@ -132,7 +132,27 @@ async function setupLive() {
   const solBalCached = async () => now() - balAt < 15e3 ? balVal : solBalFresh();
   // Dec 3: with ~25 bots sharing the public Solana connection this call got "429 too many requests", which blocked whole
   // bots ("Couldn't read the bot wallet") and could slow a sell. Now it retries with backoff and switches connections.
-  const tokBal = async () => {
+  // Dec 3: read the coin balance straight from the wallet's own coin accounts (one per token program). That is an
+  // ordinary lookup every free Solana server allows, unlike the "search all accounts" call that keeps getting refused.
+  const ATA_PROG = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
+  const atas = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'].map(p => PublicKey.findProgramAddressSync([kp.publicKey.toBuffer(), new PublicKey(p).toBuffer(), mintPk.toBuffer()], ATA_PROG)[0]);
+  const tokBalAta = async () => {
+    let raw = 0n, dec = null;
+    for (const a of atas) {
+      for (let i = 0; ; i++) {
+        try { const v = (await conn.getTokenAccountBalance(a)).value; raw += BigInt(v.amount); dec = v.decimals; break; }
+        catch (e) {
+          if (/could not find account|Invalid param: could not find|not found/i.test(e.message)) break; // no account = 0
+          if (i >= 4) throw e;
+          await sleep(400 * (i + 1) + Math.random() * 400);
+        }
+      }
+    }
+    if (dec == null) dec = cfg.decimals ?? 6;
+    return {raw, dec, ui: Number(raw) / 10 ** dec};
+  };
+  const tokBal = async (expectSome = false) => {
+    try { const t = await tokBalAta(); if (t.raw > 0n || !expectSome) return t; } catch (e) {} // zero while holding: double-check the slow way
     let r, err;
     for (let i = 0; i < 8 && !r; i++) {
       try { r = await (i % 2 ? conn : connIdx).getParsedTokenAccountsByOwner(kp.publicKey, {mint: mintPk}); }
@@ -205,7 +225,7 @@ async function setupLive() {
       return {cost, qty, entry: cost / qty, sig};
     },
     async sell(pos, price, info, urgent, solPrice, frac = 1) {
-      const sol0 = await solBal(), tok = await tokBal();
+      const sol0 = await solBal(), tok = await tokBal(pos.qty > 0);
       if (tok.raw === 0n) return {out: 0, note: 'no coins left in the wallet'};
       const amt = frac >= 1 ? tok.raw : tok.raw * BigInt(Math.round(frac * 1e6)) / 1000000n, amtUi = Number(amt) / 10 ** tok.dec;
       const sig = await swap(MINT, SOL, amt.toString(), q => {
@@ -230,7 +250,7 @@ async function setupLive() {
         try {
           const r = await connIdx.getParsedTokenAccountsByOwner(kp.publicKey, {programId: new PublicKey(prog)});
           for (const a of r.value) { const i = a.account.data.parsed.info; const ui = Number(i.tokenAmount.uiAmount || 0); if (ui > 0) held[i.mint] = (held[i.mint] || 0) + ui; }
-        } catch (e) {}
+        } catch (e) { throw new Error('coin accounts unreadable (' + e.message.slice(0, 40) + ')'); } // Dec 3: don't report SOL-only as the total
       }
       const mints = Object.keys(held);
       if (mints.length) {
@@ -607,9 +627,10 @@ function exitReason(p, price, prev, info) {
   const minGain = cfg.minProfitUsd ?? Math.max(1, p.cost * 0.1);
   const bigEnough = gainUsd >= minGain;
   if (p.minStop && price <= p.minStop) return ['Stop at break-even after adding to the trade', true];
-  // Take some profit on the way up (owner, Dec 3): sell a third at +50%, then the rest trails 20% under its high and
-  // never goes under break-even.
-  if (!cfg.partialTpPct) {
+  // Only for trades the bot pyramided into (owner, Dec 3: "case by case", keep each bot's own selling rules): sell a
+  // third at +50%, then the rest trails 20% under its high and never goes under break-even. Every other trade keeps
+  // its bot's normal exits (bounce/resistance hold, runner, take profit, stops).
+  if (p.adds && !cfg.partialTpPct) {
     if (!p.half && ch >= 50 && bigEnough) { return ['Took a third off at +50%', false, 1 / 3]; }
     if (p.half) { const trail = Math.max(p.entry * 1.005, p.peak * 0.8); if (price <= trail) return [price <= p.entry * 1.01 ? 'Runner stopped at break-even' : 'Runner trailing stop (locked in gain)']; }
   }
