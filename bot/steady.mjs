@@ -607,6 +607,12 @@ function exitReason(p, price, prev, info) {
   const minGain = cfg.minProfitUsd ?? Math.max(1, p.cost * 0.1);
   const bigEnough = gainUsd >= minGain;
   if (p.minStop && price <= p.minStop) return ['Stop at break-even after adding to the trade', true];
+  // Take some profit on the way up (owner, Dec 3): sell a third at +50%, then the rest trails 20% under its high and
+  // never goes under break-even.
+  if (!cfg.partialTpPct) {
+    if (!p.half && ch >= 50 && bigEnough) { return ['Took a third off at +50%', false, 1 / 3]; }
+    if (p.half) { const trail = Math.max(p.entry * 1.005, p.peak * 0.8); if (price <= trail) return [price <= p.entry * 1.01 ? 'Runner stopped at break-even' : 'Runner trailing stop (locked in gain)']; }
+  }
   if (p.bounce) return bounceExit(p, price, bigEnough);
   if (cfg.partialTpPct) { // sell part at a quick gain, then let the rest run with a stop that never goes under break-even
     if (!p.half && ch >= cfg.partialTpPct && bigEnough) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
@@ -740,32 +746,41 @@ async function step() {
   } catch (e) { log('Buy skipped: ' + e.message); }
 }
 
-// Owner (Dec 3): add to a trade only when confidence is high. Once per trade, only when it is already up 10%+, near its
-// 15-min high, rug check clean. Adds about half the original buy (max 12.5% of the balance), then the stop moves up to
-// break-even on the whole position, so the add can't turn a winner into a loser.
+// Pyramiding (owner approved, Dec 3). Only with high confidence (75+). Adds only into strength: the trade has to pull
+// back at least 3% from its high, hold above the break-even stop, then make a NEW high. Each add is half the one before
+// (first buy, then 1/2, then 1/4 of it: at most 2 adds). One coin never goes over 28% of the account. After every add
+// the stop moves up so the whole position is at break-even or better (and under the pullback low that just held).
+const PYR_MAX_ADDS = 2, PYR_CAP = 0.28;
+function trackPullback(p, price) {
+  p.hi = Math.max(p.hi || p.entry, price);
+  if (price <= p.hi * 0.97) { p.pb = true; p.pbLow = Math.min(p.pbLow ?? price, price); p.pbHi = p.pbHi ?? p.hi; }
+}
 async function maybeAdd(p, px, info, C, T) {
-  if (p.added || p.adopted || C.score < 75) return;
-  const gain = (px.coin / p.entry - 1) * 100;
-  if (gain < 10) return;
-  const h15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3).map(x => x[1]);
-  if (!h15.length || px.coin < Math.max(...h15) * 0.98) return;
+  trackPullback(p, px.coin);
+  if (p.adopted || (p.adds || 0) >= PYR_MAX_ADDS || C.score < 75) return;
+  if (!p.pb || px.coin <= p.pbHi) return;                                   // needs a pullback that held, then a new high
+  if (px.coin < p.entry * 1.05) return;                                      // and the trade clearly in profit
   if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
   const cash = await T.balanceUsd(px.sol);
   const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
   const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
-  const spend = Math.min(Math.max(p.cost * 0.5, 3), total * 0.125, bal);
-  if (spend < 3) return;
-  p.added = true; // one try per trade, even if the buy fails
+  const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
+  const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
+  const spend = Math.min(base / 2 ** n, room, bal);
+  const held = p.pbLow;
+  p.pb = false; p.pbLow = null; p.pbHi = null;                               // the next add needs a fresh pullback + new high
+  if (spend < 3) { log('Pyramid add skipped: size ' + usd(Math.max(0, spend)) + ' (cap is 28% of the account, $3 minimum)'); return; }
   try {
     const limit = px.coin * (1 + (BUY_SLIP() + 1.5) / 100);
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    p.baseCost = base; p.adds = n; p.added = true;
     p.cost += r.cost; p.qty += r.qty; p.entry = p.cost / p.qty;
-    p.minStop = p.entry * 1.005;
+    p.minStop = Math.max(p.minStop || 0, p.entry * 1.005, held && held * 0.98 > p.entry ? held * 0.98 : 0);
     if (p.bounce) p.bounce.stop = Math.max(p.bounce.stop, p.minStop);
     S.day.buys++;
-    log('ADDED to ' + cfg.coinName + ': ' + usd(r.cost) + ' more at ' + r.entry.toPrecision(4) + ' (up ' + gain.toFixed(1) + '%, confidence ' + C.score + '/100: ' + C.why + '). Average price now ' + p.entry.toPrecision(4) + '. Stop moved up to break-even.');
-  } catch (e) { log('Add skipped: ' + e.message); }
+    log('PYRAMID ADD ' + n + ' to ' + cfg.coinName + ': ' + usd(r.cost) + ' more at ' + mcOrPx(r.entry) + ' (pullback held at ' + mcOrPx(held) + ', then a new high; confidence ' + C.score + '/100). Average now ' + mcOrPx(p.entry) + ', position ' + usd(p.qty * px.coin) + '. Stop raised to ' + mcOrPx(p.minStop) + ' (break-even or better).');
+  } catch (e) { log('Pyramid add skipped: ' + e.message); }
 }
 
 async function equity() {
