@@ -216,7 +216,7 @@ function jqPump() {
       const text = await r.text();
       if (r.status === 429) {
         JQ.stats.limited++; st.limited++;
-        JQ.backoffMs = Math.min(15e3, JQ.backoffMs ? JQ.backoffMs * 2 : 1000); JQ.backoffUntil = Date.now() + JQ.backoffMs;
+        JQ.backoffMs = Math.min(5e3, JQ.backoffMs ? JQ.backoffMs * 2 : 1000); JQ.backoffUntil = Date.now() + JQ.backoffMs; // short: prices and sells can't wait long
         if (head.tries < (head.prio <= 3 ? 4 : 2) && Date.now() < head.until) { JQ.q.push(head); return; } // back in line, keeps its priority
       } else if (r.ok) { JQ.backoffMs = 0; }
       st.n++; if (r.ok) st.ok++; st.waitMsSum += waited; st.waitMsMax = Math.max(st.waitMsMax, waited); st.upMsSum += Date.now() - t1;
@@ -298,7 +298,7 @@ async function priceLoop() {
     try {
       const all = [SOL, ...mints], got = {};
       for (let i = 0; i < all.length; i += 50) {
-        const r = await jupFetch(`/price/v3?ids=${all.slice(i, i + 50).join(',')}`, 5, 'price feed');
+        const r = await jupFetch(`/price/v3?ids=${all.slice(i, i + 50).join(',')}`, 2, 'price feed');
         if (r.ok) Object.assign(got, await r.json());
       }
       // Dec 3: keep each coin's last price on its own clock. Jupiter sometimes leaves a coin out of one answer, and

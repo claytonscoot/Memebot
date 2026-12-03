@@ -2,7 +2,7 @@
 // The queue code is taken straight from server.mjs and run against a fake Jupiter: no network, no wallet.
 import fs from 'node:fs'; import path from 'node:path'; import {fileURLToPath} from 'node:url';
 const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'server.mjs'), 'utf8');
-const block = src.slice(src.indexOf('// ---- MB-48 (Dec 3'), src.indexOf('// ---- shared price feed ----')).replace(/^setInterval\(.*$/m, '');
+const block = src.slice(src.indexOf('// ---- MB-48 (Dec 3'), src.indexOf('// ---- Shared candle feed (Dec 3')).replace(/^setInterval\(.*$/m, '');
 const results = []; const ok = (c, m) => { if (!c) throw new Error(m); };
 async function scenario(name, plain, fakeFetch, fn) {
   const make = new Function('fetch', 'JUP', 'fs', 'branchDir', 'process', 'AbortSignal', block + '\nreturn {jupQueued, JQ};');
