@@ -18,6 +18,8 @@ jobs:
           for f in jupiter-queue candle-feed wallet history breaker helius equity control; do curl -s -m 20 "$S/state/audit-data/$f.json" > out/$f.json; done
           for i in 1 2 3 4; do curl -s -m 30 "$S/state-all" > out/state-all.json; grep -q switching out/state-all.json || break; sleep 40; done
           curl -s -m 20 "$S/" > out/health.json
+          for sig in 2QF2AtQArZZLEpKbiA7e3Apc863t5PNcg4YwDge7f6v5kxrJXQBYRffduANZYRQdxYG5cauxAg5EchnRpNKYoh6h c85H4fQ6tUCspbwWkSdpQc3WXaGaxTGtJHmSw9bEuuFtt5apQ7Ne5umY8UjD6BG4CvzGcwf9H98E4PvaKqzbToK 2HWWPT14Bnj7fXsBaap8Pb8FWpfFa8cj3juNYf4sGMbuJfAoVSuvJNkNueahZFZovb1xJm9K4VRkmimQD35FLKS; do curl -s -m 30 https://api.mainnet-beta.solana.com -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getTransaction\",\"params\":[\"$sig\",{\"encoding\":\"jsonParsed\",\"maxSupportedTransactionVersion\":0}]}" > out/tx-${sig:0:8}.json; sleep 3; done
+          curl -s -m 20 "https://lite-api.jup.ag/price/v3?ids=So11111111111111111111111111111111111111112" > out/solprice.json
           ls -la out > out/ls.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/* . && git add .
