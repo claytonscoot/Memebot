@@ -690,6 +690,9 @@ function tradeHistory() {
     if (v.mode === 'live') for (const t of v.closed) trades.push({...t, coin, file: k});
     if (v.liveHistory?.closed) for (const t of v.liveHistory.closed) trades.push({...t, coin, file: k});
   }
+  // MB-54: costs rebuilt from on-chain transactions for trades whose cost was lost in a crash (bot/cost-corrections.json)
+  let fix = {}; try { fix = JSON.parse(fs.readFileSync(new URL('./cost-corrections.json', import.meta.url), 'utf8')); } catch (e) {}
+  for (const t of trades) { const c = t.sig && fix[t.sig]; if (c) Object.assign(t, {cost: c.cost, pnl: c.pnl, costUnknown: false, costSource: c.costSource, corrected: true}); }
   trades.sort((a, b) => b.at - a.at);
   const pnl = trades.reduce((a, t) => a + (t.pnl || 0), 0);
   // Review G/H (Dec 3): whole positions (first buy + adds + every partial sell = one trade), newest first
