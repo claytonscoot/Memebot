@@ -15,7 +15,9 @@ jobs:
           set +e; { echo "== wallet"; curl -s -m 20 "$S/state/audit-data/wallet.json" | jq -c '{age:((now*1000-.at)/1000|floor), sol, solUsd, coinsUsd, total, coins:[(.coins//[])[]|{name,usd,managed}], unmanaged}'
             echo "== history"; curl -s -m 20 "$S/state/audit-data/history.json" | jq -c '{age:((now*1000-.at)/1000|floor), n, wins, pnl, coins:([(.trades//[])[].coin]|group_by(.)|map({(.[0]):length})|add)}'
             echo "== audit deposits"; curl -s -m 20 "$S/state/audit-data/audit.json" | jq -c '{age:((now*1000-.at)/1000|floor), deposits:[(.deposits//[])[]|{dSol,solPrice}], dep:([(.deposits//[])[]|.dSol*.solPrice]|add), rr:.rentRefunds, kinds:([(.txs//[])[].kind]|group_by(.)|map({(.[0]):length})|add)}'
-            echo "== useless"; curl -s -m 20 "$S/state/bounce-data/Dz9mQ9Nz.json" | jq -c '{pos, waiting, alert, log:((.log//[])[0:5]|map(.[1]))}'
+            echo "== useless"; curl -s -m 20 "$S/state/bounce-data/Dz9mQ9Nz.json" | jq -c '{price, mcap, supply:.info.supply, ch1h:.info.ch1h, ch24h:.info.ch24h, pos, levels, waiting, alert, exitPending, lastError, conf:.confidence, log:((.log//[])[0:12]|map((.[0]/1000|todate)+" "+.[1]))}'
+            echo "== useless chain"; curl -s -m 20 "https://lite-api.jup.ag/ultra/v1/balances/8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra" | jq -c '.Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk'
+            curl -s -m 20 "https://lite-api.jup.ag/price/v3?ids=Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk" | jq -c .
             echo "== terminus cfg"; curl -s -m 20 -o /dev/null -w "%{http_code}" "$S/state/auto-data/6aPXErch-config.json"; echo
           } > check.txt 2>&1
           cat check.txt
