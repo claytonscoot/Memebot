@@ -552,10 +552,14 @@ async function refreshMarket() {
   try {
     const j = await getJSON('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now());
     const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h));
-    if (cs.length < 10 || now() - j.updated > 60 * 60e3) { S.market = null; return; }
+    if (cs.length < 10 || now() - j.updated > 60 * 60e3) { S.market = {unknown: true, why: cs.length < 10 ? 'too few coins in the market reading' : 'market reading is over 1 hour old', at: now()}; return; }
     const v = cs.map(c => c.ch1h).sort((a, b) => a - b);
     S.market = {up1h: cs.filter(c => c.ch1h > 0).length / cs.length, med1h: v[v.length >> 1], n: cs.length, at: now()};
-  } catch (e) { /* no reading: trade normally */ }
+  } catch (e) {
+    // Owner (Dec 3, review #5): no fresh market reading counts as a DOWN market (stricter buys), never as healthy.
+    // A good reading from the last hour is still used.
+    if (!S.market || S.market.unknown || now() - (S.market.at || 0) > 60 * 60e3) S.market = {unknown: true, why: 'market reading unavailable', at: now()};
+  }
 }
 // Coin's own change over about the last hour, in %
 function own1h(price) {
@@ -602,14 +606,15 @@ function strongSignal(info) {
 }
 // ---------- Confidence score (owner, Dec 3): 0-100 for each coin, checked every few seconds ----------
 // Decides buy size (25% of the balance when high) and whether the bot may add to a trade it already holds.
-const marketDown = () => !!(S.market && S.market.up1h < (cfg.downMarketBreadth ?? 0.40));
+// Owner (Dec 3, review #5): unknown or stale market = down market. Only bots with the market filter switched off skip it.
+const marketDown = () => cfg.marketFilter === false || process.env.MOCK_MARKET ? false : !S.market || !!S.market.unknown || S.market.up1h < (cfg.downMarketBreadth ?? 0.40);
 function confidence(price, info) {
   let n = 0; const yes = [], no = [];
   const add = (ok, pts, good, bad) => { if (ok) { n += pts; yes.push(good); } else if (bad) no.push(bad); };
   const holdMin = S.pos ? Math.max(1, (now() - S.pos.at) / 60e3) : 0;
   const red = info ? (rugFlags(info, holdMin) || (S.pos ? null : chartFlags(price))) : ['no coin data'];
   add(!red, 20, 'rug check clean', 'rug flag');
-  add(S.market && !marketDown(), 15, 'market OK', S.market ? 'market down' : 'no market reading');
+  add(S.market && !S.market.unknown && !marketDown(), 15, 'market OK', S.market && !S.market.unknown ? 'market down' : 'no market reading');
   add(info?.buy5m > info?.sell5m, 15, 'more buyers than sellers', 'more sellers than buyers');
   add(uptrend1h(price) === true, 15, '1h trend up', '1h trend not up');
   const sup = S.levels?.support, nearSup = sup && price >= sup * 0.98 && price <= sup * 1.08;
@@ -684,8 +689,9 @@ function canBuy(price, info) {
     // Owner (Dec 3, 4 AM CT, after a night of stop-outs in a falling market): when under 40% of top coins are rising,
     // EVERY bot (bounce, new-coin, high-confidence) buys only a coin showing real strength: up over the last hour
     // (and beating the market), more buyers than sellers, and confidence 75+. Everything else waits.
-    const head = `Market is down (only ${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up this hour). `;
-    const mine = own1h(price), bar = Math.max(0, S.market.med1h) + 2;
+    const known = S.market && !S.market.unknown;
+    const head = known ? `Market is down (only ${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up this hour). ` : `No fresh market reading (${S.market?.why || 'not loaded yet'}), so down-market rules apply. `;
+    const mine = own1h(price), bar = Math.max(0, known ? S.market.med1h : 0) + 2;
     if (mine == null || mine < bar) return head + `Waiting: this coin isn't rising against it (${mine == null ? '?' : mine.toFixed(1) + '%'} this hour, needs ${bar.toFixed(1)}%+)`;
     const b = info.buy1h ?? info.buy5m, sl = info.sell1h ?? info.sell5m;
     if (!(b > sl)) return head + `Waiting: more sellers than buyers (${b == null ? '?' : usd(b, 0)} bought vs ${sl == null ? '?' : usd(sl, 0)} sold, ${info.buy1h != null ? '1h' : '5 min'})`;
@@ -1050,7 +1056,7 @@ async function step() {
     const limit = Math.min(px.coin * 1.03, Math.max(S.buyAt || 0, px.coin * (1 + (BUY_SLIP() + 1.5) / 100)));
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin,
-      ctx: {conf: S.confidence ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, mktUp: S.market ? Math.round(S.market.up1h * 100) : null, bounce: !!S.bounceBuy}};
+      ctx: {conf: S.confidence ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, bounce: !!S.bounceBuy}};
     if (S.bounceBuy) {
       S.pos.bounce = {sup: S.bounceBuy.sup, res: S.bounceBuy.res, stop: S.bounceBuy.stop, legs: 0};
       log('Bounce buy: ' + S.bounceBuy.why);
@@ -1087,7 +1093,7 @@ async function maybeAdd(p, px, info, C, T) {
   if (live && buyPause()) return; // owner's buy pause also stops adds
   // Dec 3 review fix: adds follow the same down-market rule as buys (coin rising against the market, more buyers than sellers)
   if (marketDown()) {
-    const mine = own1h(px.coin), bar = Math.max(0, S.market.med1h) + 2, b = info?.buy1h ?? info?.buy5m, sl = info?.sell1h ?? info?.sell5m;
+    const mine = own1h(px.coin), bar = Math.max(0, S.market && !S.market.unknown ? S.market.med1h : 0) + 2, b = info?.buy1h ?? info?.buy5m, sl = info?.sell1h ?? info?.sell5m;
     if (mine == null || mine < bar || !(b > sl)) return;
   }
   const cash = await T.balanceUsd(px.sol);
