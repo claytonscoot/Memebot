@@ -117,6 +117,23 @@ async function bounceWatch() {
     if (off >= 0 && off <= 5) near.push({c, off, w});
   }
   near.sort((a, b) => a.off - b.off);
+  // Owner (Dec 3): swap, never sell. When every bounce slot is full and a coin is waiting near support, a running bounce
+  // bot that holds NO trade and has sat under 40 confidence for 30+ min gives up its slot (lowest confidence first).
+  // Bots holding a trade are never touched, and the user's own bots and the screener coins are not part of this.
+  if (slots <= 0 && near.length) {
+    const weak = [];
+    for (const f of fs.readdirSync(dir).filter(f => f.endsWith('-config.json'))) {
+      const key = f.replace('-config.json', ''); let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) { continue; }
+      if (st.pos || st.waiting === 'Buying' || !(st.confidence < 40) || !st.lowConfSince || now() - st.lowConfSince < 30 * 60e3) continue;
+      let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); } catch (e) {}
+      weak.push({f, key, conf: st.confidence, name: cfg.coinName || key});
+    }
+    weak.sort((a, b) => a.conf - b.conf);
+    for (const w of weak.slice(0, Math.min(near.length, 3))) { // at most 3 swaps a minute
+      fs.unlinkSync(`${dir}/${w.f}`); if (kv) kv.del('f:bounce-data/' + w.f).catch(() => {}); delete cache['bounce-data/' + w.f];
+      slots++; changed = true; say(`[bounce] ${w.name}: confidence ${w.conf}/100 for 30+ min with no trade, giving its slot to a coin at support`);
+    }
+  }
   for (const {c, off, w} of near) {
     if (slots-- <= 0) break;
     const key = c.mint.slice(0, 8);

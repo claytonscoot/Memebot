@@ -702,7 +702,7 @@ async function step() {
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
     if (S.pos) {
-      const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why;
+      const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
       await maybeAdd(S.pos, px, info, C, T);
     }
@@ -720,7 +720,9 @@ async function step() {
     } catch (e) {}
   }
   await refreshMarket();
-  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confWhy = C0.why; S.strongBuy = null; }
+  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confWhy = C0.why; S.strongBuy = null;
+    // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
+    S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   const why = canBuy(px.coin, info);
   S.waiting = why || 'Buying';
   if (why) return;
