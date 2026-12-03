@@ -122,14 +122,21 @@ async function setupLive() {
   }
   const addr = kp.publicKey.toBase58();
   if (addr.startsWith(MAIN_WALLET.start) && addr.endsWith(MAIN_WALLET.end)) throw new Error('This key looks like your MAIN Phantom wallet. The bot will not use it. Make a new wallet for the bot.');
-  const conn = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
+  // disableRetryOnRateLimit: the library's own instant retries on "too many requests" multiplied the load ~30 bots put on
+  // the free servers; our own code retries with backoff and switches servers instead.
+  const conn = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', {commitment: 'confirmed', disableRetryOnRateLimit: true});
   // Token-account lookups ("indexed" calls) aren't allowed on some free connections, so they can use a second one.
-  const connIdx = process.env.RPC_INDEX_URL || process.env.RPC_URL ? new Connection(process.env.RPC_INDEX_URL || 'https://api.mainnet-beta.solana.com', 'confirmed') : conn;
+  const connIdx = process.env.RPC_INDEX_URL || process.env.RPC_URL ? new Connection(process.env.RPC_INDEX_URL || 'https://api.mainnet-beta.solana.com', {commitment: 'confirmed', disableRetryOnRateLimit: true}) : conn;
   const mintPk = new PublicKey(MINT);
   // Many bots share one wallet and one public Solana connection: reuse a balance reading for 15 s unless a trade just
   // happened (fresh readings are forced around every buy and sell).
   let balAt = 0, balVal = 0;
-  const solBalFresh = async () => { balVal = (await conn.getBalance(kp.publicKey)) / 1e9; balAt = now(); return balVal; };
+  const solBalFresh = async () => {
+    for (let i = 0; ; i++) {
+      try { balVal = (await (i % 2 ? connIdx : conn).getBalance(kp.publicKey)) / 1e9; balAt = now(); return balVal; }
+      catch (e) { if (i >= 5) throw e; await sleep(500 * (i + 1) + Math.random() * 500); }
+    }
+  };
   const solBal = solBalFresh;
   const solBalCached = async () => now() - balAt < 15e3 ? balVal : solBalFresh();
   // Dec 3: with ~25 bots sharing the public Solana connection this call got "429 too many requests", which blocked whole
@@ -228,10 +235,22 @@ async function setupLive() {
       return {cost, qty, entry: cost / qty, sig};
     },
     async sell(pos, price, info, urgent, solPrice, frac = 1) {
-      const sol0 = await solBal(), tok = await tokBal(pos.qty > 0);
+      // Dec 3: LEAN hit its +50% take profit but the sell failed twice on "too many requests" while reading balances.
+      // A busy Solana server must never block a sell: fall back to the amount recorded at the buy.
+      let sol0 = null; try { sol0 = await solBal(); } catch (e) {}
+      let tok;
+      try { tok = await tokBal(pos.qty > 0); }
+      catch (e) {
+        const dec = info?.decimals ?? cfg.decimals;
+        if (!(pos.qty > 0) || dec == null) throw e;
+        tok = {raw: BigInt(Math.floor(pos.qty * 10 ** dec * 0.9999)), dec, ui: pos.qty};
+        log('Couldn\'t read the coin balance (busy Solana server), selling the amount recorded at the buy');
+      }
       if (tok.raw === 0n) return {out: 0, note: 'no coins left in the wallet'};
+      let quoted = null;
       const amt = frac >= 1 ? tok.raw : tok.raw * BigInt(Math.round(frac * 1e6)) / 1000000n, amtUi = Number(amt) / 10 ** tok.dec;
       const sig = await swap(MINT, SOL, amt.toString(), q => {
+        quoted = Number(q.outAmount) / 1e9 * solPrice;
         const gotUsd = Number(q.outAmount) / 1e9 * solPrice, worse = 1 - gotUsd / (amtUi * price);
         if (!urgent && worse * 100 > cfg.maxPriceImpactPct) throw new Error('Sell quote is ' + (worse * 100).toFixed(2) + '% under market, waiting for a better one');
       }).catch(async e => {
@@ -240,8 +259,8 @@ async function setupLive() {
         const t = await tokBal(); if (t.raw < tok.raw) { log('Sell landed even though confirmation timed out: recording it'); return e.unconfirmed; }
         throw e;
       });
-      const sol1 = await solBalFresh();
-      return {out: (sol1 - sol0) * solPrice, sig};
+      let sol1 = null; try { sol1 = await solBalFresh(); } catch (e) {}
+      return {out: sol0 != null && sol1 != null ? (sol1 - sol0) * solPrice : (quoted ?? 0), sig};
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal,
@@ -825,7 +844,7 @@ async function maybeAdd(p, px, info, C, T) {
 async function equity() {
   if (!live) return S.cash + (S.pos ? S.pos.qty * (S.price || S.pos.entry) : 0);
   S.walletUsd = (await live.balanceUsd(S.solPrice)) + (cfg.solReserve + 0.002) * S.solPrice; // all SOL in the shared bot wallet
-  if (!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 5 * 60e3 : 60e3)) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
+  if (!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 15 * 60e3 : 60e3)) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
   return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }
 const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE, JSON.stringify(S)); };
