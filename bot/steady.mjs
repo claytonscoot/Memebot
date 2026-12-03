@@ -926,6 +926,15 @@ async function walletCheck() {
 // Dec 3: a failed start-up wallet read no longer blocks the bot (it only looks for leftover coins, which the normal
 // 2-minute adopt check also does). Bots also start a few seconds apart so they don't all hit Solana at once.
 try { fixTerminus(); } catch (e) {}
+// Same guard for a trade already open: if its recorded entry is 20%+ away from the price seen at the buy (USELESS was
+// recorded 39% under the real price at 04:20 UTC by the old code), reset it to the price seen so stops/targets are right.
+try {
+  const p = S.pos;
+  if (p && p.seen && p.entry && Math.abs(p.entry / p.seen - 1) > 0.2) {
+    const was = p.entry; p.entry = p.seen * 1.01; p.qty = p.cost / p.entry; p.peak = Math.max(p.entry, p.last || 0);
+    log('Corrected the open trade record: entry ' + was.toPrecision(4) + ' was 20%+ off the price at the buy, now ' + p.entry.toPrecision(4));
+  }
+} catch (e) {}
 if (process.env.STATE_ROOT) await sleep(Math.random() * 20e3);
 await walletCheck();
 
