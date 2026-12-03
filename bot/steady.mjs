@@ -343,7 +343,7 @@ function bounceCheck(price) {
 // falls back (and the gain is a real amount), or the stop or a rug exit hits.
 function bounceExit(p, price, bigEnough) {
   const B = p.bounce;
-  B.stop = Math.max(B.stop, p.entry * (1 - cfg.stopLossPct / 100));
+  B.stop = Math.max(B.stop, p.entry * (1 - (p.stopPct ?? cfg.stopLossPct) / 100));
   if (price <= B.stop) return [B.stop > p.entry ? 'Stop under the old resistance (locked in gain)' : 'Stop loss (fell under support)', true];
   if (price >= B.res * 1.03) { // broke through: ride the next leg
     const old = B.res, nx = levelsAt(price).res;
@@ -473,6 +473,29 @@ function confidence(price, info) {
   add(d24 && price > d24, 10, 'up on the day', d24 ? 'down on the day' : 'no 24h reading');
   return {score: n, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : '')};
 }
+// After a rug-warning sell (owner, Dec 3: "re-evaluate the position and adjust the limits", no long wait):
+// before buying the same coin again, liquidity has to have stopped draining, and the price has to be either clearly
+// cheaper than where it sold (a lower buy level) or clearly back above it with buyers in control. The buy after a rug
+// sell is half size with a tighter stop. Two rug sells within 2 hours make all of that stricter.
+function rugRecheck(price, info) {
+  S.afterRug = false;
+  const R = S.rugExit; if (!R) return null;
+  if (now() - R.at > 6 * 3.6e6) { S.rugExit = null; return null; }
+  const strict = (R.count || 1) >= 2, liq = info?.liq;
+  const l10 = rugAt(10).map(r => r[1]).filter(Number.isFinite);
+  if (!Number.isFinite(liq)) return 'Re-checking after the rug sell: no liquidity reading yet';
+  if (l10.length >= 2 && Math.min(...l10) < Math.max(...l10) * 0.9) return 'Re-checking after the rug sell: liquidity still moving around (last 10 min)';
+  if (Number.isFinite(R.liq) && liq < R.liq * 0.95) return 'Re-checking after the rug sell: liquidity ' + k(liq) + ' is still under ' + k(R.liq) + ' where it sold';
+  const C = confidence(price, info), need = strict ? 65 : 50;
+  if (C.score < need) return 'Re-checking after the rug sell: confidence ' + C.score + '/100, needs ' + need;
+  const dip = strict ? 0.90 : 0.95, back = strict ? 1.08 : 1.05;
+  const cheaper = price <= R.price * dip;
+  const reclaimed = price >= R.price * back && info?.buy5m > info?.sell5m && (!Number.isFinite(R.liqBefore) || liq >= R.liqBefore * 0.9);
+  if (!cheaper && !reclaimed) return 'Re-checking after the rug sell (' + mcOrPx(R.price) + '): buys only ' + Math.round((1 - dip) * 100) + '% cheaper (' + mcOrPx(R.price * dip) + ') or once it is back ' + Math.round((back - 1) * 100) + '% above with buyers in control and liquidity back';
+  S.afterRug = true;
+  return null;
+}
+const mcOrPx = v => { const m = mcapOf(v, info); return m ? k(m) + ' MC' : '$' + v.toPrecision(4); };
 function canBuy(price, info) {
   if (S.pos) return 'Already holding';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
@@ -485,6 +508,7 @@ function canBuy(price, info) {
     if (red) { S.rugBlockedAt = now(); return 'Rug check failed: ' + red.join('; ') + '. Checking again in 2 min'; }
     // owner's rule (Dec 2): only a short pause; if every signal is clean again after 2 min (false alarm), it can buy
     if (now() - (S.rugBlockedAt || 0) < (cfg.rugPauseMin ?? 2) * 60e3) return 'Rug check: short 2-min pause after a red flag';
+    const rr = rugRecheck(price, info); if (rr) return rr;
   }
   if (S.totalPnl <= -cfg.totalLossLimit) return 'Total loss limit hit (' + usd(cfg.totalLossLimit, 0) + '). Bot stopped buying';
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
@@ -581,11 +605,11 @@ function exitReason(p, price, prev, info) {
       if (cfg.takeProfitPct && ch >= cfg.takeProfitPct && bigEnough) return ['Take profit'];
       return null;
     }
-    if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
+    if (ch <= -(p.stopPct ?? cfg.stopLossPct)) return ['Stop loss', true];
     return null;
   }
   if ((p.tp ? price >= p.tp : ch >= cfg.takeProfitPct) && bigEnough) return [p.tpWhy || 'Take profit'];
-  if (ch <= -cfg.stopLossPct) return ['Stop loss', true];
+  if (ch <= -(p.stopPct ?? cfg.stopLossPct)) return ['Stop loss', true];
   // rising stop: once up trailStartPct, the stop follows trailPct under the highest price since buying
   if (cfg.trailStartPct && (p.peak / p.entry - 1) * 100 >= cfg.trailStartPct && (1 - price / p.peak) * 100 >= cfg.trailPct) return ['Rising stop (locked in gain)'];
   if (cfg.maxHoldHours && (now() - p.at) / 3.6e6 >= cfg.maxHoldHours) return ['Held too long'];
@@ -629,6 +653,11 @@ async function step() {
         S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now();
         if (/Stop|Crash|Freeze/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
         S.lastExitRug = /^Rug/.test(ex[0]); if (S.lastExitRug) S.rugBlockedAt = now();
+        if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
+          const recent = (S.rugExits || []).filter(t => t >= now() - 2 * 3.6e6); recent.push(now()); S.rugExits = recent;
+          const liqs = rugAt(60).map(r => r[1]).filter(Number.isFinite);
+          S.rugExit = {at: now(), price: px.coin, liq: info?.liq ?? null, liqBefore: liqs.length ? Math.max(...liqs) : null, count: recent.length, why: ex[0]};
+        } else if (pnl > 0) { S.rugExit = null; S.rugExits = []; }
         S.pos = null; S.lastExitAt = now();
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
       } catch (e) { log('Sell failed, will retry: ' + e.message); }
@@ -671,10 +700,11 @@ async function step() {
   const halve = S.downMarket && C.score < 75;
   let spend = total * pct / 100;
   if (halve) spend *= 0.5;
+  if (S.afterRug) spend *= 0.5; // first buy after a rug sell: half size
   spend = Math.min(spend, bal);
   if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
   if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the $20 reserve)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
-  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + ', confidence ' + C.score + '/100';
+  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + ', confidence ' + C.score + '/100';
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     // Dec 3 fix: the cap used to be min(buy level, price + 1%), but the check compares the WORST fill (price + 1% slippage
@@ -692,6 +722,7 @@ async function step() {
       S.pos.tpWhy = S.pos.tp === tgt ? 'Take profit' : 'Take profit at resistance (last 1h swing high)';
     }
     S.day.buys++;
+    if (S.afterRug) { S.pos.stopPct = Math.min(cfg.stopLossPct, 10); S.pos.afterRug = true; S.afterRug = false; log('Re-buy after a rug sell passed the re-check: half size, stop tightened to 10%.'); }
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
     if (S.strongBuy) { log('HIGH-CONFIDENCE BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' (' + (S.buyPlan || '') + ')' + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');

@@ -67,6 +67,17 @@ function coinList() {
 const MAX_BOUNCE = +(process.env.MAX_BOUNCE ?? 0); // memory: 9 bots + 2 bounce bots ran out of the 512MB plan (crashed 23:30, 23:40)
 const watch = {}; // mint -> {lines, at, pool, farSince}
 let watchLoaded = false;
+// one-time look back at WARREN tonight (owner asked what holding / waiting would have done). Remove after.
+setTimeout(() => { try {
+  const S = JSON.parse(fs.readFileSync(`${branchDir('warren-data')}/warren.json`, 'utf8')), from = Date.UTC(2026, 11, 3, 0, 45);
+  const m = new Map(); for (const [t, v] of S.hist || []) if (t >= from) m.set(Math.floor(t / 60e3), v);
+  const rows = [...m].map(([t, v]) => new Date(t * 60e3).toISOString().slice(11, 16) + '=' + v.toPrecision(4));
+  for (let i = 0; i < rows.length; i += 40) say('[warren-look] px ' + rows.slice(i, i + 40).join(' '));
+  const lq = new Map(); for (const r of S.rug || []) if (r[0] >= from && Number.isFinite(r[1])) lq.set(Math.floor(r[0] / 120e3), r[1]);
+  const lr = [...lq].map(([t, v]) => new Date(t * 120e3).toISOString().slice(11, 16) + '=' + Math.round(v / 1000) + 'K');
+  for (let i = 0; i < lr.length; i += 40) say('[warren-look] liq ' + lr.slice(i, i + 40).join(' '));
+  say('[warren-look] supply ' + (S.info?.supply ?? S.info?.mc / S.price) + ' trades ' + JSON.stringify((S.closed || []).slice(0, 6).map(c => [new Date(c.at).toISOString().slice(11, 16), c.entry, c.exit, +c.pnl.toFixed(2), c.why.slice(0, 40)])));
+} catch (e) { say('[warren-look] ' + e.message); } }, 90e3);
 async function bounceWatch() {
   if (!started) return;
   let list; try { list = JSON.parse(fs.readFileSync(`${ROOT}/bot/bounce-coins.json`, 'utf8')); } catch (e) { return; }
