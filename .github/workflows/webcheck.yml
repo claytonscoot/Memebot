@@ -6,22 +6,17 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - run: |
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
-          D=https://memebot-practice.onrender.com
-          set +e; { echo "== wallet"; curl -s -m 20 "$S/state/audit-data/wallet.json" | jq -c '{age:((now*1000-.at)/1000|floor), sol, solUsd, coinsUsd, total, coins:[(.coins//[])[]|{name,usd,managed}], unmanaged}'
-            echo "== history"; curl -s -m 20 "$S/state/audit-data/history.json" | jq -c '{age:((now*1000-.at)/1000|floor), n, wins, pnl, coins:([(.trades//[])[].coin]|group_by(.)|map({(.[0]):length})|add)}'
-            echo "== audit deposits"; curl -s -m 20 "$S/state/audit-data/audit.json" | jq -c '{age:((now*1000-.at)/1000|floor), deposits:[(.deposits//[])[]|{dSol,solPrice}], dep:([(.deposits//[])[]|.dSol*.solPrice]|add), rr:.rentRefunds, kinds:([(.txs//[])[].kind]|group_by(.)|map({(.[0]):length})|add)}'
-            echo "== useless"; curl -s -m 20 "$S/state/bounce-data/Dz9mQ9Nz.json" | jq -c '{price, mcap, supply:.info.supply, ch1h:.info.ch1h, ch24h:.info.ch24h, pos, levels, waiting, alert, exitPending, lastError, conf:.confidence, log:((.log//[])[0:12]|map((.[0]/1000|todate)+" "+.[1]))}'
-            echo "== useless chain"; curl -s -m 20 "https://lite-api.jup.ag/ultra/v1/balances/8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra" | jq -c '.Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk'
-            curl -s -m 20 "https://lite-api.jup.ag/price/v3?ids=Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk" | jq -c .
-            echo "== terminus cfg"; curl -s -m 20 -o /dev/null -w "%{http_code}" "$S/state/auto-data/6aPXErch-config.json"; echo
-          } > check.txt 2>&1
-          cat check.txt
+          set +e
+          for f in wallet history helius breaker audit market-history equity control wallet-alert; do curl -s -m 40 "$S/state/audit-data/$f.json" -o "$f.json"; done
+          curl -s -m 60 "$S/state-all" -o state-all.json
+          curl -s -m 20 "$S/" -o health.json
+          ls -la > check.txt
       - run: |
-          git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/check.txt . && git add check.txt
+          git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/* . && git add -A
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm check
           git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git webcheck-data
