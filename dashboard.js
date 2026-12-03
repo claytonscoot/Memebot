@@ -109,7 +109,9 @@ function card(b) {
       if (p.bounce) posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at (bounce)</span>${mc(S, p.entry)}</div><div><span>Next resistance${p.bounce.reached ? ' (reached, giving it room)' : ''}</span>${mc(S, p.bounce.res)}</div><div><span>Stop${p.bounce.legs ? ' (moved up)' : ' (under support)'}</span>${mc(S, p.bounce.stop)}</div></div>`;
     }
     const pnl = b.key === 'scalper' ? (S.equity ?? S.cash) - 300 : (S.totalPnl || 0);
-    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.pullbackPct ? `Buys ${c.pullbackPct}%+ pullbacks · half off at +${c.partialTpPct}% · runner rides · stop −${c.stopLossPct}% · ${usd(c.buySize,0)} a buy` : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${usd(c.buySize,0)} a buy` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
+    // Dec 3: real-money buys are a share of the whole balance set by confidence, not a fixed dollar amount
+    const SIZE = () => isLive ? '10-25% of balance by confidence' : usd(c.buySize,0) + ' a buy';
+    const rule = b.key === 'scalper' ? 'Scans trending coins (practice only)' : c.pullbackPct ? `Buys ${c.pullbackPct}%+ pullbacks · half off at +${c.partialTpPct}% · runner rides · stop −${c.stopLossPct}% · ${SIZE(b)}` : c.dipFromHighPct ? `Buys ${c.dipFromHighPct}% under 24h high · sells +${c.takeProfitPct}% · stop −${c.stopLossPct}%${c.trailStartPct ? ' (rises once up ' + c.trailStartPct + '%)' : ''} · ${SIZE(b)}` : c.dipPct ? `Buys a ${c.dipPct}% dip · +${c.takeProfitPct}% / −${c.stopLossPct}%` : '';
     return `<section class="panel bot"><h3>${esc(b.name)} <span class="pill ${isLive?'live':''}">${isLive?'REAL MONEY':'PRACTICE'}</span></h3>
       <div class="note" style="margin:0">${esc(rule)}</div>
       ${plain(b, S)}${b.test ? '<div class="now">Why it was added: ' + esc(b.test) + '</div>' : ''}
