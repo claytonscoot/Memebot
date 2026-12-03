@@ -380,8 +380,12 @@ function rugFlags(info, holding) {
   if (info.sus) f.push('Jupiter marks the coin as suspicious');
   if (!holding && String(info.organic || '').toLowerCase() === 'low') f.push('mostly bot trading');
   const liqHi = maxOf(holding ? rugAt(holding) : h1, 1), liqHi10 = maxOf(m10, 1);
-  if (Number.isFinite(info.liq) && Number.isFinite(liqHi) && info.liq < liqHi * (1 - (cfg.rugLiqDropPct ?? 30) / 100)) f.push('liquidity pulled ' + Math.round((1 - info.liq / liqHi) * 100) + '%');
-  else if (Number.isFinite(info.liq) && Number.isFinite(liqHi10) && info.liq < liqHi10 * 0.8) f.push('liquidity fell ' + Math.round((1 - info.liq / liqHi10) * 100) + '% in 10 min');
+  // Dec 3 look-back on WARREN: both "liquidity pulled ~40%" sells were one bad reading (58K and 63K between 96-100K
+  // readings). While holding, a liquidity drop now has to show on two readings in a row (about 15 sec) to count.
+  const prevLiq = holding && S.rug?.length >= 2 ? S.rug[S.rug.length - 2][1] : null;
+  const liqLow = (lim) => info.liq < lim && (!holding || (Number.isFinite(prevLiq) && prevLiq < lim));
+  if (Number.isFinite(info.liq) && Number.isFinite(liqHi) && liqLow(liqHi * (1 - (cfg.rugLiqDropPct ?? 30) / 100))) f.push('liquidity pulled ' + Math.round((1 - info.liq / liqHi) * 100) + '%');
+  else if (Number.isFinite(info.liq) && Number.isFinite(liqHi10) && liqLow(liqHi10 * 0.8)) f.push('liquidity fell ' + Math.round((1 - info.liq / liqHi10) * 100) + '% in 10 min');
   if (!holding && Number.isFinite(info.top10) && info.top10 > (cfg.maxTop10Pct ?? 40)) f.push('top 10 wallets hold ' + Math.round(info.top10) + '%');
   const t10lo = minOf(h1, 3);
   if (Number.isFinite(info.top10) && Number.isFinite(t10lo) && info.top10 - t10lo >= 8) f.push('big wallets piling up (+' + Math.round(info.top10 - t10lo) + ' pts of supply in 1h)');
@@ -490,7 +494,7 @@ function rugRecheck(price, info) {
   if (C.score < need) return 'Re-checking after the rug sell: confidence ' + C.score + '/100, needs ' + need;
   const dip = strict ? 0.90 : 0.95, back = strict ? 1.08 : 1.05;
   const cheaper = price <= R.price * dip;
-  const reclaimed = price >= R.price * back && info?.buy5m > info?.sell5m && (!Number.isFinite(R.liqBefore) || liq >= R.liqBefore * 0.9);
+  const reclaimed = price >= R.price * back && info?.buy5m > info?.sell5m && uptrend1h(price) === true && (!Number.isFinite(R.liqBefore) || liq >= R.liqBefore * 0.9);
   if (!cheaper && !reclaimed) return 'Re-checking after the rug sell (' + mcOrPx(R.price) + '): buys only ' + Math.round((1 - dip) * 100) + '% cheaper (' + mcOrPx(R.price * dip) + ') or once it is back ' + Math.round((back - 1) * 100) + '% above with buyers in control and liquidity back';
   S.afterRug = true;
   return null;
