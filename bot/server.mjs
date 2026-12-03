@@ -244,13 +244,21 @@ function startBot(c) {
   say(`[${c.id}] started`);
 }
 function stopBot(id) { const b = bots.get(id); if (b?.proc) { const pr = b.proc; stopping.set(id, Promise.race([pr.terminate().catch(() => {}), new Promise(r => setTimeout(r, 10e3))]).then(() => stopping.delete(id))); } bots.delete(id); }
+let memSaidAt = 0;
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
   for (const c of list) {
     const b = bots.get(c.id), text = fs.readFileSync(c.cfg, 'utf8');
     if (restarting.has(c.id)) continue;
-    if (!b) startBot(c);
+    if (!b) {
+      // Dec 3 (screener widened to 150 coins): the 2 GB server already uses ~1.5 GB with 32 bots. A NEW screener/bounce
+      // bot with no open trade waits while memory is over 1.75 GB; the owner's bots and any bot holding a trade always start.
+      let holding = false; try { holding = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {}
+      const rss = process.memoryUsage().rss;
+      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > 1.75e9) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
+      startBot(c);
+    }
     else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }
     else if (!b.proc) startBot(c);
   }
