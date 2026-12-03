@@ -947,6 +947,19 @@ function confV2(price, info) {
   }
   return {at: now(), v: 2, safe, safeWhy: flags ? flags.join('; ') : !info ? 'no coin data' : null, reliability: rel, relWhy, execution: ex, exWhy, tf: out, best, cls, score: cur, status, displayOnly: true};
 }
+// Rejected-buy tracker (ChatGPT follow-up, Dec 3 1:55 PM CT; record only). Every 30 min while a coin is blocked from
+// buying (and whenever the block reason changes) the bot notes the price and why. Then it watches: did the price reach
+// +10% before -5% (a likely winner we skipped) or -5% first (a good skip)? Settles after 6 h at the latest.
+function trackRejects(price, why) {
+  const R = S.rejects ||= [], cat = why ? why.split(/[(:0-9$]/)[0].trim().slice(0, 50) : null;
+  for (const r of R) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
+    if (!r.first && price >= r.price * 1.10) r.first = 'up10'; else if (!r.first && price <= r.price * 0.95) r.first = 'down5';
+    if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; r.result = r.first === 'up10' ? 'missed winner' : r.first === 'down5' ? 'good skip' : 'flat'; decide('reject_result', r); } }
+  if (!cat) return;
+  const last = R[R.length - 1];
+  if (!last || last.cat !== cat || now() - last.at >= 30 * 60e3) { R.push({at: now(), cat, why: why.slice(0, 120), price, max: price, min: price, done: false}); }
+  S.rejects = R.filter(r => !r.done || now() - r.at < 48 * 3.6e6).slice(-60);
+}
 // After a rug-warning sell (owner, Dec 3: "re-evaluate the position and adjust the limits", no long wait):
 // before buying the same coin again, liquidity has to have stopped draining, and the price has to be either clearly
 // cheaper than where it sold (a lower buy level) or clearly back above it with buyers in control. The buy after a rug
@@ -1585,6 +1598,7 @@ async function step() {
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
+  trackRejects(px.coin, why);
   { const cat = (why || 'buy').split(/[(:0-9$]/)[0].trim().slice(0, 60); if (cat !== S.lastSkipCat) { S.lastSkipCat = cat; decide('reason', {why: why || 'all checks passed', price: px.coin, conf: S.confidence ?? null}); } }
   if (why) return;
   // Owner (Dec 2): no fixed dollar buys. Every buy is a share of the TOTAL balance (SOL + coins held in the bot wallet):

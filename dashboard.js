@@ -106,6 +106,9 @@ async function load() {
   if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
   // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
   if ($('strip')) { const L = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.c2?.score ?? -1) - (a.S.c2?.score ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
+  // Rejected-buy results (record only): of the skipped buys that settled, how many were missed winners vs good skips, by reason
+  if ($('rejects')) { const by = {}; for (const b of live) for (const r of b.S.rejects || []) if (r.done) { const o = by[r.cat] ||= {n: 0, win: 0, skip: 0, flat: 0}; o.n++; r.result === 'missed winner' ? o.win++ : r.result === 'good skip' ? o.skip++ : o.flat++; }
+    const rows = Object.entries(by).sort((a, b) => b[1].n - a[1].n); $('rejects').innerHTML = rows.length ? '<b>Skipped buys, checked afterwards</b> (record only):<br>' + rows.map(([c, o]) => `${esc(c)}: ${o.n} settled · <span class="up">${o.win} would have hit +10% first</span> · <span class="dn">${o.skip} fell 5% first</span> · ${o.flat} flat`).join('<br>') : 'Skipped buys: tracking started, first results within a few hours.'; }
   { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
   $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
   const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
@@ -149,7 +152,7 @@ const c2col = (c2) => !c2 || c2.score == null || c2.status === 'DATA LOADING' ? 
 function c2arrow(S) { const t = (S.c2Trail || []).filter(x => x[2] === S.c2?.cls); if (t.length < 6) return ''; const d = t[t.length - 1][1] - t[t.length - 6][1]; return d >= 5 ? ' ↑' : d <= -5 ? ' ↓' : ' →'; }
 function chip(b) {
   const S = b.S, c = S.c2;
-  return `<div class="chip"><span class="dotc ${c2col(c)}"></span><b>${esc(b.name)}</b> ${c && c.score != null ? c.score + c2arrow(S) : 'N/A'}<br><span class="s">${esc(c?.cls ? C2N[c.cls] : '—')} · ${esc(S.pos ? (c?.status || 'HOLD') : (c?.status || 'DATA LOADING'))}</span></div>`;
+  return `<div class="chip"><span class="dotc ${c2col(c)}"></span><b>${esc(b.name)}</b> ${c && c.score != null ? c.score + c2arrow(S) : 'N/A'}<br><span class="s">${esc(c?.cls ? C2N[c.cls] : '—')} · ${esc(S.pos ? (c?.status || 'HOLD') : (c?.status || 'DATA LOADING'))}</span>${!S.pos && S.waiting && S.waiting !== 'Buying' ? `<br><span class="s">Blocked: ${esc(short(S.waiting.split(/[(.]/)[0], 34))}</span>` : ''}</div>`;
 }
 // ---------- Ticker (Dec 3 timeframe assignment): one swipeable card per open trade ----------
 const TFN = {scalp: 'Scalp', intraday: 'Intraday', day: 'Day hold', swing: 'Swing'};
