@@ -786,6 +786,7 @@ function confidence(price, info) {
   add((info?.liq ?? 0) >= 100000, 10, 'liquidity $100K+', 'liquidity under $100K');
   const d24 = price24hAgo(), up24 = info?.ch24h != null ? info.ch24h > 0 : d24 ? price > d24 : null;
   add(up24 === true, 10, 'up on the day', up24 === false ? 'down on the day' : 'no 24h reading');
+  if (info?.ch24h != null && info.ch24h < -1) { const pen = Math.min(15, Math.round(-info.ch24h / 3)); if (pen) { n -= pen; no.push('down ' + info.ch24h.toFixed(0) + '% today (−' + pen + ')'); } }
   // Owner (Dec 3): right after a losing sell on this coin, a "recent loss" penalty: -25 at the sell, fading to 0 over
   // 30 minutes. Strong signals (a real V-bounce) can still outweigh it; weak ones can't.
   const lossMin = S.lastLossAt && !S.pos ? (now() - S.lastLossAt) / 60e3 : 99;
@@ -998,7 +999,10 @@ function canBuy(price, info) {
     if (ageH < (cfg.minCoinAgeH ?? 24)) return 'Coin is only ' + (ageH < 1 ? Math.round(ageH * 60) + ' min' : ageH.toFixed(1) + 'h') + ' old: real money waits for 1 full day of history';
   }
   if (info.ch24h == null) return 'No 24h reading yet from Jupiter';
-  if (info.ch24h < -1) return 'Daily trend down (' + info.ch24h.toFixed(1) + '% today). Needs up or flat on the day';
+  // Owner (Dec 3, 1:55 PM CT): "down today" is one weighted factor, not a hard block. A coin down on the day loses the
+  // 10 "up on the day" points plus a penalty that grows with the drop (1 point per 3%, max 15, inside confidence()),
+  // and then needs confidence 70+ to buy. A recovering coin with strong flow, trend and support can still qualify.
+  if (info.ch24h < -1) { const C = confidence(price, info); if (C.score < 70) return 'Down today (' + info.ch24h.toFixed(1) + '%): confidence ' + C.score + '/100 after the down-day penalty, needs 70+'; }
   if (info.ch1h == null || !(info.ch1h > 0)) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour). Needs up on the hour';
   { const g = reviewGate(price); if (g) return g; }
   { // Review strategy fix 2 (Dec 3): post-pump guard. A coin can be "up today" while it is dumping from a spike, so also
@@ -1355,7 +1359,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03e'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03f'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
