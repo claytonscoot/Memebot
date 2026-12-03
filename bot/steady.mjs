@@ -454,8 +454,27 @@ function strongSignal(info) {
   const others = othersHolding(); if (others == null || others.length) return null;
   return `strong signal: buyers ${Math.round(info.buy5m)} vs sellers ${Math.round(info.sell5m)} (5 min), market OK, no other trade open`;
 }
+// ---------- Confidence score (owner, Dec 3): 0-100 for each coin, checked every few seconds ----------
+// Decides buy size (25% of the balance when high) and whether the bot may add to a trade it already holds.
+const marketDown = () => !!(S.market && S.market.up1h < (cfg.downMarketBreadth ?? 0.35));
+function confidence(price, info) {
+  let n = 0; const yes = [], no = [];
+  const add = (ok, pts, good, bad) => { if (ok) { n += pts; yes.push(good); } else if (bad) no.push(bad); };
+  const holdMin = S.pos ? Math.max(1, (now() - S.pos.at) / 60e3) : 0;
+  const red = info ? (rugFlags(info, holdMin) || (S.pos ? null : chartFlags(price))) : ['no coin data'];
+  add(!red, 20, 'rug check clean', 'rug flag');
+  add(S.market && !marketDown(), 15, 'market OK', S.market ? 'market down' : 'no market reading');
+  add(info?.buy5m > info?.sell5m, 15, 'more buyers than sellers', 'more sellers than buyers');
+  add(uptrend1h(price) === true, 15, '1h trend up', '1h trend not up');
+  const sup = S.levels?.support, nearSup = sup && price >= sup * 0.98 && price <= sup * 1.08;
+  add(S.bounceBuy || nearSup || (S.pos?.bounce?.legs > 0), 15, S.pos?.bounce?.legs ? 'broke through resistance' : 'at support', 'not near support');
+  add((info?.liq ?? 0) >= 100000, 10, 'liquidity $100K+', 'liquidity under $100K');
+  const d24 = price24hAgo();
+  add(d24 && price > d24, 10, 'up on the day', d24 ? 'down on the day' : 'no 24h reading');
+  return {score: n, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : '')};
+}
 function canBuy(price, info) {
-  if (S.pos) return 'Already holding (never adds to a position)';
+  if (S.pos) return 'Already holding';
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
@@ -552,6 +571,7 @@ function exitReason(p, price, prev, info) {
   const gainUsd = p.qty * price - p.cost - 0.1; // after ~sell costs
   const minGain = cfg.minProfitUsd ?? Math.max(1, p.cost * 0.1);
   const bigEnough = gainUsd >= minGain;
+  if (p.minStop && price <= p.minStop) return ['Stop at break-even after adding to the trade', true];
   if (p.bounce) return bounceExit(p, price, bigEnough);
   if (cfg.partialTpPct) { // sell part at a quick gain, then let the rest run with a stop that never goes under break-even
     if (!p.half && ch >= cfg.partialTpPct && bigEnough) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
@@ -614,6 +634,11 @@ async function step() {
       } catch (e) { log('Sell failed, will retry: ' + e.message); }
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
+    if (S.pos) {
+      const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why;
+      await refreshMarket();
+      await maybeAdd(S.pos, px, info, C, T);
+    }
     return;
   }
   if (live && !S.pos && now() - (S.adoptAt || 0) > 2 * 60e3) {
@@ -628,6 +653,7 @@ async function step() {
     } catch (e) {}
   }
   await refreshMarket();
+  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confWhy = C0.why; S.strongBuy = null; }
   const why = canBuy(px.coin, info);
   S.waiting = why || 'Buying';
   if (why) return;
@@ -637,16 +663,18 @@ async function step() {
   const cash = await T.balanceUsd(px.sol);
   const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
   const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
-  const pct = cfg.buyPct ?? 10;
+  // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
+  // A down market halves only low/medium buys. Brand-new coins top out at 15%.
+  const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why;
+  let pct = C.score >= 75 ? 25 : C.score >= 50 ? 15 : (cfg.buyPct ?? 10);
+  if (cfg.kind === 'new') pct = Math.min(pct, 15);
+  const halve = S.downMarket && C.score < 75;
   let spend = total * pct / 100;
-  // Strong = this coin's buy rule passed AND rug check clean AND the market isn't down AND buyers outweigh sellers over
-  // the last 5 minutes AND no other bot is holding a trade right now. Not for brand-new coins.
-  const strong = S.downMarket ? null : strongSignal(info);
-  if (strong && total * 0.25 > spend) { spend = total * 0.25; S.strongBuy = strong; }
-  if (S.downMarket) spend *= 0.5;
+  if (halve) spend *= 0.5;
   spend = Math.min(spend, bal);
-  if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the $20 reserve)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (S.downMarket ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
-  S.buyPlan = usd(spend) + ' = ' + (S.strongBuy ? 25 : pct) + '% of the ' + usd(total) + ' balance' + (S.downMarket ? ', halved for the down market' : '');
+  if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
+  if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the $20 reserve)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
+  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + ', confidence ' + C.score + '/100';
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     // Dec 3 fix: the cap used to be min(buy level, price + 1%), but the check compares the WORST fill (price + 1% slippage
@@ -665,9 +693,37 @@ async function step() {
     }
     S.day.buys++;
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
-    if (S.strongBuy) { log('STRONG BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
+    if (S.strongBuy) { log('HIGH-CONFIDENCE BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' (' + (S.buyPlan || '') + ')' + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
   } catch (e) { log('Buy skipped: ' + e.message); }
+}
+
+// Owner (Dec 3): add to a trade only when confidence is high. Once per trade, only when it is already up 10%+, near its
+// 15-min high, rug check clean. Adds about half the original buy (max 12.5% of the balance), then the stop moves up to
+// break-even on the whole position, so the add can't turn a winner into a loser.
+async function maybeAdd(p, px, info, C, T) {
+  if (p.added || p.adopted || C.score < 75) return;
+  const gain = (px.coin / p.entry - 1) * 100;
+  if (gain < 10) return;
+  const h15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3).map(x => x[1]);
+  if (!h15.length || px.coin < Math.max(...h15) * 0.98) return;
+  if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
+  if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
+  const cash = await T.balanceUsd(px.sol);
+  const bal = Math.max(0, cash - Math.max(20, cfg.reserveUsd || 0));
+  const total = Math.max(cash, (live ? S.walletTotalUsd : null) || 0);
+  const spend = Math.min(p.cost * 0.5, total * 0.125, bal);
+  if (spend < 3) return;
+  p.added = true; // one try per trade, even if the buy fails
+  try {
+    const limit = px.coin * (1 + (BUY_SLIP() + 1.5) / 100);
+    const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    p.cost += r.cost; p.qty += r.qty; p.entry = p.cost / p.qty;
+    p.minStop = p.entry * 1.005;
+    if (p.bounce) p.bounce.stop = Math.max(p.bounce.stop, p.minStop);
+    S.day.buys++;
+    log('ADDED to ' + cfg.coinName + ': ' + usd(r.cost) + ' more at ' + r.entry.toPrecision(4) + ' (up ' + gain.toFixed(1) + '%, confidence ' + C.score + '/100: ' + C.why + '). Average price now ' + p.entry.toPrecision(4) + '. Stop moved up to break-even.');
+  } catch (e) { log('Add skipped: ' + e.message); }
 }
 
 async function equity() {

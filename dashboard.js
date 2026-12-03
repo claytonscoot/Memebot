@@ -107,6 +107,8 @@ function card(b) {
       ${plain(b, S)}${b.test ? '<div class="now">Why it was added: ' + esc(b.test) + '</div>' : ''}
       <div class="kv"><div><span>Now</span>${mc(S, S.price)}</div><div><span>${isLive?'Real':'Practice'} P&amp;L</span><b class="${pnl>=0?'up':'dn'}">${sgn(pnl)}</b></div><div><span>Trades</span>${(S.closed||[]).length}</div><div><span>Updated</span>${esc(ago(S.updated))}</div></div>
       ${S.levels && (S.levels.support || S.levels.resistance) ? `<div class="kv"><div><span>Support (1h/daily/weekly)</span>${mc(S, S.levels.support)}</div><div><span>Resistance</span>${mc(S, S.levels.resistance)}</div><div><span>Next resistance</span>${mc(S, S.levels.next)}</div></div>` : ''}
+      ${Number.isFinite(S.confidence) ? `<div class="now">Confidence: <b class="${S.confidence>=75?'up':S.confidence<50?'dn':''}">${S.confidence}/100 ${S.confidence>=75?'(high: buys 25% of balance, can add to a winner)':S.confidence>=50?'(medium: buys 15%)':'(low: buys 10%)'}</b><br><span class="note" style="margin:0">${esc(S.confWhy || '')}</span></div>` : ''}
+      ${p && p.added ? `<div class="now">Added to this trade once (high confidence). Stop is at break-even: ${mc(S, p.minStop)}</div>` : ''}
       ${posHtml}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       <div class="now"><a href="${b.page}">Details</a></div></section>`;
