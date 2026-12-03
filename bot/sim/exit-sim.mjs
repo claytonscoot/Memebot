@@ -29,6 +29,10 @@ function entries(coin, kind) {
     if (b[i + 1][0] - b[i][0] > 30 * 60e3) continue; // data gap
     let ok;
     if (kind === 'random') ok = rnd() < 1 / 60;
+    else if (kind === 'dip') { // diagnostic: buy a pullback that has started to turn (opposite of chasing the hour's rise)
+      const c = b[i][4], s = sma(b, i, 48), dn = c < s * 0.95, turn = c > b[i][1] && b[i - 1][4] > b[i - 1][1] && c > b[i - 2][4];
+      ok = dn && turn;
+    }
     else { // momentum entry similar to the live "up this hour + trend" gates
       const c = b[i][4], up1h = c > b[i - 12][4], trend = c > sma(b, i, 12) && sma(b, i, 12) > sma(b, i - 6, 12);
       const hi24 = Math.max(...b.slice(i - 288, i).map(x => x[2])), notPumped = c < hi24 * 0.97 || c > hi24 * 1.0; // either a pullback or a fresh high
@@ -56,6 +60,8 @@ M['I3 J with volatility trail (3x hourly range, 6-20%)'] = {...J, trail: f => f.
 M['K2 J, partial sale on % only (no $ minimum)'] = {...J, minGain: 'pct'};
 M['K3 J, partial sale if its own net profit >= $0.10'] = {...J, minGain: 'net'};
 M['K4 J, sell ALL when the partial would be too small'] = {...J, minGain: 'fullExit'};
+M['V1 J with a fixed -10% stop (cap)'] = {...J, stopPct: () => 10};
+M['H0 benchmark: hold 48 h, no stop, no target'] = {...base, stopPct: () => 99, armPct: () => 1e9, tp1: () => 1e9, trail: () => 99};
 M['G J + momentum-proxy exit (sell all)'] = {...J, proxy: 'sell'};
 M['L J + momentum-proxy reduce half, then sell'] = {...J, proxy: 'reduce'};
 
@@ -109,7 +115,7 @@ function stats(rs) {
 const coins = data.coins.filter(c => c.bars.length >= 400);
 const res = {at: new Date().toISOString(), candlesFrom: new Date(data.at).toISOString(), coins: coins.length, barMin: 5, size: SIZE, feeSide: FEE_SIDE, netFee: NET_FEE, scenarios: SCEN, results: {}};
 const rows = [];
-for (const kind of ['momentum', 'random']) {
+for (const kind of ['momentum', 'random', 'dip']) {
   seed = 12345; const E = coins.map(c => ({c, idx: entries(c, kind)}));
   const nEntries = E.reduce((s, e) => s + e.idx.length, 0);
   res.results[kind] = {entries: nEntries, coinsWithEntries: E.filter(e => e.idx.length).length, methods: {}};
