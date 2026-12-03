@@ -218,19 +218,6 @@ async function setupLive() {
   }
   return {
     addr,
-    async withdrawAll(to) {
-      const dest = new PublicKey(to);
-      const bal = await conn.getBalance(kp.publicKey);
-      const fee = 5000;
-      if (bal <= fee) return null;
-      const {blockhash, lastValidBlockHeight} = await conn.getLatestBlockhash();
-      const tx = new Transaction({feePayer: kp.publicKey, blockhash, lastValidBlockHeight}).add(SystemProgram.transfer({fromPubkey: kp.publicKey, toPubkey: dest, lamports: bal - fee}));
-      tx.sign(kp);
-      const sig = await conn.sendRawTransaction(tx.serialize());
-      const c = await conn.confirmTransaction({signature: sig, blockhash, lastValidBlockHeight}, 'confirmed');
-      if (c.value.err) throw new Error('Withdraw failed: ' + JSON.stringify(c.value.err));
-      return {sig, sol: (bal - fee) / 1e9};
-    },
     async buy(spendUsd, price, info, solPrice, limit) {
       // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
       // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
@@ -289,6 +276,8 @@ async function setupLive() {
           else if (j && typeof j === 'object' && j.SOL) { tok = {raw: 0n, dec: dec ?? 6, ui: 0}; }
         } catch (e2) {}
         if (!tok) {
+          // Owner (Dec 3): after 2 paid failures, never sell a guessed amount again: only a real balance reading.
+          if ((S.exitPending?.fails || 0) >= 2) throw new Error('Coin balance unreadable right now; not paying for another blind sell attempt (' + e.message.slice(0, 60) + ')');
           if (!(pos.qty > 0) || dec == null) throw e;
           const f = [0.995, 0.98, 0.95, 0.9][Math.min(3, S.sellShrink || 0)];
           tok = {raw: BigInt(Math.floor(pos.qty * 10 ** dec * f)), dec, ui: pos.qty * f};
@@ -296,6 +285,7 @@ async function setupLive() {
         }
       }
       if (tok.raw === 0n) return {out: 0, note: 'no coins left in the wallet'};
+      if (frac >= 1 && pos.qty > 0 && Math.abs(tok.ui / pos.qty - 1) > 0.001) { log('Wallet really holds ' + tok.ui + ' ' + cfg.coinName + ' (record said ' + pos.qty + '): selling the real amount.'); pos.qty = tok.ui; }
       let quoted = null;
       const amt = frac >= 1 ? tok.raw : tok.raw * BigInt(Math.round(frac * 1e6)) / 1000000n, amtUi = Number(amt) / 10 ** tok.dec;
       const sig = await swap(MINT, SOL, amt.toString(), q => {
@@ -316,6 +306,14 @@ async function setupLive() {
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal,
+    // Owner (Dec 3): free check before paying for another sell attempt: a real balance reading plus a sell quote.
+    async sellCheck() {
+      let t = null; try { t = await tokBal(true); } catch (e) { try { t = await this.jupBal(); } catch (e2) {} }
+      if (!t) return {ok: false, why: 'balance unreadable'};
+      if (t.raw === 0n) return {ok: true, why: 'wallet holds none'};
+      const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${MINT}&outputMint=${SOL}&amount=${t.raw}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`).catch(() => null);
+      return Number(q?.outAmount) > 0 ? {ok: true, why: 'balance ' + t.ui + ', quote OK'} : {ok: false, why: 'no sell quote'};
+    },
     // Dec 3: the coin balance from Jupiter (a different service than the busy Solana servers). null if unknown.
     async jupBal() {
       const j = await getJSON(JUP + '/ultra/v1/balances/' + kp.publicKey.toBase58());
@@ -950,6 +948,19 @@ async function step() {
     if (!ex && S.exitPending) { log('The sell reason cleared (' + S.exitPending.why + '), so the failed-sell retries stop.'); S.exitPending = null; }
     // Dec 3 review fix: failed sells cost a network fee each time (388 failures cost about $5.15). After 3 quick tries,
     // wait 1, 2, 4, 8... up to 30 min between tries, and only one try per 30 min once 20 have failed today. No adds meanwhile.
+    if (S.exitPending?.capped && S.exitPending.capDay !== S.day.key) { S.exitPending.capped = false; S.exitPending.nextAt = 0; } // new day, new $0.25
+    if (ex && S.exitPending?.capped && live) {
+      // Owner (Dec 3): this coin used up its $0.25 a day for failed sells. Paid retries stop for THIS coin only (every
+      // other bot keeps trading). Every 10 min a free check reads the real balance and asks for a sell quote; when that
+      // looks sellable, one paid try is allowed.
+      const P = S.exitPending;
+      if (now() - (P.checkAt || 0) < 10 * 60e3) { S.waiting = 'Sell paused for this coin: failed-sell fees hit $0.25 today. Checking every 10 min if it can sell'; return; }
+      P.checkAt = now();
+      const c = await live.sellCheck().catch(e => ({ok: false, why: e.message}));
+      if (!c.ok) { S.waiting = 'Sell paused for this coin (fee cap). Free check: ' + c.why + '. Next check in 10 min'; return; }
+      log('Free check passed (' + c.why + '): one more sell try for ' + cfg.coinName + '.');
+      P.capped = false; P.nextAt = 0;
+    }
     if (ex && S.exitPending && now() < S.exitPending.nextAt) {
       S.waiting = 'Sell failed ' + S.exitPending.fails + ' times (' + S.exitPending.why + '). Next try in ' + Math.ceil((S.exitPending.nextAt - now()) / 60e3) + ' min';
       return;
@@ -986,10 +997,15 @@ async function step() {
         const P = S.exitPending ||= {since: now(), fails: 0, why: ex[0], nextAt: 0};
         P.why = ex[0];
         if (paid) {
-          P.fails++; S.day.sellFails = (S.day.sellFails || 0) + 1;
-          const waitMin = S.day.sellFails >= 20 ? 30 : P.fails <= 3 ? 0 : Math.min(30, 2 ** (P.fails - 4));
+          // each failed attempt that reaches Solana costs about 0.000305 SOL (base fee + priority fee)
+          P.fails++; S.day.sellFails = (S.day.sellFails || 0) + 1; S.day.failFeeUsd = (S.day.failFeeUsd || 0) + 0.000305 * (px.sol || 0);
+          const waitMin = P.fails <= 3 ? 0 : Math.min(30, 2 ** (P.fails - 4));
           P.nextAt = now() + waitMin * 60e3;
-          if (waitMin) { S.alert = 'Sell of ' + cfg.coinName + ' keeps failing (' + P.fails + ' times, ' + S.day.sellFails + ' today). Slowed to one try every ' + waitMin + ' min to save fees.'; log('ALERT: ' + S.alert); }
+          if (S.day.failFeeUsd >= 0.25) {
+            P.capped = true; P.checkAt = now(); P.capDay = S.day.key;
+            S.alert = 'Sell of ' + cfg.coinName + ' keeps failing: ' + S.day.sellFails + ' failed tries today cost ' + usd(S.day.failFeeUsd) + '. Paid retries stopped for this coin only; a free check every 10 min retries once it looks sellable.';
+            log('ALERT: ' + S.alert);
+          } else if (waitMin) { S.alert = 'Sell of ' + cfg.coinName + ' keeps failing (' + P.fails + ' times, ' + usd(S.day.failFeeUsd) + ' in fees today). Next try in ' + waitMin + ' min.'; log('ALERT: ' + S.alert); }
         }
         log('Sell failed, will retry: ' + e.message);
       }
@@ -1162,18 +1178,8 @@ const end = RUN_SECONDS > 0 ? now() + RUN_SECONDS * 1000 : Infinity;
 while (now() < end) {
   const t0 = now();
   try {
-    // Dec 3 review fix: a config file (public GitHub) can no longer send money out. Cash-out only works to the one
-    // address set in the Render env var WITHDRAW_ALLOWED_TO, which is not set, so cash-out is off and the bot trades normally.
-    const cashOutOk = live && cfg.withdrawTo && cfg.withdrawTo === (process.env.WITHDRAW_ALLOWED_TO || '').trim();
-    if (live && cfg.withdrawTo && !cashOutOk && !S.withdrawRefused) { S.withdrawRefused = true; log('Cash-out request in the settings was IGNORED: that address is not the one allowed in Render. No money was sent.'); }
-    if (cashOutOk) {
-      // Cash out: sell any coin, send all SOL to the owner's address, then stop.
-      if (S.pos) { const px = await market.prices(); const r = await live.sell(S.pos, px.coin, info, true, px.sol); log('SOLD for cash-out: ' + sgn(r.out - S.pos.cost)); S.totalPnl += r.out - S.pos.cost; S.pos = null; }
-      const w = await live.withdrawAll(cfg.withdrawTo);
-      if (w) log('Sent ' + w.sol.toFixed(4) + ' SOL to ' + cfg.withdrawTo + ' (' + w.sig + ')');
-      S.waiting = 'Cashed out to ' + cfg.withdrawTo.slice(0, 4) + '…' + cfg.withdrawTo.slice(-4) + '. Not trading.';
-    }
-    else if (S.mode === 'live' && !live) S.waiting = 'Live is switched off';
+    // Owner (Dec 3): the automatic cash-out feature was removed completely. A "withdrawTo" setting does nothing.
+    if (S.mode === 'live' && !live) S.waiting = 'Live is switched off';
     else if (S.blocked) { S.waiting = S.blocked; if (/^Couldn't read/.test(S.blocked) && now() - walletCheckAt > 60e3) await walletCheck(); }
     else await step();
     S.lastError = null;
