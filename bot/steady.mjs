@@ -732,9 +732,59 @@ function ruleCheck(price, info) {
   if (mc <= stopMc) return 'Under the stop level (' + k(stopMc) + '), won\'t buy a falling knife';
   return null;
 }
+// ---------- Loss reviews (owner, Dec 3): after every losing trade, watch the chart for 4 hours and write down why it
+// lost and whether different settings would have made it green. Builds a per-coin record. It only SUGGESTS settings;
+// real-money settings change only when the owner says yes.
+const REVIEW_H = 4;
+function startReview(t, p, why) {
+  const kind = /^Rug/.test(why) ? 'rug' : /Crash|Freeze/.test(why) ? 'crash' : 'stop';
+  S.reviews = (S.reviews || []).filter(r => !r.done || now() - r.at < 7 * 864e5).slice(-30);
+  S.reviews.push({at: t.at, entry: p.entry, exit: t.exit, lowIn: p.low ?? t.exit, highIn: p.peak, kind, why, ctx: p.ctx || null,
+    maxAfter: t.exit, minAfter: t.exit, maxAt: t.at, minBeforeMax: t.exit, done: false});
+  t.review = 'Checking what ' + cfg.coinName + ' does over the next ' + REVIEW_H + ' hours to see if other settings would have won…';
+}
+function updateReviews(price) {
+  for (const r of S.reviews || []) {
+    if (r.done) continue;
+    if (price > r.maxAfter) { r.maxAfter = price; r.maxAt = now(); r.minBeforeMax = r.minAfter; }
+    r.minAfter = Math.min(r.minAfter, price);
+    if (now() - r.at >= REVIEW_H * 3.6e6) finishReview(r);
+  }
+}
+function finishReview(r) {
+  r.done = true;
+  const pc = v => ((v / r.entry - 1) * 100), f = v => (v >= 0 ? '+' : '') + v.toFixed(0) + '%';
+  const hi = pc(r.maxAfter), dip = pc(Math.min(r.lowIn, r.minBeforeMax)), low = pc(r.minAfter), ex = pc(r.exit);
+  const c = r.ctx || {}, causes = [];
+  if (r.kind === 'rug') causes.push('a rug warning (' + r.why.replace(/^Rug warning, sold right away: /, '') + ')');
+  else if (r.kind === 'crash') causes.push('a sudden crash');
+  else causes.push(r.why.toLowerCase());
+  if (c.mktUp != null && c.mktUp < 40) causes.push('the whole market was falling (' + c.mktUp + '% of top coins up)');
+  if (c.ch24h != null && c.ch24h < 0) causes.push('the coin was already down ' + f(c.ch24h) + ' on the day when bought');
+  if (c.ch1h != null && c.ch1h <= 0) causes.push('it wasn\'t rising that hour');
+  if (c.conf != null && c.conf < 60) causes.push('confidence was only ' + c.conf);
+  let verdict, fix = null;
+  if (hi >= 15) {
+    const need = Math.ceil(-dip) + 2;
+    if (need <= 25) { verdict = `It came back to ${f(hi)} later. A stop of −${need}% would have held it and the +15% sale would have made it green.`; fix = {stopPct: need}; }
+    else verdict = `It came back to ${f(hi)} later, but only after dropping ${f(dip)} first: no sensible stop survives that. Buying again after it bounced would have caught it.`, fix = {rebuy: true};
+  } else if (hi >= 0) verdict = `It got back to about where we bought (${f(hi)}) but not to +15%, so no stop setting would have made it a win. A better entry (lower) would have.`, fix = {entry: true};
+  else verdict = `It kept falling (to ${f(low)} vs our sale at ${f(ex)}). Selling was right; a wider stop would have lost more.`;
+  r.text = 'Why it lost: ' + causes.join('; ') + '. Afterwards: ' + verdict;
+  r.fix = fix;
+  const t = (S.closed || []).find(x => x.at === r.at); if (t) t.review = r.text;
+  // per-coin record + a suggestion (never applied automatically)
+  const done = (S.reviews || []).filter(x => x.done);
+  const wider = done.filter(x => x.fix?.stopPct).map(x => x.fix.stopPct), right = done.filter(x => !x.fix).length;
+  S.reviewStats = {losses: done.length, sellWasRight: right, widerStopWouldWin: wider.length, betterEntry: done.filter(x => x.fix?.entry).length, rebuy: done.filter(x => x.fix?.rebuy).length};
+  S.suggestion = wider.length >= 2 && wider.length > right ? `Over ${done.length} losses, a wider stop (about −${Math.max(...wider)}%) would have won ${wider.length} of them. Suggest trying that for ${cfg.coinName} (needs your OK).`
+    : right >= 2 && right >= done.length / 2 ? `Over ${done.length} losses, selling was right ${right} times (the coin kept falling). Current stop looks right for ${cfg.coinName}.`
+    : done.length >= 3 && S.reviewStats.betterEntry >= 2 ? `${cfg.coinName} often comes back only to break-even after a loss: buying lower (a deeper pullback) would help.` : null;
+  log('Loss review: ' + r.text);
+}
 function exitReason(p, price, prev, info) {
   const ch = (price / p.entry - 1) * 100;
-  p.peak = Math.max(p.peak, price);
+  p.peak = Math.max(p.peak, price); p.low = Math.min(p.low ?? p.entry, price);
   if (prev && price / prev - 1 <= -0.4) return ['Crashed ' + Math.round((1 - price / prev) * 100) + '% in 15 seconds (rug?)', true];
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
@@ -806,6 +856,7 @@ async function step() {
   if (!px.coin || !px.sol) throw new Error('No price from Jupiter');
   const prev = S.hist.length ? S.hist[S.hist.length - 1][1] : null;
   S.hist.push([now(), px.coin]);
+  updateReviews(px.coin);
   S.hist = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6);
   noteHigh(px.coin);
   await refreshLevels();
@@ -838,6 +889,7 @@ async function step() {
           const liqs = rugAt(60).map(r => r[1]).filter(Number.isFinite);
           S.rugExit = {at: now(), price: px.coin, liq: info?.liq ?? null, liqBefore: liqs.length ? Math.max(...liqs) : null, count: recent.length, why: ex[0]};
         } else if (pnl > 0) { S.rugExit = null; S.rugExits = []; }
+        if (pnl < 0) startReview(S.closed[0], p, ex[0]);
         S.pos = null; S.lastExitAt = now(); S.sellShrink = 0;
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
       } catch (e) { if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1; log('Sell failed, will retry: ' + e.message); }
@@ -895,7 +947,8 @@ async function step() {
     // Now: the buy level, or price + slippage + 1.5% room, whichever is higher, never more than 3% over the price just checked.
     const limit = Math.min(px.coin * 1.03, Math.max(S.buyAt || 0, px.coin * (1 + (BUY_SLIP() + 1.5) / 100)));
     const r = await T.buy(spend, px.coin, info, px.sol, limit);
-    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin};
+    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin,
+      ctx: {conf: S.confidence ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, mktUp: S.market ? Math.round(S.market.up1h * 100) : null, bounce: !!S.bounceBuy}};
     if (S.bounceBuy) {
       S.pos.bounce = {sup: S.bounceBuy.sup, res: S.bounceBuy.res, stop: S.bounceBuy.stop, legs: 0};
       log('Bounce buy: ' + S.bounceBuy.why);
