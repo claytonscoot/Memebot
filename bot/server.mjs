@@ -286,9 +286,40 @@ async function walletSnap() {
     const out = {at: now(), sol, solPrice: solPx, solUsd: sol * solPx, coinsUsd, total: sol * solPx + coinsUsd, coins,
       unmanaged: coins.filter(c => !c.managed && c.usd >= 0.5)};
     fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(out));
+    lossStop(out.total);
   } catch (e) { if (now() - (walletSnapSaid || 0) > 5 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
 }
 let walletSnapSaid = 0;
+// ---- buy pause (owner, Dec 3): one switch for every bot. On = no new buys and no adds; stops and sells keep running and
+// nothing is sold because of it. Turned on by the owner's Pause button on the dashboard, or automatically when the whole
+// wallet falls 60% within a day. Only the owner turns it back off (through Claude: a commit of bot/resume.json). ----
+const ctlFile = () => `${branchDir('audit-data')}/control.json`;
+function readCtl() { try { return JSON.parse(fs.readFileSync(ctlFile(), 'utf8')); } catch (e) { return {paused: false}; } }
+function setPause(why, by) {
+  const c = readCtl(); if (c.paused) return c;
+  const n = {paused: true, why, by, at: now()};
+  fs.writeFileSync(ctlFile(), JSON.stringify(n)); say('BUYING PAUSED: ' + why); return n;
+}
+function lossStop(total) {
+  if (!(total > 0)) return;
+  const f = `${branchDir('audit-data')}/equity.json`;
+  let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
+  h.push([now(), +total.toFixed(2)]); h = h.filter(([t]) => t >= now() - 24 * 3.6e6);
+  fs.writeFileSync(f, JSON.stringify(h));
+  const hi = Math.max(...h.map(x => x[1])), last2 = h.slice(-2);
+  // two readings in a row at or under 40% of the day's high (one odd reading can't trigger it)
+  if (last2.length === 2 && last2.every(x => x[1] <= hi * 0.4)) setPause(`the wallet fell 60%+ in a day ($${hi.toFixed(2)} high, $${total.toFixed(2)} now). Automatic stop`, 'loss stop');
+}
+function checkResume() {
+  const c = readCtl(); if (!c.paused) return;
+  let r; try { r = JSON.parse(fs.readFileSync(`${ROOT}/bot/resume.json`, 'utf8')); } catch (e) { return; }
+  const at = Date.parse(r.resumeAt);
+  if (at > c.at && at <= now() + 5 * 60e3) {
+    fs.writeFileSync(ctlFile(), JSON.stringify({paused: false, resumedAt: now(), note: r.note || 'resumed by the owner', lastPause: c}));
+    try { fs.unlinkSync(`${branchDir('audit-data')}/equity.json`); } catch (e) {} // start the 60% day count fresh
+    say('Buying RESUMED by the owner: ' + (r.note || ''));
+  }
+}
 async function solanaBalances() {
   const call = async (url, method, params) => { const r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), signal: AbortSignal.timeout(15000)}); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (j.error) throw new Error(JSON.stringify(j.error).slice(0, 80)); return j.result; };
   const urls = [...new Set([process.env.RPC_URL, 'https://api.mainnet-beta.solana.com'].filter(Boolean))];
@@ -325,6 +356,12 @@ function tradeHistory() {
 http.createServer((req, res) => { try { handle(req, res); } catch (e) { say('web error: ' + e.message); try { res.end(); } catch (e2) {} } }).listen(PORT, () => say('Listening on ' + PORT));
 function handle(req, res) {
   const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/pause') { // the dashboard's Pause button (it can only pause, never resume)
+    const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
+    if (req.method !== 'POST' || !LIVE || !started) { res.writeHead(req.method === 'POST' ? 503 : 405, hdr); return res.end('{}'); }
+    const c = setPause('you pressed Pause on the dashboard', 'owner');
+    res.writeHead(200, hdr); return res.end(JSON.stringify(c));
+  }
   if (u.pathname === '/info') {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
@@ -468,7 +505,7 @@ setInterval(keepLock, 10e3);
 setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}`); } catch (e) {} } }, 5 * 60e3);
 setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
 setInterval(saveKV, 5e3);
-setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
+setInterval(() => { if (!started) return; pullMain(); checkResume(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);

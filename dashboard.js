@@ -56,7 +56,8 @@ async function load() {
     .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})));
   // Dec 3 review fix: one server reading of EVERYTHING in the wallet (all SOL + every coin, managed or not), and every
   // real-money trade ever made, including bots that were removed. Both are used below when available.
-  const [data, snap, H] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json')]);
+  const [data, snap, H, CTL] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json'), fromServer('audit-data/control.json')]);
+  showPause(CTL);
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');
@@ -105,6 +106,20 @@ async function load() {
   const all = (H && Array.isArray(H.trades) ? H.trades.map(t => ({...t, sup: sups[t.coin]})) : live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))))).sort((a, b) => b.at - a.at).slice(0, 100);
   $('trades').innerHTML = all.map(tradeRow).join('');
   $('tradesE').hidden = all.length > 0;
+}
+// ---------- Buy pause (owner, Dec 3): one tap to stop all new buys; open trades keep their stops ----------
+function showPause(c) {
+  const box = $('pauseBox'); if (!box) return;
+  if (c && c.paused) { box.innerHTML = `<div class="on"><b class="dn">Buying is PAUSED</b> since ${esc(when(c.at))}: ${esc(c.why)}.<br>No new buys or adds. Open trades keep their stop losses and can still sell. To turn buying back on, ask Claude.</div>`; return; }
+  if (box.dataset.state === 'busy') return;
+  box.innerHTML = `<button id="pauseBtn" type="button">Pause all buying</button>`;
+  $('pauseBtn').onclick = async e => {
+    const b = e.currentTarget;
+    if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Tap again to pause all buying'; setTimeout(() => { if (b.isConnected) { b.classList.remove('arm'); b.textContent = 'Pause all buying'; } }, 6000); return; }
+    box.dataset.state = 'busy'; b.disabled = true; b.textContent = 'Pausing…';
+    try { const r = await fetch(LIVESRV.replace('/state/', '/pause'), {method: 'POST', signal: AbortSignal.timeout(10000)}); const j = await r.json(); box.dataset.state = ''; showPause(r.ok ? j : null); if (!r.ok && $('pauseBtn')) $('pauseBtn').textContent = 'Could not reach the bots. Try again.'; }
+    catch (err) { box.dataset.state = ''; b.disabled = false; b.classList.remove('arm'); b.textContent = 'Could not reach the bots. Try again.'; }
+  };
 }
 // ---------- Robinhood-style rows ----------
 const OPEN = new Set(JSON.parse((() => { try { return localStorage.getItem('openRows') || '[]'; } catch (e) { return '[]'; } })()));

@@ -586,6 +586,14 @@ function openTradesUsd() {
   } catch (e) {}
   return sum;
 }
+// Owner (Dec 3): buy pause. The server keeps one switch in audit-data/control.json: the owner's Pause button, or the
+// automatic stop when the whole wallet falls 60% in a day. While it's on: no new buys and no adds. Stops and sells keep
+// running, nothing is sold because of it. If the switch can't be read, buying stays off (safe side).
+function buyPause() {
+  const root = process.env.STATE_ROOT; if (!root) return null;
+  let t; try { t = fs.readFileSync(root + '/audit-data/control.json', 'utf8'); } catch (e) { return e.code === 'ENOENT' ? null : 'the pause switch could not be read'; }
+  try { const c = JSON.parse(t); return c.paused ? (c.why || 'paused by the owner') : null; } catch (e) { return 'the pause switch could not be read'; }
+}
 function strongSignal(info) {
   if (cfg.kind === 'new' || S.downMarket || !live) return null;
   if (!(info?.buy5m > info?.sell5m)) return null;
@@ -641,6 +649,7 @@ function rugRecheck(price, info) {
 const mcOrPx = v => { const m = mcapOf(v, info); return m ? k(m) + ' MC' : '$' + v.toPrecision(4); };
 function canBuy(price, info) {
   if (S.pos) return 'Already holding';
+  { const pz = live && buyPause(); if (pz) return 'Buying is PAUSED (' + pz + '). Open trades keep their stops.'; }
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
@@ -1075,6 +1084,7 @@ async function maybeAdd(p, px, info, C, T) {
   if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
   if (S.exitPending) return;
+  if (live && buyPause()) return; // owner's buy pause also stops adds
   // Dec 3 review fix: adds follow the same down-market rule as buys (coin rising against the market, more buyers than sellers)
   if (marketDown()) {
     const mine = own1h(px.coin), bar = Math.max(0, S.market.med1h) + 2, b = info?.buy1h ?? info?.buy5m, sl = info?.sell1h ?? info?.sell5m;

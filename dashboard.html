@@ -64,6 +64,10 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 .log{font-size:13px;max-height:260px;overflow:auto;margin:0;padding:0;list-style:none}
 .log li{padding:4px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}}
+.pausebox{margin:12px 0 4px}
+.pausebox .on{background:rgba(220,60,60,.12);border:1px solid var(--dn);border-radius:12px;padding:10px 12px;font-size:14px}
+.pausebox button{width:100%;padding:12px;border-radius:12px;border:1px solid var(--dn);background:transparent;color:var(--dn);font-weight:600;font-size:15px}
+.pausebox button.arm{background:var(--dn);color:#fff}
 </style>
 <style>
 .bots{display:grid;gap:14px;margin-top:20px}
@@ -148,6 +152,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
     <div><span>Trades</span><b id="nClosed">–</b></div>
     <div><span>Win rate</span><b id="wr">–</b></div>
   </div>
+  <div id="pauseBox" class="pausebox"></div>
   <div class="bar"><i id="prog" style="width:0"></i></div>
   <p class="note" id="progT" style="margin-top:6px"></p>
 </section>
