@@ -72,7 +72,8 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
     return {symbol: t.symbol, liq: num(t.liquidity), mcap: mc, supply: mc && up ? mc / up : null, holders: num(t.holderCount), decimals: num(t.decimals),
       mintOff: t.audit?.mintAuthorityDisabled, freezeOff: t.audit?.freezeAuthorityDisabled,
       top10: num(t.audit?.topHoldersPercentage), devPct: num(t.audit?.devBalancePercentage), sus: t.audit?.isSus === true,
-      organic: t.organicScoreLabel || null, buy5m: num(t.stats5m?.buyVolume), sell5m: num(t.stats5m?.sellVolume), buy1h: num(t.stats1h?.buyVolume), sell1h: num(t.stats1h?.sellVolume)};
+      organic: t.organicScoreLabel || null, buy5m: num(t.stats5m?.buyVolume), sell5m: num(t.stats5m?.sellVolume), buy1h: num(t.stats1h?.buyVolume), sell1h: num(t.stats1h?.sellVolume),
+      ch1h: num(t.stats1h?.priceChange), ch24h: num(t.stats24h?.priceChange), created: Date.parse(t.firstPool?.createdAt || t.createdAt || '') || null};
   }
 };
 
@@ -630,6 +631,17 @@ function canBuy(price, info) {
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
+  // Owner (Dec 3, 4:12 AM CT): every bot needs the daily AND hourly trend up (daily may be flat), read from Jupiter's
+  // own 24h/1h change so the daily reading is never missing. Real money also needs a coin with at least 1 full day of
+  // trading history; younger coins are practice only.
+  if (live && cfg.minCoinAgeH !== 0) {
+    if (!info.created) return 'Coin age unknown: real-money buys need at least 1 day of history';
+    const ageH = (now() - info.created) / 3.6e6;
+    if (ageH < (cfg.minCoinAgeH ?? 24)) return 'Coin is only ' + (ageH < 1 ? Math.round(ageH * 60) + ' min' : ageH.toFixed(1) + 'h') + ' old: real money waits for 1 full day of history';
+  }
+  if (info.ch24h == null) return 'No 24h reading yet from Jupiter';
+  if (info.ch24h < -1) return 'Daily trend down (' + info.ch24h.toFixed(1) + '% today). Needs up or flat on the day';
+  if (info.ch1h == null || !(info.ch1h > 0)) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour). Needs up on the hour';
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
     // plus the coin's current safety numbers. After a red flag it pauses 2 min, then buys if everything is clean again.
@@ -733,6 +745,30 @@ function exitReason(p, price, prev, info) {
   const minGain = cfg.minProfitUsd ?? Math.max(1, p.cost * 0.1);
   const bigEnough = gainUsd >= minGain;
   if (p.minStop && price <= p.minStop) return ['Stop at break-even after adding to the trade', true];
+  // Owner (Dec 3, 4:12 AM CT): one exit plan for every bot, so a typical win is bigger than a typical loss.
+  //  - stop just under support, never wider than -10%
+  //  - once the trade has been up 8%, the stop moves to break-even
+  //  - sell a third at +15% (when that's a real amount), the rest trails 12% under its high, never under break-even
+  // Open trades switch over only if they're above -10% right now (switching must never force an instant loss-sell).
+  if (p.rules !== 2 && price > p.entry * 0.9) {
+    p.rules = 2;
+    const sup = p.bounce ? p.bounce.sup : levelsAt(p.entry)?.sup?.v;
+    const supStop = sup && sup < p.entry ? sup * 0.97 : 0;
+    p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
+    log('New exit plan: stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%), a third at +15%, then a 12% trailing stop.');
+  }
+  if (p.rules === 2) {
+    if (p.bounce && price >= p.bounce.res * 1.03) { // broke through resistance: lift the stop under it, aim for the next line
+      const old = p.bounce.res, nx = levelsAt(price).res;
+      p.bounce.res = nx ? nx.v : old * 1.3; p.bounce.legs = (p.bounce.legs || 0) + 1; p.stopFloor = Math.max(p.stopFloor, old * 0.97);
+      log('Broke through resistance. Stop moved up under it to ' + mcOrPx(p.stopFloor) + '.');
+    }
+    if (p.peak >= p.entry * 1.08) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005);
+    if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005, p.peak * 0.88);
+    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
+    if (!p.half && ch >= 15 && bigEnough) return ['Took a third off at +15%', false, 1 / 3];
+    return null;
+  }
   // Only for trades the bot pyramided into (owner, Dec 3: "case by case", keep each bot's own selling rules): sell a
   // third at +50%, then the rest trails 20% under its high and never goes under break-even. Every other trade keeps
   // its bot's normal exits (bounce/resistance hold, runner, take profit, stops).
@@ -786,13 +822,13 @@ async function step() {
         const r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac);
         if (frac < 1) { // partial sale: book that slice, keep the rest open
           const part = p.cost * frac, pnl = r.out - part;
-          S.closed.unshift({cost: part, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
+          S.closed.unshift({cost: part, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig: r.sig});
           S.day.pnl += pnl; S.totalPnl += pnl; p.cost -= part; p.qty *= 1 - frac; p.half = true;
           log('SOLD part of ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl) + '. The rest rides with the stop at break-even or better.');
           S.waiting = 'Holding the runner'; return;
         }
         const pnl = r.out - p.cost;
-        S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, sig: r.sig});
+        S.closed.unshift({cost: p.cost, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig: r.sig});
         S.closed = S.closed.slice(0, 500);
         S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now();
         if (/Stop|Crash|Freeze/.test(ex[0])) { S.needRecover = true; S.lastStopPrice = px.coin; }
