@@ -212,12 +212,17 @@ async function setupLive() {
       return {sig, sol: (bal - fee) / 1e9};
     },
     async buy(spendUsd, price, info, solPrice, limit) {
-      const sol0 = await solBal(), tok0 = await tokBal();
+      // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
+      // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
+      const sol0 = await solBalCached();
+      let tok0 = null; try { tok0 = await tokBal(); } catch (e) {}
+      let quotedQty = null;
       const lamports = Math.floor(spendUsd / solPrice * 1e9);
       if (sol0 - lamports / 1e9 < cfg.solReserve) throw new Error('Not enough SOL in the bot wallet (has ' + sol0.toFixed(4) + ' SOL)');
-      const dec = info.decimals ?? tok0.dec;
+      const dec = info.decimals ?? tok0?.dec ?? cfg.decimals;
+      if (dec == null) throw new Error('Coin decimals unknown yet, will try again');
       const sig = await swap(SOL, MINT, lamports, q => {
-        const got = Number(q.outAmount) / 10 ** dec, implied = spendUsd / got;
+        const got = Number(q.outAmount) / 10 ** dec, implied = spendUsd / got; quotedQty = got;
         const worse = implied / price - 1;
         if (worse * 100 > cfg.maxPriceImpactPct) throw new Error('Quote is ' + (worse * 100).toFixed(2) + '% worse than the market price, over your ' + cfg.maxPriceImpactPct + '% limit. Skipped.');
         // limit price: even the WORST fill the swap allows (quote minus slippage) must be at or under the limit
@@ -226,11 +231,15 @@ async function setupLive() {
       }, BUY_SLIP()).catch(async e => {
         if (!e.unconfirmed) throw e;
         await new Promise(r => setTimeout(r, 5000));
-        const t = await tokBal(); if (t.ui > tok0.ui) { log('Buy landed even though confirmation timed out: recording it'); return e.unconfirmed; }
+        const t = await tokBal(); if (tok0 && t.ui > tok0.ui) { log('Buy landed even though confirmation timed out: recording it'); return e.unconfirmed; }
         throw e;
       });
-      const sol1 = await solBalFresh(), tok1 = await tokBal();
-      const qty = tok1.ui - tok0.ui, cost = (sol0 - sol1) * solPrice;
+      let sol1 = null, tok1 = null;
+      try { sol1 = await solBalFresh(); } catch (e) {}
+      try { if (tok0) tok1 = await tokBal(); } catch (e) {}
+      const qty = tok0 && tok1 ? tok1.ui - tok0.ui : quotedQty;
+      const cost = sol1 != null && sol0 - sol1 > 0 ? (sol0 - sol1) * solPrice : spendUsd + 0.02;
+      if (!(tok0 && tok1)) log('Couldn\'t re-read the coin balance after the buy (busy Solana server): recorded the quoted amount');
       if (qty <= 0) throw new Error('Swap confirmed but no JIMMY arrived. Check ' + sig);
       return {cost, qty, entry: cost / qty, sig};
     },
@@ -844,7 +853,7 @@ async function maybeAdd(p, px, info, C, T) {
 async function equity() {
   if (!live) return S.cash + (S.pos ? S.pos.qty * (S.price || S.pos.entry) : 0);
   S.walletUsd = (await live.balanceUsd(S.solPrice)) + (cfg.solReserve + 0.002) * S.solPrice; // all SOL in the shared bot wallet
-  if (!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 15 * 60e3 : 60e3)) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
+  if (!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 60 * 60e3 : 60e3)) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
   return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }
 const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE, JSON.stringify(S)); };
