@@ -102,7 +102,7 @@ async function bounceWatch() {
   let fetches = 0, changed = false;
   const wp = {}; // watch-list prices, once a minute (kept out of the 3-second feed to avoid rate limits)
   for (let i = 0; i < list.length; i += 50) {
-    try { const r = await fetch(`${JUP}/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
+    try { const r = await jupFetch(`/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, 8, 'bounce prices'); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
   }
   // Chart lines survive restarts (saved next to the bounce bots, so they're also kept in memory/KV). Coins with no lines
   // yet go first; a failed download (usually "too many requests") is retried in 5 min instead of 20.
@@ -178,6 +178,55 @@ async function bounceWatch() {
 }
 let bounceSaidAt = 0;
 
+// ---- MB-48 (Dec 3, master assignment #6): ONE Jupiter request queue for the whole server ----
+// Every Jupiter call from every bot thread (quotes, swap builds, balance reads) and the server's own feeds goes through
+// here, served in priority order: 1 emergency exit, 2 protective sell quote, 3 sell swap build, 4 pending/sell checks,
+// 5 position management, 6 adds, 7 new buys, 8 discovery/info, 9 research (readiness dry runs). A "too many requests"
+// answer pauses EVERYONE (doubling backoff), and a request that waited past its limit is refused instead of being sent
+// late (a stale quote is never handed back to be signed: the bot re-quotes).
+const JQ_GAP = +(process.env.JUP_GAP_MS || 150), JQ_CONC = +(process.env.JUP_CONC || 3);
+const JQ = {q: [], active: 0, lastAt: 0, backoffUntil: 0, backoffMs: 0, seq: 0, timer: null,
+  stats: {since: Date.now(), byPrio: {}, limited: 0, timeouts: 0, errors: 0}};
+const jqMaxWait = p => p <= 3 ? 20e3 : p <= 5 ? 30e3 : p <= 7 ? 15e3 : 60e3;
+function jupQueued(path, {method = 'GET', body = null, prio = 8, maxWaitMs, label = ''} = {}) {
+  return new Promise((resolve, reject) => {
+    JQ.q.push({path, method, body, prio, label, at: Date.now(), until: Date.now() + (maxWaitMs || jqMaxWait(prio)), tries: 0, resolve, reject, seq: JQ.seq++});
+    jqPump();
+  });
+}
+function jqStat(p) { return JQ.stats.byPrio[p] ||= {n: 0, ok: 0, limited: 0, timeouts: 0, waitMsSum: 0, waitMsMax: 0, upMsSum: 0}; }
+function jqPump() {
+  clearTimeout(JQ.timer); JQ.timer = null;
+  const t = Date.now();
+  for (const it of [...JQ.q]) if (t > it.until) { JQ.q.splice(JQ.q.indexOf(it), 1); JQ.stats.timeouts++; jqStat(it.prio).timeouts++; it.reject(Object.assign(new Error('queue timeout'), {status: 503})); }
+  if (!JQ.q.length) return;
+  JQ.q.sort((a, b) => a.prio - b.prio || a.seq - b.seq);
+  const head = JQ.q[0];
+  // during a rate-limit pause only an emergency exit may go, and only after a short wait
+  const pauseLeft = JQ.backoffUntil - t, gate = head.prio === 1 ? Math.min(pauseLeft, head.at + 300 - t) : pauseLeft;
+  const wait = Math.max(gate, JQ.lastAt + JQ_GAP - t);
+  if (JQ.active >= JQ_CONC) return; // a finishing request pumps again
+  if (wait > 0) { JQ.timer = setTimeout(jqPump, Math.max(5, Math.min(wait, Math.min(...JQ.q.map(x => x.until)) - t + 1))); return; } // wake for the next send or the next expiry
+  JQ.q.shift(); JQ.active++; JQ.lastAt = t; head.tries++;
+  const st = jqStat(head.prio), waited = t - head.at, t1 = Date.now();
+  fetch(JUP + head.path, {method: head.method, body: head.body, headers: {accept: 'application/json', ...(head.body ? {'content-type': 'application/json'} : {})}, signal: AbortSignal.timeout(15000)})
+    .then(async r => {
+      const text = await r.text();
+      if (r.status === 429) {
+        JQ.stats.limited++; st.limited++;
+        JQ.backoffMs = Math.min(15e3, JQ.backoffMs ? JQ.backoffMs * 2 : 1000); JQ.backoffUntil = Date.now() + JQ.backoffMs;
+        if (head.tries < (head.prio <= 3 ? 4 : 2) && Date.now() < head.until) { JQ.q.push(head); return; } // back in line, keeps its priority
+      } else if (r.ok) { JQ.backoffMs = 0; }
+      st.n++; if (r.ok) st.ok++; st.waitMsSum += waited; st.waitMsMax = Math.max(st.waitMsMax, waited); st.upMsSum += Date.now() - t1;
+      head.resolve({status: r.status, text, waitedMs: waited});
+    })
+    .catch(e => { JQ.stats.errors++; st.n++; head.reject(e); })
+    .finally(() => { JQ.active--; jqPump(); });
+}
+// a plain fetch-like helper for the server's own Jupiter calls (feeds, wallet snapshot)
+async function jupFetch(path, prio, label) { const r = await jupQueued(path, {prio, label}); return {ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(r.text)}; }
+setInterval(() => { try { fs.writeFileSync(`${branchDir('audit-data')}/jupiter-queue.json`, JSON.stringify({at: Date.now(), queued: JQ.q.length, queuedByPrio: JQ.q.reduce((a, x) => (a[x.prio] = (a[x.prio] || 0) + 1, a), {}), active: JQ.active, backoffMs: JQ.backoffMs, gapMs: JQ_GAP, concurrency: JQ_CONC, ...JQ.stats})); } catch (e) {} }, 60e3);
+
 // ---- shared price feed ----
 let prices = {}, priceAt = 0, priceAtMs = {}, mints = new Set();
 async function priceLoop() {
@@ -185,7 +234,7 @@ async function priceLoop() {
     try {
       const all = [SOL, ...mints], got = {};
       for (let i = 0; i < all.length; i += 50) {
-        const r = await fetch(`${JUP}/price/v3?ids=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)});
+        const r = await jupFetch(`/price/v3?ids=${all.slice(i, i + 50).join(',')}`, 5, 'price feed');
         if (r.ok) Object.assign(got, await r.json());
       }
       // Dec 3: keep each coin's last price on its own clock. Jupiter sometimes leaves a coin out of one answer, and
@@ -204,7 +253,7 @@ async function infoLoop() {
     const all = [...mints];
     for (let i = 0; i < all.length; i += 50) {
       try {
-        const r = await fetch(`${JUP}/tokens/v2/search?query=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(10000)});
+        const r = await jupFetch(`/tokens/v2/search?query=${all.slice(i, i + 50).join(',')}`, 5, 'info feed');
         if (r.ok) { const j = await r.json(); for (const t of Array.isArray(j) ? j : []) { const id = t.id || t.address; if (id) { infos[id] = t; infoAtMs[id] = now(); } } }
       } catch (e) {}
       await new Promise(r => setTimeout(r, 1500));
@@ -232,7 +281,7 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
     LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
@@ -302,11 +351,11 @@ async function walletSnap() {
   try {
     // Jupiter's balance read first; if it's busy ("too many requests"), read the same balances straight from Solana.
     let b = null, why = '';
-    try { const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)}); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
+    try { const r = await jupFetch(`/ultra/v1/balances/${BOT_WALLET}`, 8, 'wallet snapshot'); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
     if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { const f = botReading(); if (f) { lossStop(f.total, 'bots\' own readings'); fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(f)); throw new Error(why + '; Solana ' + e.message + ' (used the bots\' own readings: $' + f.total.toFixed(2) + ')'); } throw new Error(why + '; Solana ' + e.message); });
     const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
     const ids = [SOL, ...held.map(([m]) => m)], px = {};
-    for (let i = 0; i < ids.length; i += 50) { try { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); } catch (e) {} }
+    for (let i = 0; i < ids.length; i += 50) { try { const q = await jupFetch(`/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, 8, 'wallet prices'); if (q.ok) Object.assign(px, await q.json()); } catch (e) {} }
     for (const id of ids) if (!px[id] && prices[id] && now() - (priceAtMs[id] || 0) < 5 * 60e3) px[id] = prices[id]; // fall back to the bots' shared price feed
     const solPx = Number(px[SOL]?.usdPrice); if (!solPx) throw new Error('no SOL price');
     const managed = new Set(), names = {};
@@ -478,6 +527,15 @@ function handle(req, res) {
     if (req.method !== 'POST' || !LIVE || !started) { res.writeHead(req.method === 'POST' ? 503 : 405, hdr); return res.end('{}'); }
     const c = setPause('you pressed Pause on the dashboard', 'owner');
     res.writeHead(200, hdr); return res.end(JSON.stringify(c));
+  }
+  if (u.pathname === '/jupq') { // bot threads' Jupiter calls (MB-48 queue)
+    const path = u.searchParams.get('path') || '', prio = Math.max(1, Math.min(9, +u.searchParams.get('p') || 8));
+    if (!/^\/(swap\/v1\/(quote|swap)|ultra\/v1\/balances\/|tokens\/v2\/|price\/v3)/.test(path)) { res.writeHead(400); return res.end('{}'); }
+    const go = body => jupQueued(path, {method: req.method, body: body || null, prio, label: u.searchParams.get('l') || ''})
+      .then(r => { res.writeHead(r.status, {'content-type': 'application/json', 'x-queue-wait-ms': String(r.waitedMs)}); res.end(r.text); })
+      .catch(e => { res.writeHead(e.status || 502, {'content-type': 'application/json'}); res.end(JSON.stringify({error: e.message})); });
+    if (req.method === 'POST') { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => go(b)); return; }
+    return go(null);
   }
   if (u.pathname === '/wallet-feed') { res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(walletFeed || {})); }
   if (u.pathname === '/info') {
