@@ -316,6 +316,14 @@ async function setupLive() {
     },
     async balanceUsd(solPrice) { return Math.max(0, (await solBalCached()) - cfg.solReserve - 0.002) * solPrice; }, // small margin under the fee reserve
     tokBal,
+    // Dec 3: the coin balance from Jupiter (a different service than the busy Solana servers). null if unknown.
+    async jupBal() {
+      const j = await getJSON(JUP + '/ultra/v1/balances/' + kp.publicKey.toBase58());
+      const b = j?.[MINT], dec = info?.decimals ?? cfg.decimals ?? 6;
+      if (b && b.amount != null) return {raw: BigInt(b.amount), dec, ui: Number(b.uiAmount)};
+      if (j && typeof j === 'object' && j.SOL) return {raw: 0n, dec, ui: 0};
+      return null;
+    },
     // Whole wallet value: all SOL plus every token it holds, priced by Jupiter. One snapshot, so it never double counts.
     async walletTotal(solPrice) {
       let usdTotal = (await conn.getBalance(kp.publicKey)) / 1e9 * solPrice;
@@ -897,6 +905,12 @@ function exitReason(p, price, prev, info) {
   return null;
 }
 
+// Real on-chain cost of coins left behind by old bugs (Dec 3 review, from the buy transactions).
+// USELESS: the 04:20 UTC buy paid 0.265543 SOL for 179.05 coins at SOL $71.35; 71.86 were never sold.
+const ADOPT_COST = {
+  'Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk': {qty: 179.05144, sol: 0.265543, solPrice: 71.35, why: 'real cost from the 04:20 UTC buy transaction'}
+};
+
 // ---------- main loop ----------
 let info = S.info || null, infoAt = 0;
 async function step() {
@@ -918,6 +932,13 @@ async function step() {
   if (S.pos) {
     const p = S.pos; p.last = px.coin; p.value = p.qty * px.coin;
     const ex = exitReason(p, px.coin, prev, info);
+    if (!ex && S.exitPending) { log('The sell reason cleared (' + S.exitPending.why + '), so the failed-sell retries stop.'); S.exitPending = null; }
+    // Dec 3 review fix: failed sells cost a network fee each time (388 failures cost about $5.15). After 3 quick tries,
+    // wait 1, 2, 4, 8... up to 30 min between tries, and only one try per 30 min once 20 have failed today. No adds meanwhile.
+    if (ex && S.exitPending && now() < S.exitPending.nextAt) {
+      S.waiting = 'Sell failed ' + S.exitPending.fails + ' times (' + S.exitPending.why + '). Next try in ' + Math.ceil((S.exitPending.nextAt - now()) / 60e3) + ' min';
+      return;
+    }
     if (ex) {
       try {
         const frac = ex[2] || 1;
@@ -925,7 +946,7 @@ async function step() {
         if (frac < 1) { // partial sale: book that slice, keep the rest open
           const part = p.cost * frac, pnl = r.out - part;
           S.closed.unshift({cost: part, out: r.out, pnl, why: ex[0], at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig: r.sig});
-          S.day.pnl += pnl; S.totalPnl += pnl; p.cost -= part; p.qty *= 1 - frac; p.half = true;
+          S.day.pnl += pnl; S.totalPnl += pnl; p.cost -= part; p.qty *= 1 - frac; p.half = true; S.exitPending = null; S.alert = null;
           log('SOLD part of ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl) + '. The rest rides with the stop at break-even or better.');
           S.waiting = 'Holding the runner'; return;
         }
@@ -941,12 +962,25 @@ async function step() {
           S.rugExit = {at: now(), price: px.coin, liq: info?.liq ?? null, liqBefore: liqs.length ? Math.max(...liqs) : null, count: recent.length, why: ex[0]};
         } else if (pnl > 0) { S.rugExit = null; S.rugExits = []; }
         if (pnl < 0) startReview(S.closed[0], p, ex[0]);
-        S.pos = null; S.lastExitAt = now(); S.sellShrink = 0;
+        S.pos = null; S.lastExitAt = now(); S.sellShrink = 0; S.exitPending = null; S.alert = null;
         log('SOLD ' + cfg.coinName + ' (' + ex[0] + '): ' + sgn(pnl));
-      } catch (e) { if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1; log('Sell failed, will retry: ' + e.message); }
+      } catch (e) {
+        if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1;
+        // Only failures that reached Solana cost a fee; a refused quote or a busy server costs nothing and retries freely.
+        const paid = /on chain|not confirmed/i.test(e.message);
+        const P = S.exitPending ||= {since: now(), fails: 0, why: ex[0], nextAt: 0};
+        P.why = ex[0];
+        if (paid) {
+          P.fails++; S.day.sellFails = (S.day.sellFails || 0) + 1;
+          const waitMin = S.day.sellFails >= 20 ? 30 : P.fails <= 3 ? 0 : Math.min(30, 2 ** (P.fails - 4));
+          P.nextAt = now() + waitMin * 60e3;
+          if (waitMin) { S.alert = 'Sell of ' + cfg.coinName + ' keeps failing (' + P.fails + ' times, ' + S.day.sellFails + ' today). Slowed to one try every ' + waitMin + ' min to save fees.'; log('ALERT: ' + S.alert); }
+        }
+        log('Sell failed, will retry: ' + e.message);
+      }
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
-    if (S.pos) {
+    if (S.pos && !S.exitPending) { // Dec 3 review fix: never add to a trade while its sell is failing
       const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
       await maybeAdd(S.pos, px, info, C, T);
@@ -956,13 +990,21 @@ async function step() {
   if (live && !S.pos && now() - (S.adoptAt || 0) > (process.env.STATE_ROOT ? 10 : 2) * 60e3) { // every 10 min on the server: ~25 bots share one Solana connection
     S.adoptAt = now();
     try {
-      const t = await live.tokBal(), val = t.ui * px.coin;
+      // Dec 3 review fix: a busy Solana server used to make this fail silently, so leftovers were never picked up.
+      // Now Jupiter's balance read is the backup, failures are logged, and it retries in 2 min instead of 10.
+      let t = null; try { t = await live.tokBal(); } catch (e) { t = await live.jupBal(); }
+      if (!t) throw new Error('no balance reading from Solana or Jupiter');
+      const val = t.ui * px.coin;
       if (val >= 0.5) {
-        S.pos = {cost: val, qty: t.ui, entry: px.coin, peak: px.coin, last: px.coin, at: now(), sig: null, adopted: true};
-        log('Found ' + cfg.coinName + ' worth ' + usd(val) + ' in the wallet with no trade recorded (a buy that landed late). Now managing it with the normal stop loss and targets.');
+        // Cost basis: what was really paid (from the chain) when we know it; otherwise today's value, marked as such.
+        const known = ADOPT_COST[MINT];
+        const cost = known ? Math.min(1, t.ui / known.qty) * known.sol * known.solPrice : val;
+        // Stops and targets count from the price when it was found (a stop measured from the old buy would sell at once).
+        S.pos = {cost, qty: t.ui, entry: px.coin, peak: px.coin, last: px.coin, at: now(), sig: null, adopted: true, costSource: known ? known.why : 'value when found (buy cost unknown)'};
+        log('Found ' + cfg.coinName + ' worth ' + usd(val) + ' in the wallet with no trade recorded. Now managing it with the normal stop loss and targets, counted from today\'s price. Cost basis ' + usd(cost) + ' (' + S.pos.costSource + ').');
         return;
       }
-    } catch (e) {}
+    } catch (e) { S.adoptAt = now() - 8 * 60e3; log('Couldn\'t check the wallet for leftover ' + cfg.coinName + ' (' + String(e.message).slice(0, 80) + '). Trying again in 2 min.'); }
   }
   await refreshMarket();
   { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confWhy = C0.why; S.strongBuy = null;
@@ -1032,6 +1074,12 @@ async function maybeAdd(p, px, info, C, T) {
   if (px.coin < p.entry * 1.05) return;                                      // and the trade clearly in profit
   if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
+  if (S.exitPending) return;
+  // Dec 3 review fix: adds follow the same down-market rule as buys (coin rising against the market, more buyers than sellers)
+  if (marketDown()) {
+    const mine = own1h(px.coin), bar = Math.max(0, S.market.med1h) + 2, b = info?.buy1h ?? info?.buy5m, sl = info?.sell1h ?? info?.sell5m;
+    if (mine == null || mine < bar || !(b > sl)) return;
+  }
   const cash = await T.balanceUsd(px.sol);
   const bal = cash; // owner (Dec 3): no $20 cash reserve. balanceUsd already keeps 0.022 SOL back for fees and coin-account rent
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
@@ -1087,15 +1135,8 @@ async function walletCheck() {
 // Dec 3: a failed start-up wallet read no longer blocks the bot (it only looks for leftover coins, which the normal
 // 2-minute adopt check also does). Bots also start a few seconds apart so they don't all hit Solana at once.
 try { fixTerminus(); } catch (e) {}
-// Same guard for a trade already open: if its recorded entry is 20%+ away from the price seen at the buy (USELESS was
-// recorded 39% under the real price at 04:20 UTC by the old code), reset it to the price seen so stops/targets are right.
-try {
-  const p = S.pos;
-  if (p && p.seen && p.entry && Math.abs(p.entry / p.seen - 1) > 0.2) {
-    const was = p.entry; p.entry = p.seen * 1.01; p.qty = p.cost / p.entry; p.peak = Math.max(p.entry, p.last || 0);
-    log('Corrected the open trade record: entry ' + was.toPrecision(4) + ' was 20%+ off the price at the buy, now ' + p.entry.toPrecision(4));
-  }
-} catch (e) {}
+// Dec 3 review fix: removed the startup "entry correction". It rebuilt the coin amount from a wrong cost (qty = cost / entry),
+// which cut USELESS's record from 179 to 107 coins, so the stop-loss sold only part and left 71.86 coins unmanaged.
 if (process.env.STATE_ROOT) await sleep(Math.random() * 20e3);
 await walletCheck();
 
@@ -1105,7 +1146,11 @@ const end = RUN_SECONDS > 0 ? now() + RUN_SECONDS * 1000 : Infinity;
 while (now() < end) {
   const t0 = now();
   try {
-    if (live && cfg.withdrawTo) {
+    // Dec 3 review fix: a config file (public GitHub) can no longer send money out. Cash-out only works to the one
+    // address set in the Render env var WITHDRAW_ALLOWED_TO, which is not set, so cash-out is off and the bot trades normally.
+    const cashOutOk = live && cfg.withdrawTo && cfg.withdrawTo === (process.env.WITHDRAW_ALLOWED_TO || '').trim();
+    if (live && cfg.withdrawTo && !cashOutOk && !S.withdrawRefused) { S.withdrawRefused = true; log('Cash-out request in the settings was IGNORED: that address is not the one allowed in Render. No money was sent.'); }
+    if (cashOutOk) {
       // Cash out: sell any coin, send all SOL to the owner's address, then stop.
       if (S.pos) { const px = await market.prices(); const r = await live.sell(S.pos, px.coin, info, true, px.sol); log('SOLD for cash-out: ' + sgn(r.out - S.pos.cost)); S.totalPnl += r.out - S.pos.cost; S.pos = null; }
       const w = await live.withdrawAll(cfg.withdrawTo);

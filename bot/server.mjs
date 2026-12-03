@@ -49,8 +49,22 @@ function coinList() {
     try { const c = JSON.parse(fs.readFileSync(`${ROOT}/bot/${f}`, 'utf8')); if (c.contract && !c.paperOnly) out.push({id: name, cfg: `${ROOT}/bot/${f}`, branch: `${name}-data`, file: `${name}.json`}); } catch (e) {}
   }
   const ad = branchDir('auto-data');
+  // Dec 3 review fix (TERMINUS kept running after removal): the auto-adder deletes a removed coin's config file, but the
+  // saved copy in memory (Key Value) brought it back on every restart. A config whose coin is no longer on the auto list
+  // and holds no trade is now deleted in both places, so the bot stays stopped.
+  let autoMints = null; try { autoMints = new Set(JSON.parse(fs.readFileSync(`${ad}/coins.json`, 'utf8')).map(x => x.mint)); } catch (e) {}
   for (const f of fs.readdirSync(ad).filter(f => f.endsWith('-config.json'))) {
     const key = f.replace('-config.json', '');
+    if (autoMints && started) {
+      let mint = null, st = {}; try { mint = JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract; } catch (e) {}
+      try { st = JSON.parse(fs.readFileSync(`${ad}/${key}.json`, 'utf8')); } catch (e) {}
+      if (mint && !autoMints.has(mint) && !st.pos) {
+        try { fs.unlinkSync(`${ad}/${f}`); } catch (e) {}
+        if (kv) kv.del('f:auto-data/' + f).catch(() => {}); delete cache['auto-data/' + f];
+        say(`[auto] ${key}: removed from the auto list, so its bot is stopped for good`);
+        continue;
+      }
+    }
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
   const bd = branchDir('bounce-data');
@@ -251,6 +265,46 @@ function runAuto() {
   p.on('exit', () => { clearTimeout(t); reconcile(); });
 }
 
+// ---- whole-wallet snapshot (Dec 3 review fix): the dashboard total and "Where the money went" both use this one
+// reading of everything in the wallet (Jupiter's on-chain balances x prices), so coins no bot is managing still count. ----
+async function walletSnap() {
+  if (!started) return;
+  try {
+    const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)});
+    if (!r.ok) throw new Error('balances HTTP ' + r.status);
+    const b = await r.json();
+    if (!b || typeof b !== 'object' || !b.SOL) throw new Error('no balance answer');
+    const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
+    const ids = [SOL, ...held.map(([m]) => m)], px = {};
+    for (let i = 0; i < ids.length; i += 50) { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); }
+    const solPx = Number(px[SOL]?.usdPrice); if (!solPx) throw new Error('no SOL price');
+    const managed = new Set(), names = {};
+    for (const [k, v] of Object.entries(stateFiles())) { const c = v?.cfg; if (c?.contract) { names[c.contract] = c.coinName; if (v.pos && v.mode === 'live') managed.add(c.contract); } }
+    const coins = held.map(([m, v]) => ({mint: m, name: names[m] || m.slice(0, 6), qty: Number(v.uiAmount), usd: Number(v.uiAmount) * (Number(px[m]?.usdPrice) || 0), managed: managed.has(m)}))
+      .sort((x, y) => y.usd - x.usd);
+    const sol = Number(b.SOL.uiAmount), coinsUsd = coins.reduce((a, c) => a + c.usd, 0);
+    const out = {at: now(), sol, solPrice: solPx, solUsd: sol * solPx, coinsUsd, total: sol * solPx + coinsUsd, coins,
+      unmanaged: coins.filter(c => !c.managed && c.usd >= 0.5)};
+    fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(out));
+  } catch (e) { if (now() - (walletSnapSaid || 0) > 15 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
+}
+let walletSnapSaid = 0;
+// Every real-money trade from every bot, including bots that were removed or retired (Dec 3 review fix: the dashboard
+// only counted bots still running, so 5 trades / -$5.04 were missing).
+function tradeHistory() {
+  if (!started) return;
+  const trades = [];
+  for (const [k, v] of Object.entries(stateFiles())) {
+    if (!v || !Array.isArray(v.closed)) continue;
+    const coin = v.cfg?.coinName || k.split('/')[1].replace('.json', '');
+    if (v.mode === 'live') for (const t of v.closed) trades.push({...t, coin, file: k});
+    if (v.liveHistory?.closed) for (const t of v.liveHistory.closed) trades.push({...t, coin, file: k});
+  }
+  trades.sort((a, b) => b.at - a.at);
+  const pnl = trades.reduce((a, t) => a + (t.pnl || 0), 0);
+  try { fs.writeFileSync(`${branchDir('audit-data')}/history.json`, JSON.stringify({at: now(), n: trades.length, wins: trades.filter(t => t.pnl > 0).length, pnl, trades: trades.slice(0, 300)})); } catch (e) {}
+}
+
 // ---- HTTP: price feed for the bots + health page ----
 http.createServer((req, res) => { try { handle(req, res); } catch (e) { say('web error: ' + e.message); try { res.end(); } catch (e2) {} } }).listen(PORT, () => say('Listening on ' + PORT));
 function handle(req, res) {
@@ -402,6 +456,8 @@ setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);
+setTimeout(walletSnap, 20e3); setInterval(walletSnap, 60e3);
+setTimeout(tradeHistory, 25e3); setInterval(tradeHistory, 60e3);
 setInterval(() => bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
 process.on('SIGTERM', () => {
   say('Stopping: saving everything first.'); started = started && 'stopping';

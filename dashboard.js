@@ -1,6 +1,6 @@
 // One view-only dashboard for every bot. It cannot trade.
 {
-var lastLivePnl = null, walletNet = null, lastWallet = null, lastCoins = null, deposited = null;
+var lastLivePnl = null, walletNet = null, lastWallet = null, lastCoins = null, deposited = null, SNAP = null;
 const RAW = 'https://raw.githubusercontent.com/claytonscoot/Memebot/';
 const BOTS = [
   {key: 'steady', name: 'STEADY', src: 'steady-data/steady.json', page: 'steady.html', fresh: true},
@@ -54,7 +54,10 @@ async function load() {
   const bounce = (await fromServer('bounce-data/active.json')) || [];
   const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})))
     .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})));
-  const data = await Promise.all(LIST.map(get));
+  // Dec 3 review fix: one server reading of EVERYTHING in the wallet (all SOL + every coin, managed or not), and every
+  // real-money trade ever made, including bots that were removed. Both are used below when available.
+  const [data, snap, H] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json')]);
+  SNAP = snap && Date.now() - snap.at < 10 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');
   // shared wallet: newest SOL reading + every live open position
@@ -64,26 +67,30 @@ async function load() {
   // (about half the real value). Now: SOL cash (newest reading from any bot) + what every open trade is worth right now.
   const solFresh = live.filter(b => Number.isFinite(b.S.walletUsd)).sort((a, b) => (b.S.updated || 0) - (a.S.updated || 0))[0];
   const coinsUsd = live.reduce((a, b) => a + (b.S.pos && typeof b.S.pos === 'object' && b.S.pos.qty ? b.S.pos.qty * (b.S.price || b.S.pos.entry) : 0), 0);
-  const wallet = solFresh ? solFresh.S.walletUsd + coinsUsd : fresh ? fresh.S.walletTotalUsd : null;
+  const wallet = SNAP ? SNAP.total : solFresh ? solFresh.S.walletUsd + coinsUsd : fresh ? fresh.S.walletTotalUsd : null;
   const hist = bots.filter(b => b.S.liveHistory).map(b => ({...b.S.liveHistory, name: b.name}));
-  const liveClosed = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))));
+  const liveClosed = H && Array.isArray(H.trades) ? H.trades : live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))));
   const livePnl = hist.reduce((a, h) => a + (h.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.totalPnl || 0), 0) + live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0);
   const newest = Math.max(0, ...live.map(b => b.S.updated || 0));
   $('status').innerHTML = (Date.now() - newest > 30 * 60e3 ? '<b>Bots seem stopped.</b> ' : '<b>Running.</b> ') + 'Last update ' + esc(ago(newest)) + '.';
   $('wallet').textContent = wallet != null ? usd(wallet) : '–';
   const nPos = live.filter(b => b.S.pos && b.S.pos.qty).length;
-  $('pnl').innerHTML = wallet != null ? (solFresh ? `<span>Cash (SOL) <b>${usd(solFresh.S.walletUsd)}</b></span><span>${nPos} open trade${nPos === 1 ? '' : 's'} <b>${usd(coinsUsd)}</b></span>` : 'in the bot wallet') : 'waiting for the first live reading';
-  lastWallet = solFresh ? wallet : null; lastCoins = coinsUsd;
+  const unm = SNAP ? SNAP.unmanaged || [] : [];
+  $('pnl').innerHTML = wallet == null ? 'waiting for the first live reading'
+    : SNAP ? `<span>Cash (SOL) <b>${usd(SNAP.solUsd)}</b></span><span>${nPos} open trade${nPos === 1 ? '' : 's'} <b>${usd(coinsUsd)}</b></span>${unm.length ? `<span class="dn">Not managed by a bot: <b>${unm.map(c => esc(c.name) + ' ' + usd(c.usd)).join(', ')}</b></span>` : ''}`
+    : solFresh ? `<span>Cash (SOL) <b>${usd(solFresh.S.walletUsd)}</b></span><span>${nPos} open trade${nPos === 1 ? '' : 's'} <b>${usd(coinsUsd)}</b></span><span class="sub">Whole-wallet reading not available: coins no bot manages are missing</span>` : 'in the bot wallet';
+  lastWallet = SNAP || solFresh ? wallet : null; lastCoins = SNAP ? SNAP.coinsUsd : coinsUsd;
   if (typeof loadMoney === 'function') loadMoney(); // so 'Where the money went' uses the same coin values as the total
   $('pnl').className = 'chg';
   // Dec 3: show the parts separately so they add up: closed trades (money already made/lost) + open trades (paper gain/loss now)
-  const openPnl = live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0), closedPnl = livePnl - openPnl;
+  const openPnl = live.reduce((a, b) => a + (b.S.pos ? (b.S.pos.value ?? b.S.pos.cost) - b.S.pos.cost : 0), 0), closedPnl = H ? H.pnl : livePnl - openPnl;
   $('livePnl').textContent = sgn(closedPnl); $('livePnl').className = closedPnl >= 0 ? 'up' : 'dn';
   $('openPnl').textContent = sgn(openPnl); $('openPnl').className = openPnl >= 0 ? 'up' : 'dn';
   $('nOpen').textContent = live.filter(b => b.S.pos).length;
-  $('nClosed').textContent = liveClosed.length;
-  $('wr').textContent = liveClosed.length ? Math.round(liveClosed.filter(t => t.pnl > 0).length / liveClosed.length * 100) + '%' : '–';
-  lastLivePnl = livePnl; showProgress();
+  const nC = H ? H.n : liveClosed.length, nW = H ? H.wins : liveClosed.filter(t => t.pnl > 0).length;
+  $('nClosed').textContent = nC;
+  $('wr').textContent = nC ? Math.round(nW / nC * 100) + '%' : '–';
+  lastLivePnl = closedPnl + openPnl; showProgress();
   $('addr').textContent = live.find(b => b.S.wallet)?.S.wallet || 'not live yet';
   // owner (Dec 3): current trades at the top
   const liveSorted = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.pos?.at || 0) - (a.S.pos?.at || 0));
@@ -94,7 +101,8 @@ async function load() {
   $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
   $('bots').innerHTML = idle.map(botRow).join('') || '<div class="empty" style="padding:14px">No real-money bots running.</div>';
   $('testBots').innerHTML = bots.filter(b => b.S.mode !== 'live').map(card).join('') || '<div class="empty">No practice bots.</div>';
-  const all = live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name})))).sort((a, b) => b.at - a.at).slice(0, 100);
+  const sups = {}; for (const b of bots) if (b.S.cfg?.coinName) sups[b.S.cfg.coinName] = supplyOf(b.S);
+  const all = (H && Array.isArray(H.trades) ? H.trades.map(t => ({...t, sup: sups[t.coin]})) : live.flatMap(b => (b.S.closed || []).map(t => ({...t, coin: b.name, sup: supplyOf(b.S)}))).concat(hist.flatMap(h => h.closed.map(t => ({...t, coin: h.name}))))).sort((a, b) => b.at - a.at).slice(0, 100);
   $('trades').innerHTML = all.map(tradeRow).join('');
   $('tradesE').hidden = all.length > 0;
 }
@@ -146,6 +154,7 @@ function cardBody(b, withTitle) {
     else if (p) {
       const v = p.value ?? p.cost, trailing = c.trailStartPct && p.peak / p.entry - 1 >= c.trailStartPct / 100, stop = trailing ? p.peak * (1 - c.trailPct / 100) : c.stopLossPct ? p.entry * (1 - c.stopLossPct / 100) : null, tp = p.tp ? p.tp : c.takeProfitPct ? p.entry * (1 + c.takeProfitPct / 100) : null;
       posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Sells at (take profit)</span>${mc(S, tp)}</div><div><span>${trailing ? 'Rising stop' : 'Stop'}</span>${mc(S, stop)}</div></div>`;
+      if (p.adopted) posHtml += `<div class="now">Found in the wallet with no trade record, now managed. Cost: ${esc(p.costSource || 'unknown')}. Stop and targets count from the price when it was found.</div>`;
       if (p.rules === 2) {
         const third = !p.half ? p.entry * 1.15 : null, be = p.stopFloor >= p.entry;
         posHtml = `<div class="kv"><div><span>Paid</span>${usd(p.cost)}</div><div><span>Worth now</span><b class="${v>=p.cost?'up':'dn'}">${usd(v)} (${sgn(v-p.cost)})</b></div><div><span>Bought at</span>${mc(S, p.entry)}</div><div><span>Highest so far</span>${mc(S, p.peak)}</div>${third ? `<div><span>Sells a third at (+15%)</span>${mc(S, third)}</div>` : `<div><span>Third already sold</span>rest rides</div>`}<div><span>${p.half ? 'Trailing stop (12% under high)' : be ? 'Stop (break-even)' : 'Stop'}</span>${mc(S, p.stopFloor)}</div></div>`;
@@ -165,6 +174,7 @@ function cardBody(b, withTitle) {
       ${S.reviewStats ? `<div class="now review"><b>Loss reviews for this coin:</b> ${S.reviewStats.losses} checked · selling was right ${S.reviewStats.sellWasRight} · a wider stop would have won ${S.reviewStats.widerStopWouldWin} · needed a better entry ${S.reviewStats.betterEntry}${S.suggestion ? '<br><b>Suggestion:</b> ' + esc(S.suggestion) : ''}</div>` : ''}
       ${p && p.added ? `<div class="now">Added to this trade once (high confidence). Stop is at break-even: ${mc(S, p.minStop)}</div>` : ''}
       ${p ? '' : posHtml}
+      ${S.alert ? `<div class="now"><b class="dn">Alert:</b> ${esc(S.alert)}</div>` : ''}
       <div class="now">Right now: <b>${esc(S.waiting || (b.key==='scalper' ? 'scanning' : '–'))}</b>${S.lastError ? '<br>Problem: ' + esc(S.lastError) : ''}</div>
       ${b.page && b.page !== '#' ? `<div class="now"><a href="${b.page}">Full page</a></div>` : ''}`;
   }
@@ -224,20 +234,24 @@ function showProgress() {
   if (deposited != null && lastWallet != null) walletNet = lastWallet - deposited;
   const net = walletNet ?? lastLivePnl; if (net == null) return;
   if (deposited && lastWallet != null) { const d = lastWallet - deposited; $('allTime').innerHTML = `<span class="${d >= 0 ? 'up' : 'dn'}">${sgn(d)} (${d >= 0 ? '+' : ''}${(d / deposited * 100).toFixed(1)}%)</span> <span class="sub">since you deposited ${usd(deposited)}</span>`; }
+  // Dec 3 review fix: the bot's own result and the separate $375 goal are shown apart, in plain words.
   const prog = Math.max(0, Math.min(1, net / GOAL));
   $('prog').style.width = (prog * 100).toFixed(1) + '%';
-  $('progT').textContent = net >= 0
-    ? usd(net) + ' of $' + GOAL + ' won back (' + (prog * 100).toFixed(1) + '%).'
-    : (walletNet != null && deposited != null ? 'Wallet is ' + usd(lastWallet) + ' vs. ' + usd(deposited) + ' put in: ' : '') + 'down ' + usd(-net) + ', so ' + usd(GOAL - net) + ' to go to win back $' + GOAL + '. Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + '.';
+  const at = ' Updated ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + '.';
+  const botLine = walletNet != null && deposited != null ? 'Bot result: ' + sgn(net) + ' (wallet ' + usd(lastWallet) + ' vs ' + usd(deposited) + ' deposited).' : 'Bot result: ' + sgn(net) + '.';
+  $('progT').textContent = botLine + ' Goal: win back your earlier $' + GOAL + ' manual-trading loss. '
+    + (net >= 0 ? usd(net) + ' of $' + GOAL + ' so far (' + (prog * 100).toFixed(1) + '%).' : 'The bot has to make back its own ' + usd(-net) + ' first, then $' + GOAL + ' more: ' + usd(GOAL - net) + ' in total.') + at;
 }
 async function loadMoney() {
   let A = await fromServer('audit-data/audit.json');
   if (!A) { try { const r = await fetch(RAW + 'audit-data/audit.json?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return; A = await r.json(); } catch (e) { return; } }
   const p = A.solPriceNow, sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
   const D = sum(A.deposits, d => d.dSol), X = sum(A.deposits, d => d.dSol * (d.solPrice || p));
-  const swaps = A.txs.filter(t => t.kind === 'swap'), others = A.txs.filter(t => t.kind === 'other');
-  const S = sum(swaps, t => t.dSol), Fs = sum(swaps, t => t.fee), O = sum(others, t => t.dSol), R = A.rentLocked;
-  const T0 = sum(A.accounts, a => a.usd || 0), T = T0 > 0 ? T0 : (lastCoins || 0), nEmpty = A.accounts.filter(a => !a.ui).length;
+  const swaps = A.txs.filter(t => t.kind === 'swap'), others = A.txs.filter(t => t.kind === 'other'), refunds = A.txs.filter(t => t.kind === 'rent_refund');
+  const S = sum(swaps, t => t.dSol), Fs = sum(swaps, t => t.fee), O = sum(others, t => t.dSol), RR = sum(refunds, t => t.dSol), R = A.rentLocked;
+  // Dec 3 review fix: coins are valued from the whole-wallet reading (Jupiter's live balances), never from the audit's
+  // old coin list, which the free Solana server stopped updating (it priced coins sold hours ago: the $27.37 total).
+  const T = SNAP ? SNAP.coinsUsd : (lastCoins || 0), nEmpty = A.accounts.filter(a => !a.ui).length;
   const rows = [
     ['You deposited', X, A.deposits.map(d => `${d.dSol.toFixed(4)} SOL on ${when(d.at)} at $${(d.solPrice || p).toFixed(2)}`).join('; ')],
     ['SOL price change since then', D * p - X, `SOL is $${p.toFixed(2)} now. The wallet holds SOL, so this moves with the SOL price.`],
@@ -245,12 +259,13 @@ async function loadMoney() {
     ['Solana network fees', -Fs * p, `${swaps.length} transactions`],
     ['Parked in coin accounts (refundable)', -R * p, `${A.accounts.length} coin accounts, ${nEmpty} empty. Solana holds about $0.11 per coin account; it comes back when an empty one is closed.`],
   ];
-  if (Math.abs(O) > 1e-6) rows.push(['Other wallet moves', O * p, `${others.length} transactions`]);
+  if (Math.abs(RR) > 1e-6) rows.push(['Rent refunds (empty coin accounts closed)', RR * p, `${refunds.length} accounts closed. Not deposits.`]);
+  if (Math.abs(O) > 1e-6) rows.push(['Failed transactions and other moves', O * p, `${others.length} transactions (${A.failedTx || 0} failed transactions, each still paid a network fee)`]);
   const now = A.solNow * p + T;
   deposited = X; walletNet = now - X; showProgress();
   $('money').innerHTML = rows.map(([k, v, n]) => `<tr><td style="white-space:normal">${esc(k)}<div class="n">${esc(n)}</div></td><td class="${v >= 0 ? 'up' : 'dn'}" style="text-align:right;white-space:nowrap">${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}</td></tr>`).join('')
     + `<tr><td style="white-space:normal"><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
-  $('moneyNote').textContent = 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
+  $('moneyNote').textContent = (SNAP ? '' : 'Coin values are only the open trades right now (whole-wallet reading not available). ') + 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
 }
 setInterval(loadMoney, 60e3);
 }

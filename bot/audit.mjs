@@ -46,6 +46,9 @@ for (const s of sigs.reverse()) {
   const kind = Object.values(tokChanges).some(v => Math.abs(v) > 0) ? 'swap' : dSol > 0 ? 'deposit' : 'other';
   txs.push({sig: s.signature, at: t.blockTime * 1000, err: !!t.meta.err, dSol, fee: feePayer ? t.meta.fee / 1e9 : 0, kind, tokChanges, created, closed});
 }
+// Dec 3 review fix: SOL that comes back from closing the wallet's own empty coin accounts (the server does this, and pays
+// the fee) is a rent refund, not a deposit. A deposit is SOL sent in by someone else (the wallet didn't pay the fee).
+for (const x of txs) if (x.kind === 'deposit' || x.kind === 'rent_refund') x.kind = x.closed > 0 || x.fee > 0 ? 'rent_refund' : 'deposit';
 const deposits = txs.filter(x => x.kind === 'deposit');
 for (const d of deposits) if (!d.solPrice) d.solPrice = await solPriceAt(d.at);
 const nowPrice = await solPriceAt(Date.now() - 120e3);
@@ -64,6 +67,6 @@ let px = {};
 if (mints.length) { try { px = await (await fetch('https://lite-api.jup.ag/price/v3?ids=' + mints.join(','))).json(); } catch (e) {} }
 for (const a of accts) a.usd = a.ui * (Number(px[a.mint]?.usdPrice) || 0);
 const out = {at: Date.now(), wallet: W, solNow: bal, solPriceNow: nowPrice, deposits, fees: txs.reduce((s, x) => s + x.fee, 0), nTx: txs.length, failedTx: txs.filter(x => x.err).length,
-  swaps: txs.filter(x => x.kind === 'swap').length, others: txs.filter(x => x.kind === 'other'), accounts: accts, rentLocked: accts.reduce((s, a) => s + a.lamports, 0), txs};
+  swaps: txs.filter(x => x.kind === 'swap').length, others: txs.filter(x => x.kind === 'other'), rentRefunds: txs.filter(x => x.kind === 'rent_refund').reduce((a, x) => a + x.dSol, 0), accounts: accts, rentLocked: accts.reduce((s, a) => s + a.lamports, 0), txs};
 fs.mkdirSync(OUT.replace(/\/[^/]+$/, ''), {recursive: true}); fs.writeFileSync(OUT + '.tmp', JSON.stringify(out)); fs.renameSync(OUT + '.tmp', OUT);
 console.log(JSON.stringify({solNow: bal, solPriceNow: nowPrice, deposits: deposits.map(d => [new Date(d.at).toISOString(), d.dSol, d.solPrice]), fees: out.fees, nTx: out.nTx, failed: out.failedTx, accounts: accts.length, rentLocked: out.rentLocked}, null, 1));
