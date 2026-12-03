@@ -306,8 +306,38 @@ async function priceLoop() {
       // replacing the whole list made that bot blind ("No price from Jupiter", LEAN missed a minute+ while holding).
       if (got[SOL]) { priceAt = now(); for (const [m, v] of Object.entries(got)) if (v?.usdPrice) { prices[m] = v; priceAtMs[m] = priceAt; } }
     } catch (e) {}
-    await new Promise(r => setTimeout(r, 3000));
+    await new Promise(r => setTimeout(r, 5000)); // Dec 3 4 PM: was 3 s; Jupiter refused ~80% of calls, DexScreener (below) fills gaps
   }
+}
+// Dec 3 4:10 PM CT: second, free price source. Jupiter refused ~80% of the server's requests at 4 PM, so prices aged
+// up to 15 s. DexScreener (separate service, 300 calls/min free) is read every 4 s; a bot gets Jupiter's price when it
+// is under 10 s old, otherwise DexScreener's (under 15 s old), otherwise Jupiter's up to 45 s as before.
+let dsPrices = {}, dsAtMs = {}, dsStats = {calls: 0, ok: 0, fail: 0};
+async function dexLoop() {
+  for (;;) {
+    try {
+      const all = [SOL, ...mints];
+      for (let i = 0; i < all.length; i += 30) {
+        dsStats.calls++;
+        const r = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${all.slice(i, i + 30).join(',')}`, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(8000)});
+        if (!r.ok) { dsStats.fail++; continue; }
+        dsStats.ok++;
+        const best = {};
+        for (const p of await r.json()) { const m = p?.baseToken?.address, px = Number(p?.priceUsd), liq = Number(p?.liquidity?.usd) || 0;
+          if (m && px > 0 && (!best[m] || liq > best[m].liq)) best[m] = {px, liq}; }
+        const t = now(); for (const [m, b] of Object.entries(best)) { dsPrices[m] = b.px; dsAtMs[m] = t; }
+      }
+    } catch (e) { dsStats.fail++; }
+    await new Promise(r => setTimeout(r, 4000));
+  }
+}
+dexLoop();
+function bestPrice(m) {
+  const t = now(), ja = t - (priceAtMs[m] || 0), da = t - (dsAtMs[m] || 0);
+  if (prices[m] && ja < 10e3) return {...prices[m], at: priceAtMs[m], src: 'jupiter'};
+  if (dsPrices[m] && da < 15e3) return {usdPrice: dsPrices[m], at: dsAtMs[m], src: 'dexscreener'};
+  if (prices[m] && ja < 45e3) return {...prices[m], at: priceAtMs[m], src: 'jupiter'};
+  return null;
 }
 
 // ---- shared coin-info feed (Dec 3): ~30 bots each asking Jupiter for coin info got "too many requests", so bots
@@ -646,8 +676,8 @@ function handle(req, res) {
   if (u.pathname === '/prices') {
     const id = u.searchParams.get('ids'); mints.add(id);
     res.writeHead(200, {'content-type': 'application/json'});
-    const ok = m => prices[m] && now() - (priceAtMs[m] || 0) < 45e3; // a few missed updates are fine; older is not
-    return res.end(JSON.stringify(ok(id) && ok(SOL) ? {[id]: {...prices[id], at: priceAtMs[id]}, [SOL]: {...prices[SOL], at: priceAtMs[SOL]}} : {})); // review C: each price carries when it was read
+    const a = bestPrice(id), b = bestPrice(SOL); // Jupiter, or DexScreener when Jupiter's price is old (Dec 3)
+    return res.end(JSON.stringify(a && b ? {[id]: a, [SOL]: b} : {})); // review C: each price carries when it was read
   }
   // Live results for the dashboard (only once this server is the one trading for real)
   const m = u.pathname.match(/^\/state\/([a-z0-9-]+)\/([A-Za-z0-9_-]+\.json)$/);
@@ -812,7 +842,7 @@ reconcile();
 setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
 setInterval(keepLock, 10e3);
 setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}${o.ready ? ' | ' + o.ready.kind + ' check ' + (o.ready.ok ? 'READY' : 'NOT ready (' + o.ready.stage + ': ' + String(o.ready.why || '').slice(0, 80) + ')') + ' ' + Math.round((Date.now() - o.ready.at) / 60e3) + ' min ago' : ''}`); } catch (e) {} } }, 5 * 60e3);
-setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
+setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago (DexScreener backup: ${dsStats.ok}/${dsStats.calls} ok). Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)
 setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
