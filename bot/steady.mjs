@@ -17,6 +17,14 @@
 //   - max slippage and max price impact on every swap
 //   - daily loss limit (no more buys that day), total loss limit (no more buys at all)
 import fs from 'node:fs';
+import {BroadcastChannel} from 'node:worker_threads';
+// Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
+// protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
+// so the sell gets the shared Jupiter/Solana request budget first.
+const PRIO = new BroadcastChannel('memebot-priority'); PRIO.unref?.();
+const exitsNow = new Map(); // bot id -> until
+PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); };
+const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 
 const STATE_FILE = process.argv[2] || 'steady.json';
 const CONFIG_FILE = process.env.CONFIG_FILE || new URL('./steady-config.json', import.meta.url); // other coins: CONFIG_FILE=bot/<coin>-config.json
@@ -52,7 +60,7 @@ async function getJSON(url, opts = {}) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
   try {
     const r = await fetch(url, {...opts, signal: ctl.signal, headers: {accept: 'application/json', ...(opts.body ? {'content-type': 'application/json'} : {})}});
-    if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    if (!r.ok) { if (r.status === 429 && S?.exitTiming) S.exitTiming.limited = (S.exitTiming.limited || 0) + 1; throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120)); }
     return await r.json();
   } finally { clearTimeout(t); }
 }
@@ -146,6 +154,7 @@ async function setupLive() {
   // ordinary lookup every free Solana server allows, unlike the "search all accounts" call that keeps getting refused.
   const ATA_PROG = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
   const atas = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'].map(p => PublicKey.findProgramAddressSync([kp.publicKey.toBuffer(), new PublicKey(p).toBuffer(), mintPk.toBuffer()], ATA_PROG)[0]);
+  const wsolAta = PublicKey.findProgramAddressSync([kp.publicKey.toBuffer(), new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA').toBuffer(), new PublicKey(SOL).toBuffer()], ATA_PROG)[0].toBase58();
   const tokBalAta = async () => {
     let raw = 0n, dec = null;
     for (const a of atas) {
@@ -194,11 +203,19 @@ async function setupLive() {
     return null;
   }
   async function swap(inputMint, outputMint, amountRaw, check, slipPct = cfg.maxSlippagePct) {
-    const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`);
+    const T = swapTiming || (swapTiming = {kind: swapKind, trigger: now()});
+    // Protective sells retry a rate-limited quote quickly (3 tries) instead of waiting for the next check.
+    const getQ = () => getJSON(`${JUP}/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`);
+    let q; for (let i = 0; ; i++) { try { q = await getQ(); break; } catch (e) { if (swapKind !== 'sell' || i >= 2 || !/HTTP 429/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 400 * (i + 1))); } }
+    T.quote = now();
     check(q); // throws if the price is too far off what we expect
     const s = await getJSON(JUP + '/swap/v1/swap', {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
+    T.built = now();
     const tx = VersionedTransaction.deserialize(Buffer.from(s.swapTransaction, 'base64'));
+    // Review (Dec 3): check what Jupiter built before signing: only known programs, our wallet pays, the quote is for
+    // exactly what we asked, the priority fee is within the cap, and no plain SOL transfer goes to anyone else.
+    { const bad = checkTx(tx, q, inputMint, outputMint, amountRaw); if (bad) { const err = new Error('Not signed: ' + bad); err.refused = true; throw err; } }
     // Review default (Dec 3): simulate first, for free. A swap that would fail on chain is not sent (saves the failed-tx fee).
     // If the simulation itself can't run (busy RPC), the swap goes ahead as before.
     try { const sim = await conn.simulateTransaction(tx, {sigVerify: false, replaceRecentBlockhash: false, commitment: 'processed'});
@@ -212,6 +229,7 @@ async function setupLive() {
     // a restart, and nothing else is sent for this coin until that outcome is known.
     S.pendingTx = {sig, kind: swapKind, why: swapWhy, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight, sentAt: now()};
     save();
+    T.sent = now();
     try { await conn.sendRawTransaction(tx.serialize(), {maxRetries: 3}); }
     catch (e) { const st = await conn.getSignatureStatuses([sig], {searchTransactionHistory: true}).catch(() => null); if (!st?.value?.[0]) { S.pendingTx = null; e.refused = true; } throw e; } // refused before it reached Solana: free, nothing pending
     log('Sent swap ' + sig);
@@ -226,10 +244,33 @@ async function setupLive() {
       if (!c) { const err = new Error('Swap not confirmed yet (' + e.message + '). Its outcome is tracked; nothing else is sent until it is known'); err.unconfirmed = sig; throw err; }
       log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
     }
+    T.confirmed = now();
+    S.lastSwapTiming = {kind: T.kind, at: T.trigger, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
     if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
     return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
   }
-  let swapKind = null, swapWhy = null;
+  let swapKind = null, swapWhy = null, swapTiming = null;
+  const OK_PROGRAMS = new Set(['JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4', 'ComputeBudget111111111111111111111111111111', '11111111111111111111111111111111',
+    'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL', 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr']);
+  function checkTx(tx, q, inMint, outMint, amountRaw) {
+    const m = tx.message, keys = m.staticAccountKeys.map(k => k.toBase58());
+    if (keys[0] !== addr) return 'the fee payer is not the bot wallet';
+    if (q.inputMint !== inMint || q.outputMint !== outMint || String(q.inAmount) !== String(amountRaw)) return 'the quote does not match the requested swap';
+    let cuPrice = 0, cuLimit = 1400000;
+    for (const ix of m.compiledInstructions) {
+      const prog = keys[ix.programIdIndex]; // programs can't come from lookup tables, so this list is complete
+      if (!OK_PROGRAMS.has(prog)) return 'unknown program ' + prog.slice(0, 8) + '…';
+      const d = Buffer.from(ix.data);
+      if (prog === 'ComputeBudget111111111111111111111111111111') { if (d[0] === 3) cuPrice = Number(d.readBigUInt64LE(1)); if (d[0] === 2) cuLimit = d.readUInt32LE(1); }
+      if (prog === '11111111111111111111111111111111' && d.length >= 12 && d.readUInt32LE(0) === 2) { // plain SOL transfer: only into our own wrapped-SOL account
+        const to = ix.accountKeyIndexes[1] < keys.length ? keys[ix.accountKeyIndexes[1]] : null;
+        if (to && to !== addr && to !== wsolAta) return 'a SOL transfer to an unknown account ' + to.slice(0, 8) + '…';
+      }
+    }
+    const feeLamports = Math.ceil(cuPrice * cuLimit / 1e6);
+    if (feeLamports > 400000) return 'priority fee ' + feeLamports + ' lamports is over the cap';
+    return null;
+  }
   // Review A3: what happened to a transaction we sent? Uses only its signature and blockhash, never a balance reading.
   async function resolveTx(pt) {
     const st = (await conn.getSignatureStatuses([pt.sig], {searchTransactionHistory: true})).value[0];
@@ -247,7 +288,7 @@ async function setupLive() {
   return {
     addr,
     resolveTx,
-    setSwapLabel(kind, why) { swapKind = kind; swapWhy = why; },
+    setSwapLabel(kind, why) { swapKind = kind; swapWhy = why; swapTiming = {kind, trigger: now()}; },
     async buy(spendUsd, price, info, solPrice, limit) {
       // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
       // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
@@ -437,6 +478,7 @@ async function refreshLevels() {
   if (!levelsStart) levelsStart = now() + Math.random() * (S.levels ? 20 : 6) * 60e3;
   if (now() < levelsStart) return;
   if (S.levelsTryAt && now() - S.levelsTryAt < levelsBackoff) return;
+  if (exitBusy()) return; // priority 6: chart lines wait while any bot is selling
   S.levelsTryAt = now();
   try {
     if (!cfg.pool) { const p = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/tokens/' + MINT + '/pools?page=1'); cfg.pool = p?.data?.[0]?.attributes?.address; if (!cfg.pool) throw new Error('no pool found'); }
@@ -814,9 +856,15 @@ function startReview(t, p, why) {
   const T = S.tune || (S.tune = {notes: []}), c = p.ctx || {};
   if (c.conf != null && c.conf < 75) {
     const m = Math.min(75, Math.max(T.minConf || 0, c.conf + 10));
-    if (m > (T.minConf || 0)) { S.reviews[S.reviews.length - 1].prevMinConf = T.minConf || 0; T.minConf = m; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: right after the loss: needs confidence ' + m + '+ (bought at ' + c.conf + ')'); T.notes = T.notes.slice(0, 8); }
+    if (m > (T.minConf || 0)) { S.reviews[S.reviews.length - 1].prevMinConf = T.minConf || 0; tuneLog('minConf', T.minConf, m, 'quick review right after a loss bought at confidence ' + c.conf, t.at); T.minConf = m; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: right after the loss: needs confidence ' + m + '+ (bought at ' + c.conf + ')'); T.notes = T.notes.slice(0, 8); }
   }
   log('Quick loss review: a re-buy in the next ' + REVIEW_H + 'h needs the price back above ' + mcOrPx(t.exit) + (T.minConf ? ' and confidence ' + T.minConf + '+' : '') + '.');
+}
+// Review (Dec 3): every automatic tuning change is logged with old value, new value, reason, and later how the next
+// trade of this coin turned out (filled in when that trade closes).
+function tuneLog(key, from, to, why, lossAt) {
+  (S.tuneLog ||= []).unshift({at: now(), coin: cfg.coinName, key, from: from ?? null, to: to ?? null, why, lossAt: lossAt ?? null, outcome: null});
+  S.tuneLog = S.tuneLog.slice(0, 100); decide('tune', S.tuneLog[0]);
 }
 function reviewGate(price) {
   const open = (S.reviews || []).filter(r => !r.done);
@@ -869,7 +917,9 @@ function finishReview(r) {
   // own (stop never wider than -10%, first sale never under +10%, confidence bar never over 75). Anything bigger is
   // written as a suggestion for the owner.
   const T = S.tune || (S.tune = {notes: []}), ask = [];
-  const note = m => { T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: ' + m); T.notes = T.notes.slice(0, 8); log('Tuned ' + cfg.coinName + ': ' + m); };
+  const before = {stopPct: T.stopPct, tp1: T.tp1, minConf: T.minConf};
+  const note = m => { T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: ' + m); T.notes = T.notes.slice(0, 8); log('Tuned ' + cfg.coinName + ': ' + m);
+    for (const k of ['stopPct', 'tp1', 'minConf']) if (T[k] !== before[k]) { tuneLog(k, before[k], T[k], m, r.at); before[k] = T[k]; } };
   if (fix?.stopPct) {
     if (fix.stopPct <= 10) { if (!T.stopPct || fix.stopPct > T.stopPct) { T.stopPct = fix.stopPct; note(`stop set to −${fix.stopPct}% (a −${fix.stopPct}% stop would have held and won)`); } }
     else ask.push(`a −${fix.stopPct}% stop (past the −10% limit)`);
@@ -973,16 +1023,16 @@ const ADOPT_COST = {
 // ---------- Review A/B/G helpers (Dec 3) ----------
 const RULES_VERSION = '2026-12-03b'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
-// Review default (Dec 3): if the lock just can't be renewed (memory store down), sells may still go out for 10 minutes,
-// then everything stops. If another copy holds the lock, nothing is sent at all.
+// Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
   const f = process.env.LEASE_FILE; if (!f) return null;
   try {
     const l = JSON.parse(fs.readFileSync(f, 'utf8'));
     if (l.lost || l.token !== process.env.OWNER_TOKEN) return 'another server copy holds the trading lock';
     if (l.until - now() >= 8e3) return null;
-    if (kind === 'sell' && now() - l.until < 10 * 60e3) return null;
-    return 'trading lock not renewed (memory store unreachable)' + (kind === 'sell' ? ' for over 10 min' : '');
+    // Review (Dec 3): ChatGPT and the coordinator: no sending at all once ownership can't be verified (a stale copy's
+    // duplicate sell isn't guaranteed to fail harmlessly). Monitoring and alerts keep running.
+    return 'trading lock could not be confirmed (memory store unreachable)';
   } catch (e) { return 'trading lock unreadable'; }
 }
 // Decision history (review C): buys, skips (when the reason changes), exits, blind spots. Never truncated.
@@ -1019,8 +1069,9 @@ function positionRecord(p, finalOut, why, sig) {
     adds: p.addLog || [], partials: p.parts || [], finalOut, totalOut, pnl, costUnknown: !!p.costUnknown,
     maxProfit: p.maxProfit ?? null, minProfit: p.minProfit ?? null, mfePct: p.maxProfit != null ? p.maxProfit / p.capIn * 100 : null, maePct: p.minProfit != null ? p.minProfit / p.capIn * 100 : null,
     captured: pnl != null && p.maxProfit > 0 ? pnl / p.maxProfit : null, givenBack: pnl != null && p.maxProfit != null ? Math.max(0, p.maxProfit - pnl) : null,
-    entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, rules: p.rulesVersion || null, adopted: !!p.adopted};
+    entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, timing: S.lastSwapTiming || null, rules: p.rulesVersion || null, adopted: !!p.adopted};
   (S.positions ||= []).unshift(r);
+  for (const t of S.tuneLog || []) if (!t.outcome && t.at < p.at) t.outcome = {pnl: r.pnl, closedAt: r.closedAt, why, kept: r.captured};
   decide('position_closed', r);
   return r;
 }
@@ -1030,7 +1081,7 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
   const frac = full || !(soldQty > 0) ? 1 : Math.min(1, soldQty / p.qty);
   if (frac < 0.999) {
     const part = p.cost * frac, pnl = p.costUnknown ? null : out - part;
-    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, costUnknown: !!p.costUnknown});
+    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null});
     if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; }
     p.cost -= part; p.qty -= soldQty; p.half = true; p.outSoFar += out; p.parts.push({at: now(), out, cost: part, qty: soldQty, why, sig});
     S.exitPending = null; S.alert = null;
@@ -1039,7 +1090,8 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
     S.waiting = 'Holding the runner'; return false;
   }
   const pnl = p.costUnknown ? null : out - p.cost;
-  S.closed.unshift({cost: p.cost, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, costUnknown: !!p.costUnknown});
+  S.closed.unshift({cost: p.cost, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null,
+    fill: p.qty > 0 ? out / p.qty : null, slipVsTriggerPct: p.qty > 0 && px.coin ? ((out / p.qty) / px.coin - 1) * 100 : null});
   if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
   S.lastExitRug = /^Rug/.test(why); if (S.lastExitRug) S.rugBlockedAt = now();
@@ -1136,7 +1188,9 @@ async function step() {
       try {
         const frac = ex[2] || 1;
         live?.setSwapLabel?.('sell', ex[0]);
-        const r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac);
+        S.exitTiming = {limited: 0}; PRIO.postMessage({type: 'exit', id: STATE_FILE, until: now() + 45e3}); exitsNow.set(STATE_FILE, now() + 45e3);
+        let r; try { r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac); } finally { PRIO.postMessage({type: 'exitDone', id: STATE_FILE}); exitsNow.delete(STATE_FILE); }
+        if (S.lastSwapTiming) { const t = S.lastSwapTiming; log('Sell timing: quote ' + (t.triggerToQuoteMs / 1000).toFixed(1) + ' s, send ' + (t.quoteToSendMs / 1000).toFixed(1) + ' s, confirm ' + (t.sendToConfirmMs / 1000).toFixed(1) + ' s (total ' + (t.totalMs / 1000).toFixed(1) + ' s' + (t.rateLimited ? ', ' + t.rateLimited + ' rate-limit refusals' : '') + '). Price when triggered ' + px.coin.toPrecision(4) + '.'); t.triggerPrice = px.coin; }
         S.pendingTx = null; // booked from its own transaction just below
         decide('sell', {why: ex[0], frac, out: r.out, sig: r.sig});
         if (bookSale(p, r.out, r.soldQty ?? p.qty * frac, ex[0], r.sig, px, frac >= 1) === false) return;
@@ -1144,6 +1198,7 @@ async function step() {
         if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1;
         if (e.missing) { p.unresolved = {since: now(), why: e.message.slice(0, 120), checkAt: now()}; S.alert = cfg.coinName + ': ' + e.message; log('ALERT: ' + S.alert); decide('coins_missing', {why: e.message}); return; }
         if (e.unconfirmed || e.pending) { log(e.message); return; } // outcome tracked by signature (settlePending), not a failure
+        if (/^Not (sent|signed)/.test(e.message) && !/free test run/.test(e.message)) { S.alert = cfg.coinName + ' wants to sell (' + ex[0] + ') but ' + e.message.replace(/^Not (sent|signed): /, '') + '. Watching and retrying every check.'; if (now() - (S.alertLogAt || 0) > 5 * 60e3) { S.alertLogAt = now(); log('ALERT: ' + S.alert); } }
         // Only a transaction that reached Solana and failed costs a fee (review A3: judged by the error object, not its text).
         const paid = e.onchain === true;
         const P = S.exitPending ||= {since: now(), fails: 0, why: ex[0], nextAt: 0};
@@ -1167,11 +1222,11 @@ async function step() {
     if (S.pos && !S.exitPending) { // Dec 3 review fix: never add to a trade while its sell is failing
       const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
-      await maybeAdd(S.pos, px, info, C, T);
+      if (!exitBusy()) await maybeAdd(S.pos, px, info, C, T);
     }
     return;
   }
-  if (live && !S.pos && now() - (S.adoptAt || 0) > (process.env.STATE_ROOT ? 10 : 2) * 60e3) { // every 10 min on the server: ~25 bots share one Solana connection
+  if (live && !S.pos && !exitBusy() && now() - (S.adoptAt || 0) > (process.env.STATE_ROOT ? 10 : 2) * 60e3) { // every 10 min on the server: ~25 bots share one Solana connection
     S.adoptAt = now();
     try {
       // Dec 3 review fix: a busy Solana server used to make this fail silently, so leftovers were never picked up.
@@ -1196,7 +1251,7 @@ async function step() {
   { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confWhy = C0.why; S.strongBuy = null;
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
-  const why = canBuy(px.coin, info);
+  const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
   { const cat = (why || 'buy').split(/[(:0-9$]/)[0].trim().slice(0, 60); if (cat !== S.lastSkipCat) { S.lastSkipCat = cat; decide('reason', {why: why || 'all checks passed', price: px.coin, conf: S.confidence ?? null}); } }
   if (why) return;

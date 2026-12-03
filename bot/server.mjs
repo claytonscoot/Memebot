@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
-import {Worker} from 'node:worker_threads';
+import {Worker, BroadcastChannel} from 'node:worker_threads';
 import {poolOf, loadLines, levelsAt} from './levels.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -21,6 +21,12 @@ const TICK_MS = process.env.TICK_MS || '5000';
 const LIVE = /^on$/i.test(process.env.LIVE_TRADING || '');
 const ME = Math.random().toString(36).slice(2);
 const now = () => Date.now();
+// Review (Dec 3, request priority): while any bot is selling, the server's background jobs (wallet audit, wallet
+// snapshot, empty-account cleanup, auto-adder, bounce watch) wait, so the sell gets the request budget first.
+const PRIO = new BroadcastChannel('memebot-priority'); PRIO.unref?.();
+const exitsNow = new Map();
+PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); };
+const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 const logs = [];
 // Review A (Dec 3): secrets never reach the logs, whatever a library error message contains.
 const SECRETS = () => [process.env.GH_TOKEN, process.env.BOT_PRIVATE_KEY, process.env.KV_URL, process.env.RPC_URL, (() => { try { return unlockedKey; } catch (e) { return null; } })()].filter(x => x && x.length >= 8);
@@ -268,7 +274,7 @@ function pullMain() {
 // "Where the money went" panel: refresh the wallet audit here every 2 min (was a GitHub job every 30 min)
 let auditBusy = false, auditOk = 0;
 function runAudit() {
-  if (auditBusy) return; auditBusy = true;
+  if (auditBusy || exitBusy()) return; auditBusy = true;
   const p = spawn('node', [`${ROOT}/bot/audit.mjs`], {cwd: ROOT, env: {...process.env, AUDIT_OUT: `${branchDir('audit-data')}/audit.json`, LEDGER_OUT: `${branchDir('ledger-data')}/ledger.json`, STATE_ROOT: `${ROOT}/.data`}, stdio: ['ignore', 'ignore', 'pipe']});
   p.stderr.on('data', d => say('[audit] ' + String(d).trim().slice(0, 200)));
   const t = setTimeout(() => p.kill(), 5 * 60e3);
@@ -284,7 +290,7 @@ function runAuto() {
 // ---- whole-wallet snapshot (Dec 3 review fix): the dashboard total and "Where the money went" both use this one
 // reading of everything in the wallet (Jupiter's on-chain balances x prices), so coins no bot is managing still count. ----
 async function walletSnap() {
-  if (!started) return;
+  if (!started || exitBusy()) return;
   try {
     // Jupiter's balance read first; if it's busy ("too many requests"), read the same balances straight from Solana.
     let b = null, why = '';
@@ -498,6 +504,7 @@ async function checkWallet() {
 // Only accounts with a zero balance, and never one for a coin any running bot trades (it would just be re-created).
 async function closeEmptyAccounts() {
   if (!LIVE || !started || !unlockedKey) return;
+  if (exitBusy()) { setTimeout(closeEmptyAccounts, 2 * 60e3); return; }
   try {
     const {Connection, Keypair, PublicKey, Transaction, TransactionInstruction} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default;
     const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey));
@@ -546,11 +553,11 @@ setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)
 setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
 setInterval(pushAll, 60e3);
-setInterval(() => started && runAuto(), 5 * 60e3);
+setInterval(() => started && !exitBusy() && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);
 setTimeout(walletSnap, 20e3); setInterval(walletSnap, 2 * 60e3);
 setTimeout(tradeHistory, 25e3); setInterval(tradeHistory, 60e3);
-setInterval(() => bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
+setInterval(() => !exitBusy() && bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
 process.on('SIGTERM', () => {
   say('Stopping: saving everything first.'); started = started && 'stopping';
   for (const id of [...bots.keys()]) stopBot(id);
