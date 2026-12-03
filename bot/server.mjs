@@ -298,7 +298,8 @@ async function walletSnap() {
     if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { const f = botReading(); if (f) { lossStop(f.total); fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(f)); throw new Error(why + '; Solana ' + e.message + ' (used the bots\' own readings: $' + f.total.toFixed(2) + ')'); } throw new Error(why + '; Solana ' + e.message); });
     const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
     const ids = [SOL, ...held.map(([m]) => m)], px = {};
-    for (let i = 0; i < ids.length; i += 50) { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); }
+    for (let i = 0; i < ids.length; i += 50) { try { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); } catch (e) {} }
+    for (const id of ids) if (!px[id] && prices[id] && now() - (priceAtMs[id] || 0) < 5 * 60e3) px[id] = prices[id]; // fall back to the bots' shared price feed
     const solPx = Number(px[SOL]?.usdPrice); if (!solPx) throw new Error('no SOL price');
     const managed = new Set(), names = {};
     for (const [k, v] of Object.entries(stateFiles())) { const c = v?.cfg; if (c?.contract) { names[c.contract] = c.coinName; if (v.pos && v.mode === 'live') managed.add(c.contract); } }
