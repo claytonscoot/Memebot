@@ -6,24 +6,21 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - run: |
-          mkdir out
-          set +e
-          START=$(date +%s)
-          timeout 9m node bot/screener.mjs out/screener.json > out/log.txt 2>&1
-          echo "exit $? after $(( $(date +%s) - START )) s" >> out/log.txt
-          { head -3 out/log.txt; tail -3 out/log.txt
-            jq -c '{lists, scanned, eligible, listed:(.coins|length), breadth:([.coins[]|select(.breadth)]|length), safe:([.coins[]|select(.safe)]|length), newSafeish:([.coins[]|select(.isNew)]|length), copycatPending:([.coins[]|select(.safeFails|index("Copycat check not done yet"))]|length), autoCands:([.coins[]|select(.safe and (.isNew|not) and .holders>=2000 and .liq>=50000 and (.top10Pct//100)<=35)]|length)}' out/screener.json
-            jq -r '.coins[]|select(.safe)|"\(.symbol) mc \(.mcap) liq \(.liq) h \(.holders) 1h \(.ch1h) 24h \(.ch24h)"' out/screener.json | head -60
-          } > out/check.txt
-          cat out/check.txt
+          mkdir out; set +e
+          S=https://memebot-live-bots.onrender.com
+          for f in jupiter-queue candle-feed wallet history breaker helius equity control; do curl -s -m 20 "$S/state/audit-data/$f.json" > out/$f.json; done
+          curl -s -m 30 "$S/state-all" > out/state-all.json
+          curl -s -m 20 "$S/" > out/health.json
+          timeout 14m node bot/sim/fetch.mjs out/candles.json > out/fetch-log.txt 2>&1
+          ls -la out > out/ls.txt
       - run: |
-          git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/check.txt ../out/log.txt . && git add . 
+          git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/* . && git add .
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm check
           git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git webcheck-data
