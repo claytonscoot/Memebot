@@ -103,6 +103,7 @@ async function load() {
   const liveSorted = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.pos?.at || 0) - (a.S.pos?.at || 0));
   // Owner (Dec 3): Robinhood-style. One compact row per trade/bot with the % move; tap the row for every detail.
   const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
+  if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
   $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
   const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
   $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
@@ -140,6 +141,29 @@ const pctPill = v => !Number.isFinite(v) ? '<span class="pct flat">–</span>' :
 const mcOnly = (S, v) => { const s = supplyOf(S); return v && s ? kmc(v * s) + ' MC' : v ? px(v) : '–'; };
 const short = (t, n = 60) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const row = (k, l, r, more) => `<details class="row" data-k="${esc(k)}"${OPEN.has(k) ? ' open' : ''}><summary><div class="l">${l}</div><div class="r">${r}</div>${CHEV}</summary><div class="more">${more}</div></details>`;
+// ---------- Ticker (Dec 3 timeframe assignment): one swipeable card per open trade ----------
+const TFN = {scalp: 'Scalp', intraday: 'Intraday', day: 'Day hold', swing: 'Swing'};
+const dur = ms => ms < 3.6e6 ? Math.round(ms / 60e3) + ' min' : ms < 864e5 ? (ms / 3.6e6).toFixed(1) + ' h' : (ms / 864e5).toFixed(1) + ' days';
+function tickCard(b) {
+  const S = b.S, p = S.pos, th = p.thesis || null, tf = S.tfConf || null, v = p.value ?? p.cost;
+  const capIn = p.capIn ?? p.cost, out = p.outSoFar || 0, pnl = v + out - capIn, ch = capIn ? pnl / capIn * 100 : 0;
+  const ct = S.confTrail || [], c0 = ct.length > 1 ? ct[Math.max(0, ct.length - 7)][1] : null, cn = S.confidence;
+  const trend = c0 == null || cn == null ? '' : cn > c0 + 4 ? ' ↑' : cn < c0 - 4 ? ' ↓' : ' →';
+  const adds = (p.addLog || []), first = capIn - adds.reduce((a, x) => a + (x.cost || 0), 0);
+  const stopPct = p.stopFloor ? (p.stopFloor / p.entry - 1) * 100 : null;
+  const prot = p.half ? 'Third sold, rest trails 12%' : p.locked ? 'Half-gain lock ON (keeps half the best gain)' : p.stopFloor >= p.entry ? 'Stop at break-even +1.5%' : 'Not yet: lock starts at +8% (best so far ' + ((p.peak / p.entry - 1) * 100).toFixed(1) + '%)';
+  const dec = S.exitPending ? 'SELLING: ' + S.exitPending.why : 'HOLD. ' + (S.addWhy || 'Adds need confidence 75+ and a new high after a pullback');
+  return `<div class="tk"><div class="h"><b>${esc(b.name)}</b>${pctPill(ch)}</div>
+<div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
+<span>Hold</span><div>${esc(dur(Date.now() - p.at))}${th ? ' of ' + esc(th.expectedHold) + ' planned' : ''}</div>
+<span>Confidence</span><div>${th?.entryConf ?? p.ctx?.conf ?? '–'} at buy → ${cn ?? '–'} now${trend}</div>
+<span>Money in</span><div>${usd(first)} first${adds.length ? ' + ' + adds.map(x => usd(x.cost)).join(' + ') + ' added' : ''}${th?.maxAllocUsd ? ' · max ' + usd(th.maxAllocUsd) : ' · max 28% of account'}</div>
+<span>Whole trade</span><div><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${out ? ' (incl. ' + usd(out) + ' already sold)' : ''}</div>
+<span>Stop</span><div>${p.stopFloor ? mc(S, p.stopFloor) + ' (' + (stopPct >= 0 ? '+' : '') + stopPct.toFixed(1) + '%)' : '–'}</div>
+<span>Protection</span><div>${esc(prot)}</div></div>
+${tf ? `<div class="tf">Experimental by timeframe: Scalp ${tf.scalp} · Intraday ${tf.intraday} · Day ${tf.day} · Swing ${tf.swing} (best: ${esc(TFN[tf.best])})</div>` : ''}
+<div class="dec">${esc(dec)}</div></div>`;
+}
 function posRow(b) {
   const S = b.S, p = S.pos, v = p.value ?? p.cost, ch = (v / p.cost - 1) * 100;
   return row('pos-' + b.key + '-' + p.at, `<b>${esc(b.name)}</b><span class="sub">${mcOnly(S, S.price)} · bought ${esc(ago(p.at))}</span>`,
@@ -204,7 +228,7 @@ function cardBody(b, withTitle) {
       ${Number.isFinite(S.confidence) ? `<div class="now">Confidence: <b class="${S.confidence>=75?'up':S.confidence<50?'dn':''}">${S.confidence}/100 ${S.confidence>=75?'(high: buys 25% of balance, can add to a winner)':S.confidence>=50?'(medium: buys 15%)':'(low: buys 10%)'}</b><br><span class="note" style="margin:0">${esc(S.confWhy || '')}</span></div>` : ''}
       ${S.tune && (S.tune.stopPct || S.tune.tp1 || S.tune.minConf) ? `<div class="now review"><b>Custom settings for this coin</b> (learned from its losses): ${[S.tune.stopPct && 'stop −' + S.tune.stopPct + '%', S.tune.tp1 && 'first sale at +' + S.tune.tp1 + '%', S.tune.minConf && 'buys only at confidence ' + S.tune.minConf + '+'].filter(Boolean).join(' · ')}${(S.tune.notes || []).length ? '<br><span class="note" style="margin:0">' + S.tune.notes.slice(0, 4).map(esc).join('<br>') + '</span>' : ''}</div>` : ''}
       ${S.reviewStats ? `<div class="now review"><b>Loss reviews for this coin:</b> ${S.reviewStats.losses} checked · selling was right ${S.reviewStats.sellWasRight} · a wider stop would have won ${S.reviewStats.widerStopWouldWin} · needed a better entry ${S.reviewStats.betterEntry}${S.suggestion ? '<br><b>Suggestion:</b> ' + esc(S.suggestion) : ''}</div>` : ''}
-      ${p && p.added ? `<div class="now">Added to this trade once (high confidence). Stop is at break-even: ${mc(S, p.minStop)}</div>` : ''}
+      ${p && p.added ? `<div class="now">Added to this trade once (high confidence). Stop is at break-even +1.5%: ${mc(S, p.minStop)}</div>` : ''}
       ${p ? '' : posHtml}
       ${S.alert ? `<div class="now"><b class="dn">Alert:</b> ${esc(S.alert)}</div>` : ''}
       ${S.priceAt && Date.now() - S.priceAt > 60e3 ? `<div class="now"><b class="dn">Price is ${Math.round((Date.now() - S.priceAt) / 60e3)} min old</b>: stops can't be checked until a fresh price arrives.</div>` : ''}

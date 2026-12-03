@@ -27,6 +27,28 @@ PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.
 const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 
 const STATE_FILE = process.argv[2] || 'steady.json';
+// ---------- MB-03 (Dec 3): central cash reservation ----------
+// All bots share one wallet. Before a buy or add, a bot reserves its dollars in one shared file under a short file
+// lock, so two bots acting in the same second can't both spend the same SOL. A reservation is held while the trade is
+// in flight and for 60 s after it settles (the shared wallet reading can lag that long), then it expires on its own.
+const RSV_FILE = process.env.STATE_ROOT ? process.env.STATE_ROOT + '/cash-reservations.json' : null, RSV_ID = STATE_FILE;
+function rsvLocked(fn) {
+  const lock = RSV_FILE + '.lock', nap = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < 300; i++) {
+    let fd = null;
+    try { fd = fs.openSync(lock, 'wx'); } catch (e) { if (e.code !== 'EEXIST') throw e; try { if (Date.now() - fs.statSync(lock).mtimeMs > 5e3) fs.unlinkSync(lock); } catch (e2) {} Atomics.wait(nap, 0, 0, 10); continue; }
+    fs.closeSync(fd);
+    try { let R = {}; try { R = JSON.parse(fs.readFileSync(RSV_FILE, 'utf8')); } catch (e) {} for (const [kk, v] of Object.entries(R)) if (!v || v.until < Date.now()) delete R[kk]; const out = fn(R); fs.writeFileSync(RSV_FILE, JSON.stringify(R)); return out; }
+    finally { try { fs.unlinkSync(lock); } catch (e) {} }
+  }
+  throw new Error('cash reservation is busy');
+}
+// Returns how much of `want` this bot may spend given `cash` on hand, after other bots' live reservations.
+function reserveCash(want, cash, kind) {
+  if (!RSV_FILE) return {grant: want, others: 0};
+  return rsvLocked(R => { let others = 0; for (const [kk, v] of Object.entries(R)) if (kk !== RSV_ID) others += v.usd || 0; const grant = Math.max(0, Math.min(want, cash - others)); R[RSV_ID] = {usd: grant, kind, at: Date.now(), until: Date.now() + 5 * 60e3}; return {grant, others}; });
+}
+function releaseCash(holdMs) { if (!RSV_FILE) return; try { rsvLocked(R => { if (!R[RSV_ID]) return; if (holdMs > 0) R[RSV_ID].until = Date.now() + holdMs; else delete R[RSV_ID]; }); } catch (e) {} }
 const CONFIG_FILE = process.env.CONFIG_FILE || new URL('./steady-config.json', import.meta.url); // other coins: CONFIG_FILE=bot/<coin>-config.json
 const RUN_SECONDS = Number(process.env.RUN_SECONDS ?? 270); // 0 = run forever (always-on server)
 const TICK_MS = Number(process.env.TICK_MS || 15000);
@@ -566,6 +588,9 @@ async function refreshLevels() {
     const lines = [];
     for (const x of pts) { const g = lines[lines.length - 1]; if (g && x.v <= g.lo * 1.03) { g.vs.push(x.v); g.src.add(x.src); } else lines.push({lo: x.v, vs: [x.v], src: new Set([x.src])}); }
     S.levels = {at: now(), lines: lines.map(g => ({v: g.vs.reduce((a, b) => a + b, 0) / g.vs.length, touches: g.vs.length, src: [...g.src].join('+')})), bars: hr.length + '/' + day.length + '/' + wk.length};
+    // Dec 3 (timeframe assignment): keep the last 48 hourly and 30 daily candles from this same download for the
+    // per-timeframe confidence. No extra API calls.
+    S.bars = {at: now(), h1: hr.slice(-48).map(r => [r.t, r.h, r.l, r.c]), d1: day.slice(-30).map(r => [r.t, r.h, r.l, r.c])};
     S.levelsTryAt = 0; levelsBackoff = 3 * 60e3;
   } catch (e) { levelsBackoff = Math.min(20 * 60e3, levelsBackoff * 1.5) + Math.random() * 60e3; log('Couldn\'t load chart lines (' + e.message.slice(0, 40) + '). Trying again in ' + Math.round(levelsBackoff / 60e3) + ' min.'); }
 }
@@ -766,6 +791,63 @@ function confidence(price, info) {
   if (lossMin < 30) { const pen = Math.round(25 * (1 - lossMin / 30)); n -= pen; no.push(`just lost on this coin (−${pen}, fades in ${Math.ceil(30 - lossMin)} min)`); }
   n = Math.max(0, n);
   return {score: n, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
+}
+// Owner (Dec 3, 1:24 PM CT): the "break-even" stop sits 1.5% above the buy price (was 0.5%), so a break-even exit
+// covers the swap fees and slippage instead of losing them (5 such exits lost $2.48 before this).
+const BE_FLOOR = 1.015;
+// ---------- Confidence by timeframe (Dec 3 assignment, EXPERIMENTAL) ----------
+// Four separate 0-100 scores: scalp (1m/5m), intraday (5m/15m/1h), day hold (15m/1h/4h), swing (1h/4h/daily).
+// A coin can be weak short-term and strong longer-term. These are RESEARCH ONLY: they are recorded and shown, but no
+// buy size, stop or sell depends on them until the owner approves timeframe-based rules. Capped at 90: 95-100 is
+// reserved for evidence the bot doesn't have yet (validated outcomes per timeframe).
+const TF_HOLD = {scalp: '5-30 min', intraday: '30 min-6 h', day: '6-24 h', swing: '1-7 days'};
+function pxAgo(mins) { const t = now() - mins * 60e3; let v = null; for (const [ts, x] of S.hist) { if (ts > t) break; v = x; } return v; }
+function tfConfidence(price, info) {
+  const holdMin = S.pos ? Math.max(1, (now() - S.pos.at) / 60e3) : 0;
+  const rugOk = !!info && !(rugFlags(info, holdMin) || (S.pos ? null : chartFlags(price)));
+  const mk = () => { let n = 0; const yes = [], no = []; return {add(ok, pts, g, b) { if (ok) { n += pts; yes.push(g); } else if (ok === false) no.push(b); else no.push(b + ' (no data)'); }, out() { return {score: rugOk ? Math.min(90, n) : 0, why: rugOk ? yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : '') : 'rug flag: all timeframes 0'}; }}; };
+  const r = m => { const a = pxAgo(m); return a ? price / a - 1 : null; };
+  const avg = mins => { const xs = S.hist.filter(([t]) => t >= now() - mins * 60e3).map(x => x[1]); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+  const nz = noisePct(), liq = info?.liq ?? null, mOk = S.market && !S.market.unknown ? !marketDown() : null;
+  const h1 = S.bars?.h1 || [], d1 = S.bars?.d1 || [];
+  const b1h = info?.buy1h ?? null, s1h = info?.sell1h ?? null;
+  // scalp
+  const sc = mk(), r5 = r(5), r1 = r(1);
+  sc.add(rugOk, 20, 'rug check clean', 'rug flag');
+  sc.add(r5 == null ? null : r5 > 0, 20, 'up over 5 min', 'not up over 5 min');
+  sc.add(r1 == null ? null : r1 > 0, 15, 'up over the last minute', 'not up over the last minute');
+  sc.add(info ? info.buy5m > info.sell5m : null, 15, 'more buyers than sellers (5 min)', 'more sellers (5 min)');
+  sc.add(nz == null ? null : nz >= 1.5 && nz <= 8, 15, 'normal 5-min swing ' + (nz ?? 0).toFixed(1) + '% (room to profit after ~1% costs)', 'swing ' + (nz ?? 0).toFixed(1) + '% (too small to beat costs, or too wild)');
+  sc.add(liq == null ? null : liq >= 100000, 15, 'liquidity $100K+ (low price impact)', 'liquidity under $100K');
+  // intraday
+  const it = mk(), a15 = avg(15), u1 = uptrend1h(price);
+  it.add(rugOk, 20, 'rug check clean', 'rug flag');
+  it.add(u1 === true, 20, '1h trend up', '1h trend not up');
+  it.add(a15 == null ? null : price > a15, 15, 'above its 15-min average', 'under its 15-min average');
+  it.add(b1h != null && s1h != null ? b1h > s1h : info ? info.buy5m > info.sell5m : null, 15, 'more buyers than sellers (1 h)', 'more sellers (1 h)');
+  const sup = S.levels?.support; it.add(sup ? price >= sup && price <= sup * 1.08 : null, 15, 'near hourly support', 'not near support');
+  it.add(mOk, 15, 'market OK', 'market down');
+  // day hold (4h bars built from the hourly candles)
+  const dy = mk(), h4 = []; for (const [t, h, l, c] of h1) { const kk = Math.floor(t / 1.44e7), b = h4[h4.length - 1]; if (b && b.k === kk) { b.c = c; b.h = Math.max(b.h, h); b.l = Math.min(b.l, l); } else h4.push({k: kk, h, l, c}); }
+  const last24 = h1.filter(([t]) => t >= now() - 24 * 3.6e6), hi24 = last24.length ? Math.max(...last24.map(x => x[1])) : null, lo24 = last24.length ? Math.min(...last24.map(x => x[2])) : null;
+  dy.add(rugOk, 20, 'rug check clean', 'rug flag');
+  dy.add(info?.ch24h != null ? info.ch24h > 0 : null, 20, 'up on the day', 'down on the day');
+  dy.add(h4.length >= 3 ? price > h4[h4.length - 2].c : null, 15, 'above the last 4h close', 'under the last 4h close');
+  dy.add(hi24 && lo24 ? price > (hi24 + lo24) / 2 : null, 15, 'upper half of its 24h range', 'lower half of its 24h range');
+  dy.add(liq == null ? null : liq >= 100000, 15, 'liquidity $100K+', 'liquidity under $100K');
+  dy.add(mOk, 15, 'market OK', 'market down');
+  // swing
+  const sw = mk(), wk = d1.slice(-8), hi7 = wk.length ? Math.max(...wk.map(x => x[1])) : null;
+  const dsup = [...(S.levels?.lines || [])].reverse().find(x => x.v <= price * 1.005 && /daily|weekly/.test(x.src) && x.touches >= 2);
+  sw.add(rugOk, 20, 'rug check clean', 'rug flag');
+  sw.add(d1.length >= 8 ? price > d1[d1.length - 8][3] : null, 20, 'higher than a week ago', 'lower than a week ago');
+  sw.add(dsup ? price <= dsup.v * 1.15 : null, 15, 'within 15% of daily/weekly support', 'far above (or no) daily/weekly support');
+  sw.add(liq == null ? null : liq >= 250000, 15, 'liquidity $250K+', 'liquidity under $250K');
+  sw.add(d1.length ? d1.length >= 14 : null, 15, d1.length + ' days of history', 'under 14 days of history');
+  sw.add(hi7 ? price >= hi7 * 0.65 : null, 15, 'not in free fall (within 35% of the 7-day high)', 'over 35% under its 7-day high');
+  const out = {scalp: sc.out(), intraday: it.out(), day: dy.out(), swing: sw.out()};
+  const best = Object.entries(out).sort((a, b) => b[1].score - a[1].score)[0][0];
+  return {at: now(), experimental: true, best, bestHold: TF_HOLD[best], ...Object.fromEntries(Object.entries(out).map(([kk, v]) => [kk, v.score])), why: Object.fromEntries(Object.entries(out).map(([kk, v]) => [kk, v.why]))};
 }
 // After a rug-warning sell (owner, Dec 3: "re-evaluate the position and adjust the limits", no long wait):
 // before buying the same coin again, liquidity has to have stopped draining, and the price has to be either clearly
@@ -1057,13 +1139,13 @@ function exitReason(p, price, prev, info) {
       p.bounce.res = nx ? nx.v : old * 1.3; p.bounce.legs = (p.bounce.legs || 0) + 1; p.stopFloor = Math.max(p.stopFloor, old * 0.97);
       log('Broke through resistance. Stop moved up under it to ' + mcOrPx(p.stopFloor) + '.');
     }
-    if (p.peak >= p.entry * 1.08) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005);
+    if (p.peak >= p.entry * 1.08) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR);
     // Review fix 4 (Dec 3, from complete-trade data: 5 of 7 trades that reached +8% closed at break-even or worse).
     // From +8% the stop keeps HALF of the best gain (peak +8% -> stop +4%, +20% -> +10%), plus the 12% trail once that
     // is higher. This is a protective stop, so the $1/10% minimum for profit-taking sells doesn't apply to it.
     if (p.peak >= p.entry * 1.08) { const lock = p.entry * (1 + (p.peak / p.entry - 1) / 2); if (lock > p.stopFloor) { p.stopFloor = lock; p.locked = true; } p.stopFloor = Math.max(p.stopFloor, p.peak * 0.88); }
-    if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * 1.005, p.peak * 0.88);
-    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half || p.stopFloor > p.entry * 1.01 ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
+    if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR, p.peak * 0.88);
+    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.half || p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
     const tp1 = S.tune?.tp1 ?? 15;
     if (!p.half && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3];
     return null;
@@ -1073,14 +1155,14 @@ function exitReason(p, price, prev, info) {
   // its bot's normal exits (bounce/resistance hold, runner, take profit, stops).
   if (p.adds && !cfg.partialTpPct) {
     if (!p.half && ch >= 50 && bigEnough) { return ['Took a third off at +50%', false, 1 / 3]; }
-    if (p.half) { const trail = Math.max(p.entry * 1.005, p.peak * 0.8); if (price <= trail) return [price <= p.entry * 1.01 ? 'Runner stopped at break-even' : 'Runner trailing stop (locked in gain)']; }
+    if (p.half) { const trail = Math.max(p.entry * BE_FLOOR, p.peak * 0.8); if (price <= trail) return [price <= p.entry * (BE_FLOOR + 0.005) ? 'Runner stopped at break-even' : 'Runner trailing stop (locked in gain)']; }
   }
   if (p.bounce) return bounceExit(p, price, bigEnough);
   if (cfg.partialTpPct) { // sell part at a quick gain, then let the rest run with a stop that never goes under break-even
     if (!p.half && ch >= cfg.partialTpPct && bigEnough) return ['Took ' + Math.round((cfg.partialFrac ?? 0.5) * 100) + '% off at +' + cfg.partialTpPct + '%', false, cfg.partialFrac ?? 0.5];
     if (p.half) {
-      const stop = Math.max(p.entry * 1.005, p.peak * (1 - (cfg.runTrailPct ?? 15) / 100));
-      if (price <= stop) return [price <= p.entry * 1.01 ? 'Runner stopped at break-even' : 'Runner stop hit (locked in gain)'];
+      const stop = Math.max(p.entry * BE_FLOOR, p.peak * (1 - (cfg.runTrailPct ?? 15) / 100));
+      if (price <= stop) return [price <= p.entry * (BE_FLOOR + 0.005) ? 'Runner stopped at break-even' : 'Runner stop hit (locked in gain)'];
       if (cfg.takeProfitPct && ch >= cfg.takeProfitPct && bigEnough) return ['Take profit'];
       return null;
     }
@@ -1102,7 +1184,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03b'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03c'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1234,6 +1316,8 @@ async function step() {
   await refreshLevels();
   if (S.levels) { const l = levelsAt(px.coin); S.levels.support = l.sup?.v ?? null; S.levels.resistance = l.res?.v ?? null; S.levels.next = l.next?.v ?? null; S.levels.supSrc = l.sup?.src; S.levels.resSrc = l.res?.src; }
   S.price = px.coin; S.solPrice = px.sol; S.mcap = mcapOf(px.coin, info);
+  try { S.tfConf = tfConfidence(px.coin, info); } catch (e) { S.tfConf = null; }
+  if (Number.isFinite(S.confidence)) { const ct = S.confTrail ||= []; if (!ct.length || now() - ct[ct.length - 1][0] >= 5 * 60e3) { ct.push([now(), S.confidence]); if (ct.length > 13) ct.shift(); } }
   const T = live || paper;
 
   if (S.pos) {
@@ -1355,9 +1439,11 @@ async function step() {
   if (S.afterRug) spend *= 0.5; // first buy after a rug sell: half size
   if (spend < 3 && bal >= 3) spend = 3; // owner (Dec 3): spend the cash. A small calculated size buys the $3 minimum instead of skipping
   spend = Math.min(spend, bal);
+  let rsvNote = '';
+  if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
   if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
-  if (spend < 3) { S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
-  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + ', confidence ' + C.score + '/100';
+  if (spend < 3) { if (live) releaseCash(0); if (rsvNote) { S.waiting = 'Cash on hand is reserved by other bots buying right now' + rsvNote; return; } S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
+  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + rsvNote + ', confidence ' + C.score + '/100';
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     // Dec 3 fix: the cap used to be min(buy level, price + 1%), but the check compares the WORST fill (price + 1% slippage
@@ -1365,14 +1451,16 @@ async function step() {
     // Now: the buy level, or price + slippage + 1.5% room, whichever is higher, never more than 3% over the price just checked.
     const limit = Math.min(px.coin * 1.03, Math.max(S.buyAt || 0, px.coin * (1 + (BUY_SLIP() + 1.5) / 100)));
     live?.setSwapLabel?.('buy', S.buyPlan, px.coin);
-    const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    let r; try { r = await T.buy(spend, px.coin, info, px.sol, limit); } catch (e) { if (live) releaseCash(e.pending || e.unconfirmed ? 5 * 60e3 : 0); throw e; }
+    if (live) releaseCash(60e3);
     S.pendingTx = null;
     const h24 = high24();
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin,
       capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION,
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION}};
-    decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx});
+    S.pos.thesis = makeThesis(S.pos, C, pct, total);
+    decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
     S.pos.exec = execRecord('buy', px.coin, r.cost, r.qty, r);
     if (S.bounceBuy) {
       S.pos.bounce = {sup: S.bounceBuy.sup, res: S.bounceBuy.res, stop: S.bounceBuy.stop, legs: 0};
@@ -1390,6 +1478,20 @@ async function step() {
   } catch (e) { log((e.pending || e.unconfirmed ? 'Buy sent, outcome being checked: ' : 'Buy skipped: ') + e.message); }
 }
 
+// Trade thesis (Dec 3 assignment): what this buy is FOR, saved at entry. Record only: exits stay the bot's normal rules
+// (rules v2, half-gain lock) until the owner approves timeframe-specific selling. A losing trade is never re-labelled
+// a longer-term trade to avoid a stop.
+function makeThesis(p, C, pct, total) {
+  const tf = S.tfConf || null, cls = tf?.best || (S.bounceBuy ? 'intraday' : 'intraday');
+  const res = S.levels?.resistance, sup = S.levels?.support;
+  const stopGuess = p.bounce?.stop || p.entry * 0.9, down = Math.min(10, Math.max(0, (1 - stopGuess / p.entry) * 100));
+  const up = res && res > p.entry ? (res / p.entry - 1) * 100 : 15;
+  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
+    reason: S.bounceBuy ? 'Bounce at support: ' + S.bounceBuy.why : 'Buy rule passed', indicators: C.why, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) + '% of top coins rising this hour' + (S.downMarket ? ' (down market)' : '') : 'no market reading',
+    expectedReturnPct: Math.round(up * 10) / 10, expectedReturnBasis: res && res > p.entry ? 'next resistance' : 'first sale at +15%', expectedDownsidePct: Math.round(down * 10) / 10,
+    invalidation: 'stop hit' + (sup ? ', or price under support ' + sup.toPrecision(4) : '') + ', or a rug flag', profitMethod: 'third at +15%; from +8% the stop keeps half the best gain; 12% trailing stop; break-even floor +1.5%',
+    allocPct: pct, allocUsd: Math.round(p.cost * 100) / 100, maxAllocPct: PYR_CAP * 100, maxAllocUsd: Math.round(total * PYR_CAP * 100) / 100, experimental: true};
+}
 // Pyramiding (owner approved, Dec 3). Only with high confidence (75+). Adds only into strength: the trade has to pull
 // back at least 3% from its high, hold above the break-even stop, then make a NEW high. Each add is half the one before
 // (first buy, then 1/2, then 1/4 of it: at most 2 adds). One coin never goes over 28% of the account. After every add
@@ -1401,6 +1503,7 @@ function trackPullback(p, price) {
 }
 async function maybeAdd(p, px, info, C, T) {
   trackPullback(p, px.coin);
+  S.addWhy = p.adopted ? 'No adds: taken over from the wallet' : (p.adds || 0) >= PYR_MAX_ADDS ? 'No adds: already added ' + PYR_MAX_ADDS + ' times' : C.score < 75 ? 'No add: confidence ' + C.score + ' (needs 75+)' : !p.pb ? 'No add yet: waits for a 3% pullback that holds' : px.coin <= p.pbHi ? 'No add yet: waits for a new high after the pullback' : px.coin < p.entry * 1.05 ? 'No add: trade not +5% yet' : 'Add possible: checking size and market';
   if (p.adopted || (p.adds || 0) >= PYR_MAX_ADDS || C.score < 75) return;
   if (!p.pb || px.coin <= p.pbHi) return;                                   // needs a pullback that held, then a new high
   if (px.coin < p.entry * 1.05) return;                                      // and the trade clearly in profit
@@ -1418,20 +1521,22 @@ async function maybeAdd(p, px, info, C, T) {
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   const n = (p.adds || 0) + 1, base = p.baseCost || p.cost;
   const room = total * PYR_CAP - p.qty * px.coin;                            // keep this coin under 28% of the account
-  const spend = Math.min(base / 2 ** n, room, bal);
+  let spend = Math.min(base / 2 ** n, room, bal);
+  if (live && spend >= 3) { try { spend = reserveCash(spend, bal, 'add').grant; } catch (e) { return; } }
   const held = p.pbLow;
   p.pb = false; p.pbLow = null; p.pbHi = null;                               // the next add needs a fresh pullback + new high
-  if (spend < 3) { log('Pyramid add skipped: size ' + usd(Math.max(0, spend)) + ' (cap is 28% of the account, $3 minimum)'); return; }
+  if (spend < 3) { if (live) releaseCash(0); log('Pyramid add skipped: size ' + usd(Math.max(0, spend)) + ' (cap is 28% of the account, $3 minimum)'); return; }
   try {
     const limit = px.coin * (1 + (BUY_SLIP() + 1.5) / 100);
     live?.setSwapLabel?.('add', 'pyramid add ' + n, px.coin);
-    const r = await T.buy(spend, px.coin, info, px.sol, limit);
+    let r; try { r = await T.buy(spend, px.coin, info, px.sol, limit); } catch (e) { if (live) releaseCash(e.pending || e.unconfirmed ? 5 * 60e3 : 0); throw e; }
+    if (live) releaseCash(60e3);
     S.pendingTx = null; initPosTrack(p);
-    p.capIn += r.cost; p.addLog.push({at: now(), cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig});
+    p.capIn += r.cost; p.addLog.push({at: now(), cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, conf: C.score, tf: S.tfConf ? {best: S.tfConf.best, scalp: S.tfConf.scalp, intraday: S.tfConf.intraday, day: S.tfConf.day, swing: S.tfConf.swing} : null, peakBefore: p.peak, stopBefore: p.stopFloor ?? null});
     decide('add', {n, cost: r.cost, sig: r.sig});
     p.baseCost = base; p.adds = n; p.added = true;
     p.cost += r.cost; p.qty += r.qty; p.entry = p.cost / p.qty;
-    p.minStop = Math.max(p.minStop || 0, p.entry * 1.005, held && held * 0.98 > p.entry ? held * 0.98 : 0);
+    p.minStop = Math.max(p.minStop || 0, p.entry * BE_FLOOR, held && held * 0.98 > p.entry ? held * 0.98 : 0);
     if (p.bounce) p.bounce.stop = Math.max(p.bounce.stop, p.minStop);
     S.day.buys++;
     log('PYRAMID ADD ' + n + ' to ' + cfg.coinName + ': ' + usd(r.cost) + ' more at ' + mcOrPx(r.entry) + ' (pullback held at ' + mcOrPx(held) + ', then a new high; confidence ' + C.score + '/100). Average now ' + mcOrPx(p.entry) + ', position ' + usd(p.qty * px.coin) + '. Stop raised to ' + mcOrPx(p.minStop) + ' (break-even or better).');

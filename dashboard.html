@@ -112,6 +112,12 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
 h2.sec{font-size:18px;margin:26px 0 8px;display:flex;gap:8px;align-items:baseline}
 .list{background:var(--panel);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
 .list:empty{display:none}
+.ticker{display:flex;gap:10px;overflow-x:auto;padding:2px 0 10px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.tk{flex:0 0 min(86vw,330px);scroll-snap-align:start;border:1px solid var(--rule);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45}
+.tk .h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}.tk .h b{font-size:16px}
+.tk .tag{font-size:11px;border:1px solid var(--rule);border-radius:5px;padding:1px 6px;color:var(--mute);white-space:nowrap}
+.tk .g{display:grid;grid-template-columns:auto 1fr;gap:1px 10px}.tk .g span{color:var(--mute)}
+.tk .tf{margin-top:5px;color:var(--mute);font-size:12px}.tk .dec{margin-top:5px;border-top:1px solid var(--rule);padding-top:5px}
 details.row{border-bottom:1px solid var(--rule)}
 details.row:last-child{border-bottom:0}
 details.fold{margin-top:26px;background:var(--panel);border:1px solid var(--rule);border-radius:12px}
@@ -161,6 +167,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
   <p class="note" id="progT" style="margin-top:6px"></p>
 </section>
 <h2 class="sec">Open trades</h2>
+<div class="ticker" id="ticker" hidden></div>
 <div class="list" id="positions"></div>
 <h2 class="sec">Bots watching <span class="sub" id="nWatch"></span></h2>
 <div class="list" id="bots"></div>
