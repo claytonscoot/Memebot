@@ -10,7 +10,7 @@ import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
 import {Worker, BroadcastChannel} from 'node:worker_threads';
-import {poolOf, loadLines, levelsAt} from './levels.mjs';
+import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -102,7 +102,7 @@ async function bounceWatch() {
   let fetches = 0, changed = false;
   const wp = {}; // watch-list prices, once a minute (kept out of the 3-second feed to avoid rate limits)
   for (let i = 0; i < list.length; i += 50) {
-    try { const r = await fetch(`${JUP}/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
+    try { const r = await jupFetch(`/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, 8, 'bounce prices'); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
   }
   // Chart lines survive restarts (saved next to the bounce bots, so they're also kept in memory/KV). Coins with no lines
   // yet go first; a failed download (usually "too many requests") is retried in 5 min instead of 20.
@@ -111,12 +111,14 @@ async function bounceWatch() {
   const order = [...list].sort((x, y) => (watch[x.mint]?.lines ? 1 : 0) - (watch[y.mint]?.lines ? 1 : 0));
   for (const c of order) {
     const w = watch[c.mint] ||= {pool: c.pool || null, at: 0};
-    if (fetches < 1 && now() - w.at > 45 * 60e3) {
-      fetches++; w.at = now();
-      try {
-        if (!w.pool) w.pool = await poolOf(c.mint);
-        if (w.pool) { w.lines = await loadLines(w.pool); const out = {}; for (const [m, v] of Object.entries(watch)) if (v.lines) out[m] = {pool: v.pool, at: v.at, lines: v.lines}; fs.writeFileSync(linesFile, JSON.stringify(out)); }
-      } catch (e) { w.at = now() - 40 * 60e3; }
+    // Shared candle feed (Dec 3): the watch list no longer downloads its own charts; it asks the feed (low priority),
+    // so a coin's candles are downloaded once for both the watch list and its bot.
+    cfWant(c.mint, w.pool || c.pool || null, 7);
+    const cf = CF[c.mint];
+    if (cf?.pool) w.pool = cf.pool;
+    if (cf?.h1?.rows?.length && cf?.d1?.rows?.length && cf.h1.at > (w.at || 0)) {
+      w.at = cf.h1.at; w.lines = linesFrom(cf.h1.rows, cf.d1.rows);
+      const out = {}; for (const [m, v] of Object.entries(watch)) if (v.lines) out[m] = {pool: v.pool, at: v.at, lines: v.lines}; fs.writeFileSync(linesFile, JSON.stringify(out));
     }
   }
   const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
@@ -178,6 +180,117 @@ async function bounceWatch() {
 }
 let bounceSaidAt = 0;
 
+// ---- MB-48 (Dec 3, master assignment #6): ONE Jupiter request queue for the whole server ----
+// Every Jupiter call from every bot thread (quotes, swap builds, balance reads) and the server's own feeds goes through
+// here, served in priority order: 1 emergency exit, 2 protective sell quote, 3 sell swap build, 4 pending/sell checks,
+// 5 position management, 6 adds, 7 new buys, 8 discovery/info, 9 research (readiness dry runs). A "too many requests"
+// answer pauses EVERYONE (doubling backoff), and a request that waited past its limit is refused instead of being sent
+// late (a stale quote is never handed back to be signed: the bot re-quotes).
+const JQ_GAP = +(process.env.JUP_GAP_MS || 150), JQ_CONC = +(process.env.JUP_CONC || 3);
+const JQ = {q: [], active: 0, lastAt: 0, backoffUntil: 0, backoffMs: 0, seq: 0, timer: null,
+  stats: {since: Date.now(), byPrio: {}, limited: 0, timeouts: 0, errors: 0}};
+const jqMaxWait = p => p <= 3 ? 20e3 : p <= 5 ? 30e3 : p <= 7 ? 15e3 : 60e3;
+function jupQueued(path, {method = 'GET', body = null, prio = 8, maxWaitMs, label = ''} = {}) {
+  return new Promise((resolve, reject) => {
+    JQ.q.push({path, method, body, prio, label, at: Date.now(), until: Date.now() + (maxWaitMs || jqMaxWait(prio)), tries: 0, resolve, reject, seq: JQ.seq++});
+    jqPump();
+  });
+}
+function jqStat(p) { return JQ.stats.byPrio[p] ||= {n: 0, ok: 0, limited: 0, timeouts: 0, waitMsSum: 0, waitMsMax: 0, upMsSum: 0}; }
+function jqPump() {
+  clearTimeout(JQ.timer); JQ.timer = null;
+  const t = Date.now();
+  for (const it of [...JQ.q]) if (t > it.until) { JQ.q.splice(JQ.q.indexOf(it), 1); JQ.stats.timeouts++; jqStat(it.prio).timeouts++; it.reject(Object.assign(new Error('queue timeout'), {status: 503})); }
+  if (!JQ.q.length) return;
+  JQ.q.sort((a, b) => a.prio - b.prio || a.seq - b.seq);
+  const head = JQ.q[0];
+  // during a rate-limit pause only an emergency exit may go, and only after a short wait
+  const pauseLeft = JQ.backoffUntil - t, gate = head.prio === 1 ? Math.min(pauseLeft, head.at + 300 - t) : pauseLeft;
+  const wait = Math.max(gate, JQ.lastAt + JQ_GAP - t);
+  if (JQ.active >= JQ_CONC) return; // a finishing request pumps again
+  if (wait > 0) { JQ.timer = setTimeout(jqPump, Math.max(5, Math.min(wait, Math.min(...JQ.q.map(x => x.until)) - t + 1))); return; } // wake for the next send or the next expiry
+  JQ.q.shift(); JQ.active++; JQ.lastAt = t; head.tries++;
+  const st = jqStat(head.prio), waited = t - head.at, t1 = Date.now();
+  fetch(JUP + head.path, {method: head.method, body: head.body, headers: {accept: 'application/json', ...(head.body ? {'content-type': 'application/json'} : {})}, signal: AbortSignal.timeout(15000)})
+    .then(async r => {
+      const text = await r.text();
+      if (r.status === 429) {
+        JQ.stats.limited++; st.limited++;
+        JQ.backoffMs = Math.min(15e3, JQ.backoffMs ? JQ.backoffMs * 2 : 1000); JQ.backoffUntil = Date.now() + JQ.backoffMs;
+        if (head.tries < (head.prio <= 3 ? 4 : 2) && Date.now() < head.until) { JQ.q.push(head); return; } // back in line, keeps its priority
+      } else if (r.ok) { JQ.backoffMs = 0; }
+      st.n++; if (r.ok) st.ok++; st.waitMsSum += waited; st.waitMsMax = Math.max(st.waitMsMax, waited); st.upMsSum += Date.now() - t1;
+      head.resolve({status: r.status, text, waitedMs: waited});
+    })
+    .catch(e => { JQ.stats.errors++; st.n++; head.reject(e); })
+    .finally(() => { JQ.active--; jqPump(); });
+}
+// a plain fetch-like helper for the server's own Jupiter calls (feeds, wallet snapshot)
+async function jupFetch(path, prio, label) { const r = await jupQueued(path, {prio, label}); return {ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(r.text)}; }
+setInterval(() => { try { fs.writeFileSync(`${branchDir('audit-data')}/jupiter-queue.json`, JSON.stringify({at: Date.now(), queued: JQ.q.length, queuedByPrio: JQ.q.reduce((a, x) => (a[x.prio] = (a[x.prio] || 0) + 1, a), {}), active: JQ.active, backoffMs: JQ.backoffMs, gapMs: JQ_GAP, concurrency: JQ_CONC, ...JQ.stats})); } catch (e) {} }, 60e3);
+
+// ---- Shared candle feed (Dec 3, master assignment #8) ----
+// One server-wide GeckoTerminal downloader for every coin's hourly, daily and 5-minute candles. Bots and the watch list
+// ask for a coin's candles; the feed downloads each chart ONCE, caches it, refreshes open positions first, spreads the
+// downloads (one request every 2.5 s, about 24 a minute, under GeckoTerminal's free limit) and backs off on 429.
+// Each answer says how old the data is, how many candles there are and whether the last one is still forming.
+// Missing data is returned as missing (never as zero or as a bad reading).
+const GTB = 'https://api.geckoterminal.com/api/v2/networks/solana';
+const CF = {}; // mint -> {mint, pool, prio, wantAt, h1:{rows,at}, d1, m5, err, tries}
+const CF_STATS = {since: Date.now(), requests: 0, ok: 0, limited: 0, errors: 0, byKind: {}};
+let cfBackoffUntil = 0, cfBackoffMs = 0, cfBusy = false;
+function cfWant(mint, pool, prio, needM5) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint || '')) return null;
+  const c = CF[mint] ||= {mint, pool: null, prio: 9, wantAt: 0};
+  if (pool && !c.pool) c.pool = pool;
+  c.prio = Math.min(c.wantAt > Date.now() - 10 * 60e3 ? c.prio : 9, prio); c.wantAt = Date.now(); if (needM5) c.needM5 = true;
+  return c;
+}
+const CF_MAX = {1: [15, 180], 3: [20, 240], 5: [30, 360], 7: [45, 720], 9: [90, 1440]}; // prio -> [hourly, daily] max age in min
+function cfNext() {
+  const t = Date.now(), jobs = [];
+  for (const c of Object.values(CF)) {
+    if (t - c.wantAt > 2 * 3.6e6) continue; // nobody asked for 2 h: not refreshed
+    if (c.retryAt && t < c.retryAt) continue;
+    const [mh, md] = CF_MAX[c.prio] || CF_MAX[9];
+    if (!c.pool) { jobs.push({c, kind: 'pool', score: c.prio * 10}); continue; }
+    if (!c.h1 || t - c.h1.at > mh * 60e3) jobs.push({c, kind: 'h1', score: c.prio * 10 + 1 + (c.h1 ? 0 : -5)});
+    if (!c.d1 || t - c.d1.at > md * 60e3) jobs.push({c, kind: 'd1', score: c.prio * 10 + 2 + (c.d1 ? 0 : -5)});
+    if (c.needM5 && (!c.m5 || t - c.m5.at > 30 * 60e3)) jobs.push({c, kind: 'm5', score: c.prio * 10 + 3});
+  }
+  jobs.sort((a, b) => a.score - b.score);
+  return jobs[0] || null;
+}
+async function cfTick() {
+  if (cfBusy || Date.now() < cfBackoffUntil || exitBusy()) return;
+  const j = cfNext(); if (!j) return;
+  cfBusy = true; const c = j.c, k = CF_STATS.byKind[j.kind] ||= {n: 0, ok: 0};
+  try {
+    CF_STATS.requests++; k.n++;
+    const url = j.kind === 'pool' ? `${GTB}/tokens/${c.mint}/pools?page=1`
+      : `${GTB}/pools/${c.pool}/ohlcv/${j.kind === 'h1' ? 'hour' : j.kind === 'd1' ? 'day' : 'minute'}?aggregate=${j.kind === 'm5' ? 5 : 1}&limit=${j.kind === 'h1' ? 168 : j.kind === 'd1' ? 180 : 300}&currency=usd&token=base`;
+    const r = await fetch(url, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(15000)});
+    if (r.status === 429) { CF_STATS.limited++; cfBackoffMs = Math.min(5 * 60e3, cfBackoffMs ? cfBackoffMs * 2 : 30e3); cfBackoffUntil = Date.now() + cfBackoffMs; return; }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json(); cfBackoffMs = 0; CF_STATS.ok++; k.ok++;
+    if (j.kind === 'pool') { c.pool = d?.data?.[0]?.attributes?.address || null; if (!c.pool) { c.err = 'no pool found'; c.retryAt = Date.now() + 30 * 60e3; } return; }
+    const rows = (d?.data?.attributes?.ohlcv_list || []).map(([t, o, h, l, cl, v]) => ({t: t * 1000, o: +o, h: +h, l: +l, c: +cl, v: +v})).sort((a, b) => a.t - b.t);
+    c[j.kind] = {rows, at: Date.now(), pool: c.pool}; c.err = null; c.tries = 0;
+  } catch (e) { CF_STATS.errors++; c.err = String(e.message).slice(0, 80); c.tries = (c.tries || 0) + 1; c.retryAt = Date.now() + Math.min(30, 2 ** c.tries) * 60e3; }
+  finally { cfBusy = false; }
+}
+setInterval(() => cfTick().catch(() => {}), 2500);
+const CF_SPAN = {h1: 3.6e6, d1: 864e5, m5: 3e5};
+function cfAnswer(mint) {
+  const c = CF[mint]; if (!c) return {mint, missing: true};
+  const t = Date.now(), part = k => { const x = c[k]; if (!x) return null; const last = x.rows[x.rows.length - 1];
+    return {rows: x.rows, n: x.rows.length, ageMin: Math.round((t - x.at) / 6e4), lastForming: !!last && last.t + CF_SPAN[k] > x.at}; };
+  return {mint, pool: c.pool, err: c.err || null, h1: part('h1'), d1: part('d1'), m5: part('m5')};
+}
+setInterval(() => { try { const t = Date.now(), cs = Object.values(CF).filter(c => t - c.wantAt < 2 * 3.6e6);
+  fs.writeFileSync(`${branchDir('audit-data')}/candle-feed.json`, JSON.stringify({at: t, coins: cs.length, withHourly: cs.filter(c => c.h1).length, withDaily: cs.filter(c => c.d1).length,
+    staleHourly: cs.filter(c => c.h1 && t - c.h1.at > (CF_MAX[c.prio] || CF_MAX[9])[0] * 60e3).length, missing: cs.filter(c => !c.h1 || !c.d1).map(c => ({mint: c.mint, err: c.err || 'not loaded yet'})), backoffMs: cfBackoffMs, ...CF_STATS})); } catch (e) {} }, 60e3);
+
 // ---- shared price feed ----
 let prices = {}, priceAt = 0, priceAtMs = {}, mints = new Set();
 async function priceLoop() {
@@ -185,7 +298,7 @@ async function priceLoop() {
     try {
       const all = [SOL, ...mints], got = {};
       for (let i = 0; i < all.length; i += 50) {
-        const r = await fetch(`${JUP}/price/v3?ids=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)});
+        const r = await jupFetch(`/price/v3?ids=${all.slice(i, i + 50).join(',')}`, 5, 'price feed');
         if (r.ok) Object.assign(got, await r.json());
       }
       // Dec 3: keep each coin's last price on its own clock. Jupiter sometimes leaves a coin out of one answer, and
@@ -204,7 +317,7 @@ async function infoLoop() {
     const all = [...mints];
     for (let i = 0; i < all.length; i += 50) {
       try {
-        const r = await fetch(`${JUP}/tokens/v2/search?query=${all.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(10000)});
+        const r = await jupFetch(`/tokens/v2/search?query=${all.slice(i, i + 50).join(',')}`, 5, 'info feed');
         if (r.ok) { const j = await r.json(); for (const t of Array.isArray(j) ? j : []) { const id = t.id || t.address; if (id) { infos[id] = t; infoAtMs[id] = now(); } } }
       } catch (e) {}
       await new Promise(r => setTimeout(r, 1500));
@@ -232,7 +345,7 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
-  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
+  const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, CANDLE_FEED: `http://127.0.0.1:${PORT}/candles`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
     LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
@@ -244,13 +357,21 @@ function startBot(c) {
   say(`[${c.id}] started`);
 }
 function stopBot(id) { const b = bots.get(id); if (b?.proc) { const pr = b.proc; stopping.set(id, Promise.race([pr.terminate().catch(() => {}), new Promise(r => setTimeout(r, 10e3))]).then(() => stopping.delete(id))); } bots.delete(id); }
+let memSaidAt = 0;
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
   for (const c of list) {
     const b = bots.get(c.id), text = fs.readFileSync(c.cfg, 'utf8');
     if (restarting.has(c.id)) continue;
-    if (!b) startBot(c);
+    if (!b) {
+      // Dec 3 (screener widened to 150 coins): the 2 GB server already uses ~1.5 GB with 32 bots. A NEW screener/bounce
+      // bot with no open trade waits while memory is over 1.75 GB; the owner's bots and any bot holding a trade always start.
+      let holding = false; try { holding = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {}
+      const rss = process.memoryUsage().rss;
+      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > 1.75e9) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
+      startBot(c);
+    }
     else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }
     else if (!b.proc) startBot(c);
   }
@@ -294,11 +415,11 @@ async function walletSnap() {
   try {
     // Jupiter's balance read first; if it's busy ("too many requests"), read the same balances straight from Solana.
     let b = null, why = '';
-    try { const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)}); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
+    try { const r = await jupFetch(`/ultra/v1/balances/${BOT_WALLET}`, 8, 'wallet snapshot'); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
     if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { const f = botReading(); if (f) { lossStop(f.total, 'bots\' own readings'); fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(f)); throw new Error(why + '; Solana ' + e.message + ' (used the bots\' own readings: $' + f.total.toFixed(2) + ')'); } throw new Error(why + '; Solana ' + e.message); });
     const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
     const ids = [SOL, ...held.map(([m]) => m)], px = {};
-    for (let i = 0; i < ids.length; i += 50) { try { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); } catch (e) {} }
+    for (let i = 0; i < ids.length; i += 50) { try { const q = await jupFetch(`/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, 8, 'wallet prices'); if (q.ok) Object.assign(px, await q.json()); } catch (e) {} }
     for (const id of ids) if (!px[id] && prices[id] && now() - (priceAtMs[id] || 0) < 5 * 60e3) px[id] = prices[id]; // fall back to the bots' shared price feed
     const solPx = Number(px[SOL]?.usdPrice); if (!solPx) throw new Error('no SOL price');
     const managed = new Set(), names = {};
@@ -471,6 +592,19 @@ function handle(req, res) {
     const c = setPause('you pressed Pause on the dashboard', 'owner');
     res.writeHead(200, hdr); return res.end(JSON.stringify(c));
   }
+  if (u.pathname === '/jupq') { // bot threads' Jupiter calls (MB-48 queue)
+    const path = u.searchParams.get('path') || '', prio = Math.max(1, Math.min(9, +u.searchParams.get('p') || 8));
+    if (!/^\/(swap\/v1\/(quote|swap)|ultra\/v1\/balances\/|tokens\/v2\/|price\/v3)/.test(path)) { res.writeHead(400); return res.end('{}'); }
+    const go = body => jupQueued(path, {method: req.method, body: body || null, prio, label: u.searchParams.get('l') || ''})
+      .then(r => { res.writeHead(r.status, {'content-type': 'application/json', 'x-queue-wait-ms': String(r.waitedMs)}); res.end(r.text); })
+      .catch(e => { res.writeHead(e.status || 502, {'content-type': 'application/json'}); res.end(JSON.stringify({error: e.message})); });
+    if (req.method === 'POST') { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => go(b)); return; }
+    return go(null);
+  }
+  if (u.pathname === '/candles') { // shared candle feed for the bot threads
+    const mint = u.searchParams.get('mint'); cfWant(mint, u.searchParams.get('pool') || null, Math.max(1, Math.min(9, +u.searchParams.get('p') || 5)), u.searchParams.get('m5') === '1');
+    res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(cfAnswer(mint)));
+  }
   if (u.pathname === '/wallet-feed') { res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify(walletFeed || {})); }
   if (u.pathname === '/info') {
     const id = u.searchParams.get('ids'); mints.add(id);
@@ -642,7 +776,7 @@ started = true;
 reconcile();
 setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
 setInterval(keepLock, 10e3);
-setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}`); } catch (e) {} } }, 5 * 60e3);
+setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}${o.ready ? ' | ' + o.ready.kind + ' check ' + (o.ready.ok ? 'READY' : 'NOT ready (' + o.ready.stage + ': ' + String(o.ready.why || '').slice(0, 80) + ')') + ' ' + Math.round((Date.now() - o.ready.at) / 60e3) + ' min ago' : ''}`); } catch (e) {} } }, 5 * 60e3);
 setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago. Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)

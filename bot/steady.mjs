@@ -87,6 +87,9 @@ async function getJSON(url, opts = {}) {
     return await r.json();
   } finally { clearTimeout(t); }
 }
+// MB-48 (Dec 3): on the server every Jupiter call goes through ONE shared priority queue (sells first). Elsewhere: direct.
+// prio: 1 emergency exit, 2 sell quote, 3 sell swap build, 4 sell checks, 5 position, 6 adds, 7 buys, 8 info, 9 research.
+const jup = (path, prio, opts = {}) => process.env.JUP_QUEUE ? getJSON(process.env.JUP_QUEUE + '?p=' + prio + '&path=' + encodeURIComponent(path), opts) : getJSON(JUP + path, opts);
 const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET)).default : {
   async prices() {
     // On the always-on server, one shared price feed serves every coin (fewer calls to Jupiter)
@@ -96,7 +99,7 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
   async info() {
     // On the server, one shared feed serves every coin's info (Dec 3: per-bot calls kept getting "too many requests")
     let r = process.env.INFO_FEED ? await getJSON(process.env.INFO_FEED + '?ids=' + MINT).catch(() => []) : [];
-    if (!Array.isArray(r) || !r.length) r = await getJSON(JUP + '/tokens/v2/search?query=' + MINT);
+    if (!Array.isArray(r) || !r.length) r = await jup('/tokens/v2/search?query=' + MINT, 8);
     const t = (Array.isArray(r) ? r : []).find(x => (x.id || x.address) === MINT); // exact contract match only
     if (!t) return null;
     const mc = num(t.mcap ?? t.fdv), up = num(t.usdPrice);
@@ -275,15 +278,21 @@ async function setupLive() {
     const T = swapTiming || (swapTiming = {kind: swapKind, trigger: now()});
     T.stage = 'jupiter_quote'; T.provider = globalThis.__rpcName;
     // Protective sells retry a rate-limited quote quickly (3 tries) instead of waiting for the next check.
-    const getQ = () => getJSON(`${JUP}/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`);
+    const getQ = () => jup(`/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`, swapKind === 'sell' ? (swapUrgent ? 1 : 2) : swapKind === 'add' ? 6 : 7);
     let q; for (let i = 0; ; i++) { try { q = await getQ(); break; } catch (e) { if (swapKind !== 'sell' || i >= 2 || !/HTTP 429/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 400 * (i + 1))); } }
     T.quote = now(); T.quoteOut = q.outAmount; T.quoteIn = q.inAmount; T.impactPct = Number(q.priceImpactPct) || 0;
     T.stage = 'price_check';
     check(q); // throws if the price is too far off what we expect
     T.stage = 'jupiter_swap';
-    const s = await getJSON(JUP + '/swap/v1/swap', {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
+    const s = await jup('/swap/v1/swap', swapKind === 'sell' ? (swapUrgent ? 1 : 3) : swapKind === 'add' ? 6 : 7, {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
     T.built = now();
+    // MB-48: a quote that went stale while waiting in the queue is never signed. A buy/add is simply skipped (the next
+    // check re-quotes); a sell starts over with a fresh quote (at most twice).
+    if (T.built - T.quote > 25e3) {
+      if (swapKind === 'sell' && (T.requotes || 0) < 2) { T.requotes = (T.requotes || 0) + 1; return swapInner(inputMint, outputMint, amountRaw, check, slipPct); }
+      const err = new Error('Not signed: the quote was ' + Math.round((T.built - T.quote) / 1000) + ' s old by the time the swap was built'); err.refused = true; throw err;
+    }
     const tx = VersionedTransaction.deserialize(Buffer.from(s.swapTransaction, 'base64'));
     // Review (Dec 3): check what Jupiter built before signing: only known programs, our wallet pays, the quote is for
     // exactly what we asked, the priority fee is within the cap, and no plain SOL transfer goes to anyone else.
@@ -338,7 +347,7 @@ async function setupLive() {
     if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
     return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
   }
-  let swapKind = null, swapWhy = null, swapTiming = null;
+  let swapKind = null, swapWhy = null, swapTiming = null, swapUrgent = false;
   const OK_PROGRAMS = new Set(['JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4', 'ComputeBudget111111111111111111111111111111', '11111111111111111111111111111111',
     'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL', 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr']);
   function checkTx(tx, q, inMint, outMint, amountRaw) {
@@ -377,7 +386,7 @@ async function setupLive() {
   return {
     addr,
     resolveTx,
-    setSwapLabel(kind, why, price) { swapKind = kind; swapWhy = why; swapTiming = {kind, trigger: now(), decisionPrice: price ?? null}; },
+    setSwapLabel(kind, why, price) { swapKind = kind; swapWhy = why; swapUrgent = false; swapTiming = {kind, trigger: now(), decisionPrice: price ?? null}; },
     async buy(spendUsd, price, info, solPrice, limit) {
       // Dec 3: STANK's buy was skipped 8 times on "too many requests" reading balances. The SOL balance can be a reading
       // from the last 15 s, and the coin balance before/after is optional: if it can't be read, the quote fills in.
@@ -420,7 +429,7 @@ async function setupLive() {
         // stepping lower after each refusal.
         const dec = info?.decimals ?? cfg.decimals;
         try {
-          const j = await getJSON(JUP + '/ultra/v1/balances/' + kp.publicKey.toBase58());
+          const j = await jup('/ultra/v1/balances/' + kp.publicKey.toBase58(), 2);
           const b = j?.[MINT];
           if (b && b.amount != null) { tok = {raw: BigInt(b.amount), dec: dec ?? 6, ui: Number(b.uiAmount)}; log('Coin balance read from Jupiter (Solana server busy): ' + tok.ui); }
           else if (j && typeof j === 'object' && j.SOL) { tok = {raw: 0n, dec: dec ?? 6, ui: 0}; }
@@ -441,7 +450,7 @@ async function setupLive() {
         if (j && j.raw > 0n) tok = j; else { const err = new Error('Wallet shows no ' + cfg.coinName + ' (Solana' + (j ? ' and Jupiter' : '') + '). Holding the trade as unresolved for reconciliation'); err.missing = !!j; throw err; }
       }
       if (frac >= 1 && pos.qty > 0 && Math.abs(tok.ui / pos.qty - 1) > 0.001) { log('Wallet really holds ' + tok.ui + ' ' + cfg.coinName + ' (record said ' + pos.qty + '): selling the real amount.'); pos.qty = tok.ui; }
-      let quoted = null;
+      let quoted = null; swapUrgent = !!urgent; // MB-48: an urgent (stop/rug) sell goes to the front of the Jupiter queue
       const amt = frac >= 1 ? tok.raw : tok.raw * BigInt(Math.round(frac * 1e6)) / 1000000n, amtUi = Number(amt) / 10 ** tok.dec;
       const sig = await swap(MINT, SOL, amt.toString(), q => {
         quoted = Number(q.outAmount) / 1e9 * solPrice;
@@ -460,13 +469,40 @@ async function setupLive() {
       let t = null; try { t = await tokBal(true); } catch (e) { try { t = await this.jupBal(); } catch (e2) {} }
       if (!t) return {ok: false, why: 'balance unreadable'};
       if (t.raw === 0n) return {ok: true, why: 'wallet holds none'};
-      const q = await getJSON(`${JUP}/swap/v1/quote?inputMint=${MINT}&outputMint=${SOL}&amount=${t.raw}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`).catch(() => null);
+      const q = await jup(`/swap/v1/quote?inputMint=${MINT}&outputMint=${SOL}&amount=${t.raw}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`, 4).catch(() => null);
       return Number(q?.outAmount) > 0 ? {ok: true, why: 'balance ' + t.ui + ', quote OK'} : {ok: false, why: 'no sell quote'};
+    },
+    // Owner (Dec 3, 2:10 PM CT: "make sure the bot can make purchases and sells"): a readiness check that runs the
+    // whole swap path EXCEPT signing and sending: balance read, Jupiter quote, Jupiter swap build, our pre-sign check,
+    // Solana's free test run, and the trading lock. Nothing is signed, so nothing can be sent or spent.
+    async dryRun(kind, solPrice) {
+      const R = {kind, at: now(), ok: false, stage: 'balance'};
+      try {
+        let inM, outM, amt;
+        if (kind === 'sell') {
+          let t = await tokFromFeed().catch(() => null); if (!t || t.raw === 0n) t = await tokBal().catch(() => null); if (!t) t = await this.jupBal().catch(() => null);
+          if (!t || t.raw === 0n) { R.why = t ? 'wallet shows none of this coin' : 'coin balance unreadable'; return R; }
+          inM = MINT; outM = SOL; amt = t.raw.toString(); R.qty = t.ui;
+        } else { inM = SOL; outM = MINT; amt = String(Math.floor(3 / solPrice * 1e9)); R.usd = 3; }
+        R.stage = 'jupiter_quote';
+        const q = await jup(`/swap/v1/quote?inputMint=${inM}&outputMint=${outM}&amount=${amt}&slippageBps=${Math.round(cfg.maxSlippagePct * 100)}&restrictIntermediateTokens=true`, 9);
+        R.impactPct = Number(q.priceImpactPct) || 0; if (kind === 'sell') R.quoteUsd = Number(q.outAmount) / 1e9 * solPrice;
+        R.stage = 'jupiter_swap';
+        const sw = await jup('/swap/v1/swap', 9, {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
+          prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
+        const tx = VersionedTransaction.deserialize(Buffer.from(sw.swapTransaction, 'base64'));
+        R.stage = 'pre_sign_check'; const bad = checkTx(tx, q, inM, outM, amt); if (bad) { R.why = bad; return R; }
+        R.stage = 'simulation';
+        const sim = await connT.simulateTransaction(tx, {sigVerify: false, replaceRecentBlockhash: true, commitment: 'processed'});
+        if (sim?.value?.err) { R.why = 'test run says it would fail: ' + JSON.stringify(sim.value.err).slice(0, 100); return R; }
+        R.stage = 'lock'; const lp = leaseProblem(kind); if (lp) { R.why = lp; return R; }
+        R.ok = true; R.stage = 'ready'; return R;
+      } catch (e) { R.why = String(e.message).slice(0, 120); R.rateLimited = /429|Too Many/i.test(e.message); return R; }
     },
     // Dec 3: the coin balance from Jupiter (a different service than the busy Solana servers). null if unknown.
     tokFromFeed,
     async jupBal() {
-      const j = await getJSON(JUP + '/ultra/v1/balances/' + kp.publicKey.toBase58());
+      const j = await jup('/ultra/v1/balances/' + kp.publicKey.toBase58(), 4);
       const b = j?.[MINT], dec = info?.decimals ?? cfg.decimals ?? 6;
       if (b && b.amount != null) return {raw: BigInt(b.amount), dec, ui: Number(b.uiAmount)};
       if (j && typeof j === 'object' && j.SOL) return {raw: 0n, dec, ui: 0};
@@ -476,7 +512,7 @@ async function setupLive() {
     async walletTotal(solPrice) {
       const f = await feed();
       if (f) { const held = {}; for (const [m, t] of Object.entries(f.tokens || {})) if (t.ui > 0) held[m] = t.ui; let usdTotal = f.lamports / 1e9 * solPrice; const mints = Object.keys(held);
-        if (mints.length) { const j = await getJSON(JUP + '/price/v3?ids=' + mints.join(',')); for (const m of mints) usdTotal += held[m] * (num(j?.[m]?.usdPrice) || 0); } return usdTotal; }
+        if (mints.length) { const j = await jup('/price/v3?ids=' + mints.join(','), 8); for (const m of mints) usdTotal += held[m] * (num(j?.[m]?.usdPrice) || 0); } return usdTotal; }
       let usdTotal = (await conn.getBalance(kp.publicKey)) / 1e9 * solPrice;
       const held = {};
       for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
@@ -487,7 +523,7 @@ async function setupLive() {
       }
       const mints = Object.keys(held);
       if (mints.length) {
-        const j = await getJSON(JUP + '/price/v3?ids=' + mints.join(','));
+        const j = await jup('/price/v3?ids=' + mints.join(','), 8);
         for (const m of mints) usdTotal += held[m] * (num(j?.[m]?.usdPrice) || 0);
       }
       return usdTotal;
@@ -531,8 +567,15 @@ function high24() {
   if (!h.length || (!S.seeded && h[0][0] > now() - 6 * 3.6e6)) return null; // need real history first
   return Math.max(...h.map(x => x[1]));
 }
+function seedFrom(rows) { // rows: [ts(sec), o, h, l, c] 5-minute candles
+  S.hi = S.hi || [];
+  for (const [ts, o, h, l, c] of rows) { if (ts * 1000 >= now() - 25 * 3.6e6) S.hi.push([ts * 1000, +h]); if (ts * 1000 >= now() - 3 * 3.6e6) S.hist.push([ts * 1000, +c]); }
+  S.hist.sort((a, b) => a[0] - b[0]); S.hi.sort((a, b) => a[0] - b[0]);
+  if (rows.length) { S.seeded = true; log('Loaded ' + rows.length + ' price candles (shared candle feed). 24h high is $' + Math.max(...S.hi.map(x => x[1])).toPrecision(4)); }
+}
 async function seedHistory() {
   if (S.seeded || process.env.MOCK_MARKET) { if (process.env.MOCK_MARKET) S.seeded = true; return; }
+  if (process.env.CANDLE_FEED) return; // on the server the shared candle feed seeds it (see refreshLevels)
   try {
     if (!cfg.pool) { const p = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/tokens/' + MINT + '/pools?page=1'); cfg.pool = p?.data?.[0]?.attributes?.address; if (!cfg.pool) throw new Error('no pool found'); }
     const d = await getJSON('https://api.geckoterminal.com/api/v2/networks/solana/pools/' + cfg.pool + '/ohlcv/minute?aggregate=5&limit=300&currency=usd&token=base');
@@ -565,8 +608,38 @@ function pivots(rows, n, src, out) {
   }
 }
 let levelsStart = 0, levelsBackoff = 3 * 60e3;
+// Chart lines from candles, shared by the direct download and the shared candle feed. hr/day rows: {t(ms), h, l, c}
+function levelsFrom(hr, day, src, dataAt = now()) {
+  const wk = []; // weekly candles built from the daily ones
+  for (const d of day) { const key = Math.floor(d.t / 6048e5); const w = wk[wk.length - 1]; if (w && w.key === key) { w.h = Math.max(w.h, d.h); w.l = Math.min(w.l, d.l); w.c = d.c; } else wk.push({key, t: d.t, h: d.h, l: d.l, c: d.c}); }
+  const pts = [];
+  pivots(hr, 2, '1h', pts); pivots(day, 2, 'daily', pts); pivots(wk, 1, 'weekly', pts);
+  if (day.length) { pts.push({v: Math.min(...day.map(d => d.l)), src: 'all-time low'}); pts.push({v: Math.max(...day.map(d => d.h)), src: 'all-time high'}); }
+  pts.sort((a, b) => a.v - b.v);
+  const lines = [];
+  for (const x of pts) { const g = lines[lines.length - 1]; if (g && x.v <= g.lo * 1.03) { g.vs.push(x.v); g.src.add(x.src); } else lines.push({lo: x.v, vs: [x.v], src: new Set([x.src])}); }
+  S.levels = {at: dataAt, lines: lines.map(g => ({v: g.vs.reduce((a, b) => a + b, 0) / g.vs.length, touches: g.vs.length, src: [...g.src].join('+')})), bars: hr.length + '/' + day.length + '/' + wk.length, src};
+  S.bars = {at: dataAt, h1: hr.slice(-48).map(r => [r.t, r.h, r.l, r.c]), d1: day.slice(-30).map(r => [r.t, r.h, r.l, r.c]), src}; // at = when the candles were downloaded
+}
+let feedAt = 0;
 async function refreshLevels() {
-  if (process.env.MOCK_MARKET || (S.levels && now() - S.levels.at < 30 * 60e3)) return;
+  if (process.env.MOCK_MARKET) return;
+  // Shared candle feed (Dec 3, assignment #8): on the server the candles come from one shared downloader (open trades
+  // first). Asking it is a local call, so it's checked every minute; lines are rebuilt only when new candles arrived.
+  if (process.env.CANDLE_FEED) {
+    if (now() - feedAt < 60e3) return; feedAt = now();
+    try {
+      const f = await getJSON(process.env.CANDLE_FEED + '?mint=' + MINT + '&pool=' + (cfg.pool || '') + '&p=' + (S.pos ? 1 : 5) + (S.seeded ? '' : '&m5=1'));
+      if (f.pool && !cfg.pool) cfg.pool = f.pool;
+      if (!S.seeded && f.m5?.rows?.length) seedFrom(f.m5.rows.map(r => [r.t / 1000, r.o, r.h, r.l, r.c]));
+      S.candles = {at: now(), h1: f.h1 ? {n: f.h1.n, ageMin: f.h1.ageMin, lastForming: f.h1.lastForming} : null, d1: f.d1 ? {n: f.d1.n, ageMin: f.d1.ageMin, lastForming: f.d1.lastForming} : null, err: f.err || null};
+      if (f.h1?.rows?.length && f.d1?.rows?.length) {
+        levelsFrom(f.h1.rows, f.d1.rows, 'shared feed', now() - f.h1.ageMin * 6e4); // cheap: a few hundred candles
+      }
+    } catch (e) {}
+    return;
+  }
+  if (S.levels && now() - S.levels.at < 30 * 60e3) return;
   // spread the chart downloads out so all the bots don't hit GeckoTerminal at once (it rate-limits)
   if (!levelsStart) levelsStart = now() + Math.random() * (S.levels ? 20 : 6) * 60e3;
   if (now() < levelsStart) return;
@@ -1807,6 +1880,15 @@ while (now() < end) {
     else if (S.blocked) { S.waiting = S.blocked; if (/^Couldn't read/.test(S.blocked) && now() - walletCheckAt > 60e3) await walletCheck(); }
     else await step();
     S.lastError = null;
+    // Readiness check (dry run, never signed): holding = can it SELL right now (every 10 min); not holding = can it BUY (every ~2 h).
+    if (live && S.readyNext == null) S.readyNext = now() + (S.pos ? 30e3 : 60e3 + Math.random() * 9 * 60e3); // spread the first checks out
+    if (live && !S.pendingTx && !S.exitPending && !exitBusy() && S.solPrice && now() >= S.readyNext) {
+      const kind = S.pos ? 'sell' : 'buy'; S.readyNext = now() + (S.pos ? 10 * 60e3 : 120 * 60e3 + Math.random() * 30 * 60e3); // buy checks are spread out: Jupiter's swap builder rate-limits
+      const r = await live.dryRun(kind, S.solPrice); const was = S.ready; S.ready = r;
+      (S.readyLog ||= []).unshift({at: r.at, kind, ok: r.ok, stage: r.stage, why: r.why || null}); S.readyLog = S.readyLog.slice(0, 20);
+      if (!was || was.ok !== r.ok || was.kind !== r.kind) log('Readiness check (' + kind + ', dry run, nothing signed): ' + (r.ok ? 'READY. Quote, swap build, safety check, test run and trading lock all passed' + (r.quoteUsd ? ' (would get ' + usd(r.quoteUsd) + ')' : '') : 'NOT ready at step "' + r.stage + '": ' + r.why));
+      decide('readiness', {kind, ok: r.ok, stage: r.stage, why: r.why || null});
+    }
   } catch (e) { S.lastError = e.message; log('Check failed: ' + e.message); }
   S.tick++;
   try { const q = await equity(); if (Number.isFinite(q)) S.equity = q; } catch (e) {}
