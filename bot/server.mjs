@@ -270,10 +270,10 @@ function runAuto() {
 async function walletSnap() {
   if (!started) return;
   try {
-    const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)});
-    if (!r.ok) throw new Error('balances HTTP ' + r.status);
-    const b = await r.json();
-    if (!b || typeof b !== 'object' || !b.SOL) throw new Error('no balance answer');
+    // Jupiter's balance read first; if it's busy ("too many requests"), read the same balances straight from Solana.
+    let b = null, why = '';
+    try { const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)}); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
+    if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { throw new Error(why + '; Solana ' + e.message); });
     const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
     const ids = [SOL, ...held.map(([m]) => m)], px = {};
     for (let i = 0; i < ids.length; i += 50) { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); }
@@ -286,9 +286,25 @@ async function walletSnap() {
     const out = {at: now(), sol, solPrice: solPx, solUsd: sol * solPx, coinsUsd, total: sol * solPx + coinsUsd, coins,
       unmanaged: coins.filter(c => !c.managed && c.usd >= 0.5)};
     fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(out));
-  } catch (e) { if (now() - (walletSnapSaid || 0) > 15 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
+  } catch (e) { if (now() - (walletSnapSaid || 0) > 5 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
 }
 let walletSnapSaid = 0;
+async function solanaBalances() {
+  const call = async (url, method, params) => { const r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), signal: AbortSignal.timeout(15000)}); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (j.error) throw new Error(JSON.stringify(j.error).slice(0, 80)); return j.result; };
+  const urls = [...new Set([process.env.RPC_URL, 'https://api.mainnet-beta.solana.com'].filter(Boolean))];
+  let last;
+  for (const url of urls) {
+    try {
+      const out = {SOL: {uiAmount: (await call(url, 'getBalance', [BOT_WALLET])).value / 1e9}};
+      for (const prog of ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']) {
+        const r = await call(url, 'getTokenAccountsByOwner', [BOT_WALLET, {programId: prog}, {encoding: 'jsonParsed'}]);
+        for (const a of r.value) { const i = a.account.data.parsed.info; const ui = Number(i.tokenAmount.uiAmount || 0); out[i.mint] = {uiAmount: (out[i.mint]?.uiAmount || 0) + ui}; }
+      }
+      return out;
+    } catch (e) { last = e; }
+  }
+  throw last;
+}
 // Every real-money trade from every bot, including bots that were removed or retired (Dec 3 review fix: the dashboard
 // only counted bots still running, so 5 trades / -$5.04 were missing).
 function tradeHistory() {
@@ -456,7 +472,7 @@ setInterval(() => { if (!started) return; pullMain(); reconcile(); }, 60e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 30e3); setInterval(() => started && runAudit(), 2 * 60e3);
-setTimeout(walletSnap, 20e3); setInterval(walletSnap, 60e3);
+setTimeout(walletSnap, 20e3); setInterval(walletSnap, 2 * 60e3);
 setTimeout(tradeHistory, 25e3); setInterval(tradeHistory, 60e3);
 setInterval(() => bounceWatch().catch(e => say('[bounce] ' + e.message)), 60e3);
 process.on('SIGTERM', () => {

@@ -57,7 +57,7 @@ async function load() {
   // Dec 3 review fix: one server reading of EVERYTHING in the wallet (all SOL + every coin, managed or not), and every
   // real-money trade ever made, including bots that were removed. Both are used below when available.
   const [data, snap, H] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json')]);
-  SNAP = snap && Date.now() - snap.at < 10 * 60e3 ? snap : null;
+  SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');
   // shared wallet: newest SOL reading + every live open position

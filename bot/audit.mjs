@@ -48,7 +48,7 @@ for (const s of sigs.reverse()) {
 }
 // Dec 3 review fix: SOL that comes back from closing the wallet's own empty coin accounts (the server does this, and pays
 // the fee) is a rent refund, not a deposit. A deposit is SOL sent in by someone else (the wallet didn't pay the fee).
-for (const x of txs) if (x.kind === 'deposit' || x.kind === 'rent_refund') x.kind = x.closed > 0 || x.fee > 0 ? 'rent_refund' : 'deposit';
+for (const x of txs) if (x.kind === 'deposit' || x.kind === 'rent_refund') x.kind = x.closed > 0 || x.fee > 0 ? 'rent_refund' : x.dSol < 1e-5 ? 'other' : 'deposit'; // dust "deposits" of 1 lamport are spam
 const deposits = txs.filter(x => x.kind === 'deposit');
 for (const d of deposits) if (!d.solPrice) d.solPrice = await solPriceAt(d.at);
 const nowPrice = await solPriceAt(Date.now() - 120e3);
