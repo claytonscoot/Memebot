@@ -1357,6 +1357,7 @@ async function maybeAdd(p, px, info, C, T) {
 async function equity() {
   if (!live) return S.cash + (S.pos ? S.pos.qty * (S.price || S.pos.entry) : 0);
   S.walletUsd = (await live.balanceUsd(S.solPrice)) + (cfg.solReserve + 0.002) * S.solPrice; // all SOL in the shared bot wallet
+  S.walletAt = now();
   if (!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 60 * 60e3 : 60e3)) { try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} }
   return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }

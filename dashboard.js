@@ -31,8 +31,9 @@ const mc = (S, v) => { if (!v) return '–'; const s = supplyOf(S); return s ? `
 const API = 'https://api.github.com/repos/claytonscoot/Memebot/contents/';
 // The always-on server (Render) serves live results the moment they change, once it is the one trading.
 const LIVESRV = 'https://memebot-live-bots.onrender.com/state/';
+let SRV_OK = 0, SRV_FAIL = 0;
 async function fromServer(src) {
-  try { const r = await fetch(LIVESRV + src + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(6000)}); if (r.ok) { const j = await r.json(); if (j && Object.keys(j).length) return j; } } catch (e) {}
+  try { const r = await fetch(LIVESRV + src + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(6000)}); if (r.ok) { SRV_OK++; const j = await r.json(); if (j && Object.keys(j).length) return j; } else SRV_FAIL++; } catch (e) { SRV_FAIL++; }
   return null;
 }
 async function get(b) {
@@ -58,6 +59,9 @@ async function load() {
   // real-money trade ever made, including bots that were removed. Both are used below when available.
   const [data, snap, H, CTL] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json'), fromServer('audit-data/control.json')]);
   showPause(CTL);
+  // Review (Dec 3): say so when the live server isn't answering (usually a new version taking over) instead of going blank
+  { const sw = $('switchBox'); if (sw) { sw.hidden = SRV_OK > 0; sw.textContent = 'The bots are switching over to a new version (or the server is not answering). Open trades keep their saved stops; figures below may be a few minutes old. This usually clears within a minute or two.'; } SRV_OK = 0; SRV_FAIL = 0; }
+  { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
   const live = bots.filter(b => b.S.mode === 'live');

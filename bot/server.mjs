@@ -295,7 +295,7 @@ async function walletSnap() {
     // Jupiter's balance read first; if it's busy ("too many requests"), read the same balances straight from Solana.
     let b = null, why = '';
     try { const r = await fetch(`${JUP}/ultra/v1/balances/${BOT_WALLET}`, {signal: AbortSignal.timeout(10000)}); if (r.ok) b = await r.json(); else why = 'Jupiter HTTP ' + r.status; } catch (e) { why = 'Jupiter ' + e.message; }
-    if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { throw new Error(why + '; Solana ' + e.message); });
+    if (!b || typeof b !== 'object' || !b.SOL) b = await solanaBalances().catch(e => { const f = botReading(); if (f) { lossStop(f.total); fs.writeFileSync(`${branchDir('audit-data')}/wallet.json`, JSON.stringify(f)); throw new Error(why + '; Solana ' + e.message + ' (used the bots\' own readings: $' + f.total.toFixed(2) + ')'); } throw new Error(why + '; Solana ' + e.message); });
     const held = Object.entries(b).filter(([m, v]) => m !== 'SOL' && Number(v?.uiAmount) > 0);
     const ids = [SOL, ...held.map(([m]) => m)], px = {};
     for (let i = 0; i < ids.length; i += 50) { const q = await fetch(`${JUP}/price/v3?ids=${ids.slice(i, i + 50).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (q.ok) Object.assign(px, await q.json()); }
@@ -312,6 +312,27 @@ async function walletSnap() {
   } catch (e) { if (now() - (walletSnapSaid || 0) > 5 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
 }
 let walletSnapSaid = 0;
+// Review (Dec 3): when both balance services refuse, the 60% loss stop still needs a total. Use the bots' own newest
+// SOL reading (each bot reads it before buying) plus what every open trade is worth now. Marked as such.
+function botReading() {
+  let sol = null, solAt = 0, coins = 0;
+  for (const v of Object.values(stateFiles())) {
+    if (!v || v.mode !== 'live') continue;
+    if (Number.isFinite(v.walletUsd) && (v.walletAt || 0) > solAt) { sol = v.walletUsd; solAt = v.walletAt; }
+    if (v.pos && v.pos.qty && v.price) coins += v.pos.qty * v.price;
+  }
+  if (sol == null || now() - solAt > 15 * 60e3) return null;
+  return {at: now(), source: 'bot readings', solUsd: sol, solAt, coinsUsd: coins, total: sol + coins, coins: [], unmanaged: []};
+}
+// Alert when the loss stop has had no fresh wallet total for 10+ minutes (it can't see losses then).
+setInterval(() => {
+  if (!started) return;
+  let w = null; try { w = JSON.parse(fs.readFileSync(`${branchDir('audit-data')}/wallet.json`, 'utf8')); } catch (e) {}
+  const age = w ? now() - w.at : Infinity, f = `${branchDir('audit-data')}/wallet-alert.json`;
+  if (age > 10 * 60e3) { fs.writeFileSync(f, JSON.stringify({at: now(), stale: true, lastAt: w?.at || null, text: 'The 60% loss stop has no fresh wallet total (last ' + (w ? Math.round(age / 60e3) + ' min ago' : 'never') + '). It will act again as soon as a reading comes in.'})); if (now() - (staleSaid || 0) > 15 * 60e3) { staleSaid = now(); say('ALERT: wallet total is ' + (w ? Math.round(age / 60e3) + ' min' : 'never') + ' old; the 60% loss stop cannot see losses until it updates.'); } }
+  else fs.writeFileSync(f, JSON.stringify({at: now(), stale: false}));
+}, 60e3);
+let staleSaid = 0;
 // Review C (Dec 3): keep the market-breadth readings the bots decide on, so any day can be looked back at later.
 async function marketHistory() {
   if (!started) return;
@@ -355,7 +376,7 @@ function checkResume() {
 }
 async function solanaBalances() {
   const call = async (url, method, params) => { const r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}), signal: AbortSignal.timeout(15000)}); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (j.error) throw new Error(JSON.stringify(j.error).slice(0, 80)); return j.result; };
-  const urls = [...new Set([process.env.RPC_URL, 'https://api.mainnet-beta.solana.com'].filter(Boolean))];
+  const urls = [...new Set([process.env.RPC_URL, 'https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'].filter(Boolean))];
   let last;
   for (const url of urls) {
     try {
@@ -417,7 +438,8 @@ function handle(req, res) {
     const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
     if (!LIVE) { res.writeHead(404, hdr); return res.end('{}'); }
     if (!started) { // a new copy is waiting to take over: serve the trading copy's latest saved results from memory
-      if (!kv || !m) { res.writeHead(404, hdr); return res.end('{}'); }
+      if (!kv) { res.writeHead(404, hdr); return res.end('{}'); }
+      if (!m) { res.writeHead(503, hdr); return res.end(JSON.stringify({switching: true})); }
       kv.get('f:' + m[1] + '/' + m[2]).then(t => { if (t) { res.writeHead(200, hdr); res.end(t); } else { res.writeHead(404, hdr); res.end('{}'); } }).catch(() => { try { res.writeHead(404, hdr); res.end('{}'); } catch (e) {} });
       return;
     }
@@ -432,7 +454,7 @@ function handle(req, res) {
 // ---- memory that survives restarts (Render Key Value) + one-copy-at-a-time lock ----
 // Every bot's results file is copied to Key Value every few seconds while trading for real. On a restart or redeploy
 // the new copy waits until the old one has stopped and saved, then picks up exactly where it left off.
-let kv = null, started = false;
+let kv = null, started = false, handedOver = false;
 const cache = {};
 function stateFiles() {
   const out = {}, base = `${ROOT}/.data`;
@@ -465,6 +487,9 @@ const LEASE_FILE = `${ROOT}/lease.json`, PRIVATE = new Set(['decisions', 'ledger
 const writeLease = (until, lost) => { try { fs.writeFileSync(LEASE_FILE + '.tmp', JSON.stringify({token: ME, until, lost: !!lost})); fs.renameSync(LEASE_FILE + '.tmp', LEASE_FILE); } catch (e) {} };
 async function takeLock() {
   if (!kv) return;
+  // Review (Dec 3): ask the old copy to hand over right away (it stops its bots, saves, and releases the lock),
+  // instead of waiting minutes for Render to shut it down. It keeps answering the dashboard from saved memory.
+  try { await kv.set('handover', ME, {PX: 120000}); } catch (e) {}
   for (let i = 0; ; i++) {
     if (await kv.set('lock', ME, {NX: true, PX: 30000})) { writeLease(now() + 25e3); return; }
     if (i % 10 === 0) say('Waiting for the old copy of the server to stop and save before trading...');
@@ -475,6 +500,16 @@ async function keepLock() {
   if (!kv) return;
   try {
     const t0 = now();
+    const ho = await kv.get('handover').catch(() => null);
+    if (ho && ho !== ME && started === true) {
+      say('A newly deployed copy asked to take over: stopping my bots, saving, and handing over the lock.');
+      writeLease(0, true); for (const id of [...bots.keys()]) stopBot(id);
+      await Promise.race([Promise.all([...stopping.values()]), new Promise(r => setTimeout(r, 10e3))]);
+      await saveKV(); started = false;
+      await kv.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", {keys: ['lock'], arguments: [ME]});
+      handedOver = true; return;
+    }
+    if (handedOver) return;
     let ok = await kv.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('pexpire',KEYS[1],ARGV[2]) elseif redis.call('exists',KEYS[1])==0 then redis.call('set',KEYS[1],ARGV[1],'PX',ARGV[2]) return 2 else return 0 end", {keys: ['lock'], arguments: [ME, '30000']});
     if (!ok) { writeLease(0, true); say('Another copy took over. Stopping my bots.'); for (const id of [...bots.keys()]) stopBot(id); started = false; setTimeout(() => process.exit(0), 3000); return; }
     if (ok === 2) say('Trading lock had expired; taken back (no other copy held it).');
@@ -568,5 +603,6 @@ setInterval(() => !exitBusy() && bounceWatch().catch(e => say('[bounce] ' + e.me
 process.on('SIGTERM', () => {
   say('Stopping: saving everything first.'); started = started && 'stopping';
   for (const id of [...bots.keys()]) stopBot(id);
+  if (handedOver) { say('Already handed over to the new copy; exiting without saving (its data is newer).'); setTimeout(() => process.exit(0), 500); return; }
   setTimeout(async () => { started = true; await saveKV(); started = false; pushAll(); try { if (kv && (await kv.get('lock')) === ME) await kv.del('lock'); } catch (e) {} process.exit(0); }, 4000);
 });
