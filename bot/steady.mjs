@@ -72,7 +72,7 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
     return {symbol: t.symbol, liq: num(t.liquidity), mcap: mc, supply: mc && up ? mc / up : null, holders: num(t.holderCount), decimals: num(t.decimals),
       mintOff: t.audit?.mintAuthorityDisabled, freezeOff: t.audit?.freezeAuthorityDisabled,
       top10: num(t.audit?.topHoldersPercentage), devPct: num(t.audit?.devBalancePercentage), sus: t.audit?.isSus === true,
-      organic: t.organicScoreLabel || null, buy5m: num(t.stats5m?.buyVolume), sell5m: num(t.stats5m?.sellVolume)};
+      organic: t.organicScoreLabel || null, buy5m: num(t.stats5m?.buyVolume), sell5m: num(t.stats5m?.sellVolume), buy1h: num(t.stats1h?.buyVolume), sell1h: num(t.stats1h?.sellVolume)};
   }
 };
 
@@ -585,7 +585,7 @@ function strongSignal(info) {
 }
 // ---------- Confidence score (owner, Dec 3): 0-100 for each coin, checked every few seconds ----------
 // Decides buy size (25% of the balance when high) and whether the bot may add to a trade it already holds.
-const marketDown = () => !!(S.market && S.market.up1h < (cfg.downMarketBreadth ?? 0.35));
+const marketDown = () => !!(S.market && S.market.up1h < (cfg.downMarketBreadth ?? 0.40));
 function confidence(price, info) {
   let n = 0; const yes = [], no = [];
   const add = (ok, pts, good, bad) => { if (ok) { n += pts; yes.push(good); } else if (bad) no.push(bad); };
@@ -644,10 +644,18 @@ function canBuy(price, info) {
   if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
   S.downMarket = false;
-  if (S.market && S.market.up1h < (cfg.downMarketBreadth ?? 0.35)) {
+  if (marketDown()) {
+    // Owner (Dec 3, 4 AM CT, after a night of stop-outs in a falling market): when under 40% of top coins are rising,
+    // EVERY bot (bounce, new-coin, high-confidence) buys only a coin showing real strength: up over the last hour
+    // (and beating the market), more buyers than sellers, and confidence 75+. Everything else waits.
+    const head = `Market is down (only ${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up this hour). `;
     const mine = own1h(price), bar = Math.max(0, S.market.med1h) + 2;
-    if (mine == null || mine < bar) return `Market is down (only ${Math.round(S.market.up1h * 100)}% of ${S.market.n} top coins up this hour). Only buying coins that beat the market (this one: ${mine == null ? '?' : mine.toFixed(1) + '%'} vs ${bar.toFixed(1)}% needed)`;
-    S.downMarket = true; // rising against a falling market: allowed, at half size
+    if (mine == null || mine < bar) return head + `Waiting: this coin isn't rising against it (${mine == null ? '?' : mine.toFixed(1) + '%'} this hour, needs ${bar.toFixed(1)}%+)`;
+    const b = info.buy1h ?? info.buy5m, sl = info.sell1h ?? info.sell5m;
+    if (!(b > sl)) return head + `Waiting: more sellers than buyers (${b == null ? '?' : usd(b, 0)} bought vs ${sl == null ? '?' : usd(sl, 0)} sold, ${info.buy1h != null ? '1h' : '5 min'})`;
+    const C = confidence(price, info);
+    if (C.score < 75) return head + `Waiting: confidence ${C.score}/100, needs 75+ in a down market`;
+    S.downMarket = true; // passed all three: allowed
   }
   if (cfg.buyNowId && S.buyNowDone !== cfg.buyNowId) { S.buyAt = price * 1.01; S.buyNow = true; return null; } // owner asked for a one-time buy now
   // Owner (Dec 2): bounce buy on every coin. Buys when either the bounce rule or the coin's own rule says yes.
