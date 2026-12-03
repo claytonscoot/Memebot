@@ -66,6 +66,7 @@ function coinList() {
 // each running bot takes memory. A bot is retired again once it holds nothing and the price has moved well away. ----
 const MAX_BOUNCE = +(process.env.MAX_BOUNCE ?? 0); // memory: 9 bots + 2 bounce bots ran out of the 512MB plan (crashed 23:30, 23:40)
 const watch = {}; // mint -> {lines, at, pool, farSince}
+let watchLoaded = false;
 async function bounceWatch() {
   if (!started) return;
   let list; try { list = JSON.parse(fs.readFileSync(`${ROOT}/bot/bounce-coins.json`, 'utf8')); } catch (e) { return; }
@@ -75,11 +76,19 @@ async function bounceWatch() {
   for (let i = 0; i < list.length; i += 50) {
     try { const r = await fetch(`${JUP}/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, {signal: AbortSignal.timeout(8000)}); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
   }
-  for (const c of list) {
+  // Chart lines survive restarts (saved next to the bounce bots, so they're also kept in memory/KV). Coins with no lines
+  // yet go first; a failed download (usually "too many requests") is retried in 5 min instead of 20.
+  const linesFile = `${dir}/watch-lines.json`;
+  if (!watchLoaded) { watchLoaded = true; try { for (const [m, v] of Object.entries(JSON.parse(fs.readFileSync(linesFile, 'utf8')))) watch[m] = {...v, farSince: 0}; } catch (e) {} }
+  const order = [...list].sort((x, y) => (watch[x.mint]?.lines ? 1 : 0) - (watch[y.mint]?.lines ? 1 : 0));
+  for (const c of order) {
     const w = watch[c.mint] ||= {pool: c.pool || null, at: 0};
     if (fetches < 1 && now() - w.at > 45 * 60e3) {
       fetches++; w.at = now();
-      try { if (!w.pool) w.pool = await poolOf(c.mint); if (w.pool) w.lines = await loadLines(w.pool); } catch (e) { w.at = now() - 25 * 60e3; }
+      try {
+        if (!w.pool) w.pool = await poolOf(c.mint);
+        if (w.pool) { w.lines = await loadLines(w.pool); const out = {}; for (const [m, v] of Object.entries(watch)) if (v.lines) out[m] = {pool: v.pool, at: v.at, lines: v.lines}; fs.writeFileSync(linesFile, JSON.stringify(out)); }
+      } catch (e) { w.at = now() - 40 * 60e3; }
     }
   }
   const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
