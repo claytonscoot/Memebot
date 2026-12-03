@@ -29,7 +29,7 @@ PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.
 const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 const logs = [];
 // Review A (Dec 3): secrets never reach the logs, whatever a library error message contains.
-const SECRETS = () => [process.env.GH_TOKEN, process.env.BOT_PRIVATE_KEY, process.env.KV_URL, process.env.RPC_URL, (() => { try { return unlockedKey; } catch (e) { return null; } })()].filter(x => x && x.length >= 8);
+const SECRETS = () => [process.env.GH_TOKEN, process.env.BOT_PRIVATE_KEY, process.env.KV_URL, process.env.RPC_URL, process.env.HELIUS_URL, (() => { try { return unlockedKey; } catch (e) { return null; } })()].filter(x => x && x.length >= 8);
 const redact = m => { let t = String(m); for (const x of SECRETS()) t = t.split(x).join('[hidden]'); return t.replace(/x-access-token:[^@\s]+@/g, 'x-access-token:[hidden]@').replace(/(api[-_]?key=)[^&\s]+/gi, '$1[hidden]'); };
 const say = m => { m = redact(m); const l = new Date().toISOString().slice(11, 19) + ' ' + m; console.log(l); logs.unshift(l); logs.length = Math.min(logs.length, 300); };
 const git = (args, cwd = ROOT) => execFileSync('git', args, {cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60e3}).toString().trim();
@@ -313,6 +313,16 @@ async function walletSnap() {
   } catch (e) { if (now() - (walletSnapSaid || 0) > 5 * 60e3) { walletSnapSaid = now(); say('Whole-wallet reading failed (will retry): ' + e.message.slice(0, 100)); } }
 }
 let walletSnapSaid = 0;
+// Helius free-plan usage (Dec 3): add up every bot's count for this month; bots stop using Helius at 800,000.
+setInterval(() => {
+  if (!started || !process.env.HELIUS_URL) return;
+  const month = new Date().toISOString().slice(0, 7); let total = 0;
+  for (const v of Object.values(stateFiles())) if (v?.helius?.month === month) total += v.helius.n || 0;
+  let prev = {}; const f = `${branchDir('audit-data')}/helius.json`; try { prev = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
+  // a bot's count can drop when its thread restarts before saving; never let the month total go backwards
+  if (prev.month === month) total = Math.max(total, prev.total || 0);
+  fs.writeFileSync(f, JSON.stringify({at: now(), month, total, cap: 800000, freeLimit: 1000000}));
+}, 60e3);
 // Review (Dec 3): when both balance services refuse, the 60% loss stop still needs a total. Use the bots' own newest
 // SOL reading (each bot reads it before buying) plus what every open trade is worth now. Marked as such.
 function botReading() {
@@ -544,7 +554,7 @@ async function closeEmptyAccounts() {
   try {
     const {Connection, Keypair, PublicKey, Transaction, TransactionInstruction} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default;
     const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey));
-    const send = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
+    const send = new Connection(process.env.HELIUS_URL || process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
     const idx = new Connection('https://api.mainnet-beta.solana.com', 'confirmed');
     const botMints = new Set([...bots.values()].map(b => { try { return JSON.parse(b.cfgText).contract; } catch (e) { return null; } }));
     let n = 0, sol = 0;
@@ -578,6 +588,7 @@ async function closeEmptyAccounts() {
 setup();
 await checkWallet();
 if (LIVE && walletOk !== true) { say('Live trading is ON but the wallet check did not pass, so no bot will start. Fix BOT_PRIVATE_KEY in Render.'); await new Promise(() => {}); }
+say(`Trade transactions go through: ${process.env.HELIUS_URL ? 'Helius (free plan), public servers as backup' : 'public Solana servers'}.`);
 say(`Bots starting. Live trading: ${LIVE ? 'ON' : 'off (practice)'}. Memory: ${process.env.KV_URL ? 'on' : 'off'}. Saving to GitHub: ${PUSH ? 'on' : 'off'}.`);
 priceLoop();
 if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a restart would forget open trades.');

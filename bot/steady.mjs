@@ -136,6 +136,25 @@ async function setupLive() {
   const conn = new Connection(process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', {commitment: 'confirmed', disableRetryOnRateLimit: true});
   // Token-account lookups ("indexed" calls) aren't allowed on some free connections, so they can use a second one.
   const connIdx = process.env.RPC_INDEX_URL || process.env.RPC_URL ? new Connection(process.env.RPC_INDEX_URL || 'https://api.mainnet-beta.solana.com', {commitment: 'confirmed', disableRetryOnRateLimit: true}) : conn;
+  // Dec 3 (owner signed up for Helius, free plan): trade-critical calls (test run, send, confirm, transaction lookups) go
+  // through Helius first; everyday balance reads stay on the public servers so the free monthly allowance lasts.
+  // Free-plan budget (owner never wants to pay): every Helius call is counted; all bots together stop using it at 800,000
+  // calls a month (the free plan has 1,000,000) and for 1 min after any "too many requests"; then public servers are used.
+  const helius = process.env.HELIUS_URL ? new Connection(process.env.HELIUS_URL, {commitment: 'confirmed', disableRetryOnRateLimit: true}) : null;
+  const H_CAP = 800000, monthKey = () => new Date().toISOString().slice(0, 7);
+  const heliusOk = () => {
+    if (!helius) return false;
+    const H = S.helius ||= {month: monthKey(), n: 0, offUntil: 0};
+    if (H.month !== monthKey()) Object.assign(H, {month: monthKey(), n: 0});
+    if (now() < (H.offUntil || 0)) return false;
+    let tot = 0; try { const f = JSON.parse(fs.readFileSync(process.env.STATE_ROOT + '/audit-data/helius.json', 'utf8')); if (f.month === H.month) tot = f.total || 0; } catch (e) {}
+    return tot < H_CAP;
+  };
+  if (helius) for (const fn of ['_rpcRequest', '_rpcBatchRequest']) { const orig = helius[fn].bind(helius); helius[fn] = async (...a) => { const H = S.helius ||= {month: monthKey(), n: 0, offUntil: 0}; H.n++; try { return await orig(...a); } catch (e) { if (/429/.test(e.message)) H.offUntil = now() + 60e3; throw e; } }; }
+  const pick = () => heliusOk() ? helius : conn;
+  const connT = new Proxy({}, {get: (_, k) => { const c = pick(); const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; }});
+  let RPC_NAME = 'public Solana server';
+  Object.defineProperty(globalThis, '__rpcName', {get: () => heliusOk() ? 'Helius' : 'public Solana server', configurable: true});
   const mintPk = new PublicKey(MINT);
   // Many bots share one wallet and one public Solana connection: reuse a balance reading for 15 s unless a trade just
   // happened (fresh readings are forced around every buy and sell).
@@ -189,7 +208,7 @@ async function setupLive() {
   async function txAmounts(sig) {
     for (let i = 0; i < 8; i++) {
       try {
-        const tx = await (i % 2 ? connIdx : conn).getTransaction(sig, {maxSupportedTransactionVersion: 0, commitment: 'confirmed'});
+        const tx = await (i % 2 ? connIdx : connT).getTransaction(sig, {maxSupportedTransactionVersion: 0, commitment: 'confirmed'});
         if (tx?.meta) {
           const keys = tx.transaction.message.staticAccountKeys || tx.transaction.message.accountKeys || [];
           const wi = keys.findIndex(k => (k.toBase58 ? k.toBase58() : String(k)) === addr);
@@ -218,7 +237,7 @@ async function setupLive() {
     { const bad = checkTx(tx, q, inputMint, outputMint, amountRaw); if (bad) { const err = new Error('Not signed: ' + bad); err.refused = true; throw err; } }
     // Review default (Dec 3): simulate first, for free. A swap that would fail on chain is not sent (saves the failed-tx fee).
     // If the simulation itself can't run (busy RPC), the swap goes ahead as before.
-    try { const sim = await conn.simulateTransaction(tx, {sigVerify: false, replaceRecentBlockhash: false, commitment: 'processed'});
+    try { const sim = await connT.simulateTransaction(tx, {sigVerify: false, replaceRecentBlockhash: false, commitment: 'processed'});
       if (sim?.value?.err) { const err = new Error('Not sent: a free test run says it would fail (' + JSON.stringify(sim.value.err).slice(0, 120) + ')'); err.refused = true; err.simFail = true; throw err; } }
     catch (e) { if (e.simFail) throw e; }
     tx.sign([kp]);
@@ -230,22 +249,22 @@ async function setupLive() {
     S.pendingTx = {sig, kind: swapKind, why: swapWhy, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight, sentAt: now()};
     save();
     T.sent = now();
-    try { await conn.sendRawTransaction(tx.serialize(), {maxRetries: 3}); }
-    catch (e) { const st = await conn.getSignatureStatuses([sig], {searchTransactionHistory: true}).catch(() => null); if (!st?.value?.[0]) { S.pendingTx = null; e.refused = true; } throw e; } // refused before it reached Solana: free, nothing pending
+    try { await connT.sendRawTransaction(tx.serialize(), {maxRetries: 3}); if (helius && heliusOk()) conn.sendRawTransaction(tx.serialize(), {maxRetries: 0}).catch(() => {}); } // also broadcast on the public server
+    catch (e) { const st = await connT.getSignatureStatuses([sig], {searchTransactionHistory: true}).catch(() => null); if (!st?.value?.[0]) { S.pendingTx = null; e.refused = true; } throw e; } // refused before it reached Solana: free, nothing pending
     log('Sent swap ' + sig);
     let c = null;
-    try { c = await conn.confirmTransaction({signature: sig, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight}, 'confirmed'); }
+    try { c = await connT.confirmTransaction({signature: sig, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight}, 'confirmed'); }
     catch (e) {
       // "expired" or a timeout does NOT mean it failed: look the transaction up directly for up to ~40 s
       for (let i = 0; i < 20 && !c; i++) {
         await new Promise(r => setTimeout(r, 2000));
-        try { const st = (await conn.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) c = {value: {err: st.err}}; } catch (e2) {}
+        try { const st = (await connT.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) c = {value: {err: st.err}}; } catch (e2) {}
       }
       if (!c) { const err = new Error('Swap not confirmed yet (' + e.message + '). Its outcome is tracked; nothing else is sent until it is known'); err.unconfirmed = sig; throw err; }
       log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
     }
     T.confirmed = now();
-    S.lastSwapTiming = {kind: T.kind, at: T.trigger, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
+    S.lastSwapTiming = {kind: T.kind, at: T.trigger, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
     if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
     return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
   }
@@ -273,14 +292,14 @@ async function setupLive() {
   }
   // Review A3: what happened to a transaction we sent? Uses only its signature and blockhash, never a balance reading.
   async function resolveTx(pt) {
-    const st = (await conn.getSignatureStatuses([pt.sig], {searchTransactionHistory: true})).value[0];
+    const st = (await connT.getSignatureStatuses([pt.sig], {searchTransactionHistory: true})).value[0];
     if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) {
       if (st.err) return {state: 'failed'};
       const a = await txAmounts(pt.sig);
       return a ? {state: 'landed', amounts: a} : {state: 'unknown', why: 'landed, amounts not readable yet'};
     }
     if (st) return {state: 'unknown', why: 'seen, not confirmed yet'};
-    const h = await conn.getBlockHeight('confirmed');
+    const h = await connT.getBlockHeight('confirmed');
     if (pt.lastValidBlockHeight && h > pt.lastValidBlockHeight + 30) return {state: 'expired'};
     if (!pt.lastValidBlockHeight && now() - pt.sentAt > 5 * 60e3) return {state: 'expired'};
     return {state: 'unknown', why: 'not found yet, still valid'};
@@ -1190,7 +1209,7 @@ async function step() {
         live?.setSwapLabel?.('sell', ex[0]);
         S.exitTiming = {limited: 0}; PRIO.postMessage({type: 'exit', id: STATE_FILE, until: now() + 45e3}); exitsNow.set(STATE_FILE, now() + 45e3);
         let r; try { r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac); } finally { PRIO.postMessage({type: 'exitDone', id: STATE_FILE}); exitsNow.delete(STATE_FILE); }
-        if (S.lastSwapTiming) { const t = S.lastSwapTiming; log('Sell timing: quote ' + (t.triggerToQuoteMs / 1000).toFixed(1) + ' s, send ' + (t.quoteToSendMs / 1000).toFixed(1) + ' s, confirm ' + (t.sendToConfirmMs / 1000).toFixed(1) + ' s (total ' + (t.totalMs / 1000).toFixed(1) + ' s' + (t.rateLimited ? ', ' + t.rateLimited + ' rate-limit refusals' : '') + '). Price when triggered ' + px.coin.toPrecision(4) + '.'); t.triggerPrice = px.coin; }
+        if (S.lastSwapTiming) { const t = S.lastSwapTiming; log('Sell timing: quote ' + (t.triggerToQuoteMs / 1000).toFixed(1) + ' s, send ' + (t.quoteToSendMs / 1000).toFixed(1) + ' s, confirm ' + (t.sendToConfirmMs / 1000).toFixed(1) + ' s (total ' + (t.totalMs / 1000).toFixed(1) + ' s' + (t.rateLimited ? ', ' + t.rateLimited + ' rate-limit refusals' : '') + ', via ' + (t.rpc || 'Solana') + '). Price when triggered ' + px.coin.toPrecision(4) + '.'); t.triggerPrice = px.coin; }
         S.pendingTx = null; // booked from its own transaction just below
         decide('sell', {why: ex[0], frac, out: r.out, sig: r.sig});
         if (bookSale(p, r.out, r.soldQty ?? p.qty * frac, ex[0], r.sig, px, frac >= 1) === false) return;

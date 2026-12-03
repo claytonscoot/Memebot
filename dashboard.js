@@ -61,6 +61,7 @@ async function load() {
   showPause(CTL);
   // Review (Dec 3): say so when the live server isn't answering (usually a new version taking over) instead of going blank
   { const sw = $('switchBox'); if (sw) { sw.hidden = SRV_OK > 0; sw.textContent = 'The bots are switching over to a new version (or the server is not answering). Open trades keep their saved stops; figures below may be a few minutes old. This usually clears within a minute or two.'; } SRV_OK = 0; SRV_FAIL = 0; }
+  { const h = await fromServer('audit-data/helius.json'); const el = $('heliusUse'); if (el) { el.hidden = !h; if (h) el.textContent = `Helius (free plan) this month: ${Number(h.total).toLocaleString()} of ${Number(h.freeLimit).toLocaleString()} free calls used. The bots switch to the public servers at ${Number(h.cap).toLocaleString()}, so it never costs money.`; } }
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
