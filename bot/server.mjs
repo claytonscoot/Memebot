@@ -673,9 +673,12 @@ const cache = {};
 function stateFiles() {
   const out = {}, base = `${ROOT}/.data`;
   if (!fs.existsSync(base)) return out;
-  for (const b of fs.readdirSync(base)) for (const f of fs.readdirSync(`${base}/${b}`).filter(f => f.endsWith('.json'))) {
+  // Dec 3 3:49 PM CT: cash-reservations.json sits at the top of .data (not in a folder); reading it as a folder
+  // crashed the server in a loop right after the QI buy. Only folders are scanned now.
+  for (const b of fs.readdirSync(base)) { let isDir = false; try { isDir = fs.statSync(`${base}/${b}`).isDirectory(); } catch (e) {} if (!isDir) continue;
+  for (const f of fs.readdirSync(`${base}/${b}`).filter(f => f.endsWith('.json'))) {
     try { const t = fs.readFileSync(`${base}/${b}/${f}`, 'utf8'); JSON.parse(t); out[`${b}/${f}`] = JSON.parse(t); } catch (e) {}
-  }
+  } }
   return out;
 }
 async function saveKV() {

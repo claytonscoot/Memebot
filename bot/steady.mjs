@@ -808,7 +808,7 @@ function othersHolding() {
   const root = process.env.STATE_ROOT; if (!root) return null;
   const me = new URL('file://' + STATE_FILE).pathname, out = [];
   try {
-    for (const b of fs.readdirSync(root)) for (const f of fs.readdirSync(root + '/' + b).filter(f => f.endsWith('.json'))) {
+    for (const b of fs.readdirSync(root)) for (const f of (() => { try { return fs.readdirSync(root + '/' + b); } catch (e) { return []; } })().filter(f => f.endsWith('.json'))) { // skips files such as cash-reservations.json
       const p = root + '/' + b + '/' + f; if (p === me) continue;
       try { const o = JSON.parse(fs.readFileSync(p, 'utf8')); if (o.mode === 'live' && o.pos) out.push(o.cfg?.coinName || f); } catch (e) {}
     }
@@ -821,7 +821,7 @@ function openTradesUsd() {
   const root = process.env.STATE_ROOT; if (!root) return 0;
   let sum = 0;
   try {
-    for (const b of fs.readdirSync(root)) for (const f of fs.readdirSync(root + '/' + b).filter(f => f.endsWith('.json'))) {
+    for (const b of fs.readdirSync(root)) for (const f of (() => { try { return fs.readdirSync(root + '/' + b); } catch (e) { return []; } })().filter(f => f.endsWith('.json'))) { // skips files such as cash-reservations.json
       try { const o = JSON.parse(fs.readFileSync(root + '/' + b + '/' + f, 'utf8')); if (o.mode === 'live' && o.pos) sum += (o.pos.qty && o.pos.last ? o.pos.qty * o.pos.last : o.pos.cost) || 0; } catch (e) {}
     }
   } catch (e) {}
