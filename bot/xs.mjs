@@ -53,7 +53,7 @@ export function xsClose(xs, price) {
 // on a $10 paper position with the live J exit plan (stop/arm/target sized to the coin's swing, stop capped at -10%).
 export const CMP_VERSION = 'cmp-v1c', CMP_EVERY = 60 * 60e3, CMP_SIZE = 10, CMP_H = [15, 30, 60, 240, 360, 720, 1440];
 export function cmpNew({t, price, plan, scores, meta}) {
-  const base = {entry: price, size: CMP_SIZE, stop: price * (1 - plan.stopPct / 100), arm: plan.arm, tp1: plan.tp1, hr: plan.hr ?? null, cls: plan.cls || 'intraday', buyCost: XS_COST}; // entry is a market price: pays the buy side
+  const base = {entry: price, size: CMP_SIZE, stop: price * (1 - plan.stopPct / 100), arm: plan.arm, tp1: plan.tp1, hr: plan.hr ?? null, cls: plan.cls || 'intraday', buyCost: plan.effEntry ? 0 : XS_COST}; // market-price entry pays the buy side; a real fill already did
   return {id: t + ':' + (meta.mint || '').slice(0, 6), v: CMP_VERSION, xsv: XS_VERSION, at: t, price, ...meta, scores, plan, ...base, pol: xsNewPol(base), h: {}, max: price, min: price, race: null, done: false};
 }
 export function cmpStep(r, price, prev, conf, t) {

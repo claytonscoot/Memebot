@@ -1212,7 +1212,10 @@ function cmpPlan(price) {
 function cmpRecord(price, info, why, funded = false) {
   const O = S.cmpOpen ||= [], last = S.cmpLastAt || 0;
   if (!funded && now() - last < CMP_EVERY) return;
-  const plan = cmpPlan(price); if (!plan || !(price > 0)) return;
+  let plan = cmpPlan(price); if (!plan || !(price > 0)) return;
+  // Dec 4 (sim vs live): a funded record uses the LIVE position's own stop and lock levels and its real fill price
+  // (which already contains the buy-side cost), so paper and live can be compared trade by trade.
+  if (funded && S.pos?.entry > 0) { const p = S.pos; plan = {...plan, live: true, effEntry: true, stopPct: p.stopFloor > 0 && p.stopFloor < p.entry ? Math.round((1 - p.stopFloor / p.entry) * 1e4) / 100 : plan.stopPct, arm: p.vp?.arm ?? plan.arm, tp1: p.vp?.tp1 ?? plan.tp1}; }
   const c2 = S.c2 || {}, tf = S.tfConf || {};
   const scores = {v1: S.confidence ?? null, v1NoRug: S.confNoRug ?? null, v2: c2.score ?? null, v2best: c2.best ?? null, v3: S.v3?.score ?? null, v3type: S.v3?.type ?? null,
     tfBest: tf.best ?? null, tf: tf.best ? tf[tf.best] ?? null : null, opp2: S.opp2?.primary ?? null, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null};
