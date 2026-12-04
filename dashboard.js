@@ -63,7 +63,8 @@ async function load() {
   { const sw = $('switchBox'); if (sw) { sw.hidden = SRV_OK > 0; sw.textContent = 'The bots are switching over to a new version (or the server is not answering). Open trades keep their saved stops; figures below may be a few minutes old. This usually clears within a minute or two.'; } SRV_OK = 0; SRV_FAIL = 0; }
   { const h = await fromServer('audit-data/helius.json'); const el = $('heliusUse'); if (el) { el.hidden = !h; if (h) { const t = h.today || {}, hl = t.helius, pb = t.public; el.textContent = `Helius (free plan), our own count (estimate): ${Number(h.total).toLocaleString()} calls this month, on pace for about ${Number(h.projectedMonth || 0).toLocaleString()} of ${Number(h.freeLimit).toLocaleString()} free. The bots switch to the public servers at ${Number(h.cap).toLocaleString()}, so it never costs money.` + (hl ? ` Today Helius: ${hl.calls} calls, ${hl.limited} refused, avg ${hl.avgMs} ms.` : '') + (pb ? ` Public servers: ${pb.calls} calls, ${pb.limited} refused, avg ${pb.avgMs} ms.` : ''); } } }
   { const b = await fromServer('audit-data/breaker.json'); const el = $('breakerBox'); if (el) { el.hidden = !b; if (b) { const age = Math.round((Date.now() - b.at) / 60e3); el.innerHTML = `<b>60% loss stop:</b> ${esc(b.status)} · wallet ${usd(b.current)} vs today's high ${usd(b.reference)} (down ${b.declinePct.toFixed(1)}%, trips at 60%) · last reading ${age} min ago${b.source && b.source !== 'whole-wallet reading' ? ' (' + esc(b.source) + ')' : ''}${age > 10 ? ' <b class="dn">(stale)</b>' : ''}. It only stops new buys; open trades keep their own stops.`; } } }
-  loadFunnel(); loadHealth();
+  const ALL = !!$('allDetails')?.open; // Dec 4: the full list renders only when opened (keeps the first load fast)
+  if (ALL) loadFunnel(); loadHealth();
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
@@ -104,6 +105,8 @@ async function load() {
   const liveSorted = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.pos?.at || 0) - (a.S.pos?.at || 0));
   // Owner (Dec 3): Robinhood-style. One compact row per trade/bot with the % move; tap the row for every detail.
   const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
+  renderQuick(live, held, H, wallet, liveClosed);
+  if (!ALL) return; // everything below lives in "Show all tickers and details"
   if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
   // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
   if ($('strip')) { const L = [...live].sort((a, b) => stripRank(a.S) - stripRank(b.S) || (b.S.confidence ?? -1) - (a.S.confidence ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
@@ -147,6 +150,33 @@ async function load() {
   if ($('wholeTrades')) { const P = H && Array.isArray(H.positions) ? H.positions.slice(0, 50) : []; $('wholeTrades').innerHTML = P.map(posRowClosed).join(''); $('wholeE').hidden = P.length > 0; }
   $('tradesE').hidden = all.length > 0;
 }
+// ---------- One-screen view (owner, Dec 4). DISPLAY ONLY: reads the bots' own state, changes nothing. ----------
+// "Passes the buy checks" = the bot's own last decision found no blocking rule (S.waiting is 'Buying', or it is only
+// waiting for cash, a selling bot, or the trade lock). Ranked by the funded V1 confidence. No new score.
+const PASS_RE = /^(Buying|Waiting a moment|Cash on hand is reserved|Not enough cash|Waiting: )/;
+function renderQuick(live, held, H, wallet, closed) {
+  const dayStart = (() => { const ct = Date.now() - 6 * 3.6e6; return Math.floor(ct / 864e5) * 864e5 + 6 * 3.6e6; })(); // midnight CT (UTC-6)
+  const openPnl = held.reduce((a, b) => a + ((b.S.pos.value ?? b.S.pos.cost) + (b.S.pos.outSoFar || 0) - (b.S.pos.capIn ?? b.S.pos.cost)), 0);
+  const sells = (closed || []).filter(t => t.at >= dayStart), todayPnl = sells.reduce((a, t) => a + (t.pnl || 0), 0) + openPnl;
+  const buys = ((H && Array.isArray(H.positions)) ? H.positions.filter(p => p.openedAt >= dayStart).length : 0) + held.filter(b => b.S.pos.at >= dayStart && !(H?.positions || []).some(p => Math.abs(p.openedAt - b.S.pos.at) < 120e3)).length;
+  const risk = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0);
+  $('qWallet').textContent = wallet != null ? usd(wallet) : '–';
+  $('qToday').textContent = sgn(todayPnl); $('qToday').className = todayPnl >= 0 ? 'up' : 'dn';
+  $('qRisk').textContent = usd(risk) + (wallet ? ' (' + Math.round(risk / wallet * 100) + '%)' : '');
+  $('qTrades').textContent = buys;
+  const fresh = b => Date.now() - (b.S.updated || 0) < 3 * 60e3;
+  const pass = live.filter(b => !b.S.pos && fresh(b) && PASS_RE.test(b.S.waiting || '')).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1)).slice(0, 5);
+  const watching = live.filter(b => !b.S.pos && fresh(b)).length;
+  $('qBuyNote').textContent = '(' + pass.length + ' of ' + watching + ' watched coins pass every buy check)';
+  $('topBuy').innerHTML = pass.map(b => { const S = b.S, ch = S.info?.ch1h;
+    return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span></div><div class="r">${pctPill(ch)}<span class="sub">1h</span></div></div></div>`; }).join('')
+    || `<div class="empty" style="padding:14px">No coin passes every buy check right now, so no buy is expected this minute. Tap "Show all tickers" to see why each one is waiting.</div>`;
+  $('qPos').innerHTML = held.map(b => { const S = b.S, p = S.pos, capIn = p.capIn ?? p.cost, pnl = (p.value ?? p.cost) + (p.outSoFar || 0) - capIn, ch = capIn ? pnl / capIn * 100 : 0;
+    const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
+    return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">bought ${mcOnly(S, p.entry)} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div></div></div>`; }).join('')
+    || '<div class="empty" style="padding:14px">No open trades right now.</div>';
+}
+document.addEventListener('toggle', e => { if (e.target && e.target.id === 'allDetails' && e.target.open) load(); }, true);
 // ---------- Buy pause (owner, Dec 3): one tap to stop all new buys; open trades keep their stops ----------
 function showPause(c) {
   const box = $('pauseBox'); if (!box) return;
@@ -382,6 +412,9 @@ async function loadMoney() {
   $('moneyNote').textContent = (SNAP ? '' : 'Coin values are only the open trades right now (whole-wallet reading not available). ') + 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
 }
 setInterval(loadMoney, 60e3);
+// Dec 4 fix: the hunt board and server-health box below sit outside this block and could not see these helpers
+// ('fromServer is not defined'), so they never loaded. Share them.
+Object.assign(globalThis, {fromServer, $, esc, ago, sgn, usd, short, bandOf});
 }
 
 // ---------- Hunt board (owner, Dec 3 9:17 PM CT): discovery funnel, sections, rotation log, repeat-trading stats ----------

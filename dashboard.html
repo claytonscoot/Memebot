@@ -153,6 +153,26 @@ details[open]>summary .chev{transform:rotate(180deg)}
   <a href="#tests" id="tabTests" role="tab" aria-selected="false">Tests &amp; Screener</a>
 </nav>
 <div class="view" id="realView">
+<!-- Dec 4 (owner): one-screen default view. Display only: nothing here changes how the bots trade. -->
+<section class="hero" id="quick">
+  <div class="tiny"><span class="tag">REAL MONEY</span> Account</div>
+  <div class="minis">
+    <div><span>Wallet</span><b id="qWallet">–</b></div>
+    <div><span>Today (CT)</span><b id="qToday">–</b></div>
+    <div><span>In open trades</span><b id="qRisk">–</b></div>
+    <div><span>Buys today</span><b id="qTrades">–</b></div>
+  </div>
+  <div id="switchBox" class="now" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
+<div id="walletAlert" class="now dn" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
+<div id="pauseBox" class="pausebox"></div>
+<div id="breakerBox" class="now sub" hidden style="margin:6px 0;font-size:13px"></div>
+</section>
+<h2 class="sec">Most likely to buy (next hour) <span class="sub" id="qBuyNote"></span></h2>
+<div class="list" id="topBuy"></div>
+<h2 class="sec">Current positions</h2>
+<div class="list" id="qPos"></div>
+<details class="row fold" id="allDetails"><summary><div class="l"><b>Show all tickers and details</b><span class="sub" id="allNote">Every coin watched, full trade cards, hunt board, skipped buys, history</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more" id="allMore">
 <div class="strip" id="strip" hidden></div>
 <section class="hero">
   <div class="tiny"><span class="tag">REAL MONEY</span> Bot wallet total</div>
@@ -167,10 +187,6 @@ details[open]>summary .chev{transform:rotate(180deg)}
     <div><span>Trades</span><b id="nClosed">–</b></div>
     <div><span>Win rate</span><b id="wr">–</b></div>
   </div>
-  <div id="switchBox" class="now" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
-<div id="walletAlert" class="now dn" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
-<div id="pauseBox" class="pausebox"></div>
-<div id="breakerBox" class="now sub" hidden style="margin:6px 0;font-size:13px"></div>
 <div id="heliusUse" class="now sub" hidden style="margin:6px 0;font-size:13px"></div>
 <div id="healthBox" class="now sub" style="margin:6px 0;font-size:13px"></div>
   <div class="bar"><i id="prog" style="width:0"></i></div>
@@ -196,6 +212,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <details class="row fold"><summary><div class="l"><b>Where the money went</b><span class="sub">Deposits, SOL price, fees, trades</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
   <div class="more"><div class="scroll"><table><tbody id="money"></tbody></table></div><p class="note" id="moneyNote">Loading the wallet history…</p>
   <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits.</p></div></details>
+</div></details>
 <p class="note mono">Bot wallet: <span id="addr">–</span></p>
 <div class="controls"><button class="go" id="refreshBtn">Refresh</button></div>
 <p class="note">Updates about every minute. Tap any row to see its details.</p>
