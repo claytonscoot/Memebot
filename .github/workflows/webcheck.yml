@@ -13,14 +13,9 @@ jobs:
         with:
           node-version: 20
       - run: |
-          mkdir out; set +e
-          S=https://memebot-live-bots.onrender.com
-          for f in price-sources jupiter-queue candle-feed wallet history breaker helius equity control funnel; do curl -s -m 20 "$S/state/audit-data/$f.json" > out/$f.json; done
-          for i in 1 2 3 4; do curl -s -m 30 "$S/state-all" > out/state-all.json; grep -q switching out/state-all.json || break; sleep 40; done
-          curl -s -m 20 "$S/" > out/health.json
-          curl -s -m 20 "$S/state/bounce-data/pool.json" > out/pool.json
-          ls -la out > out/ls.txt
+          mkdir out
+          node bot/research/txcosts.mjs 8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra out/txcosts.json
       - run: |
-          git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/* . && git add .
+          git init -q d && cd d && git checkout -q -b costcheck-data && cp ../out/* . && git add .
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm check
-          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git webcheck-data
+          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git costcheck-data
