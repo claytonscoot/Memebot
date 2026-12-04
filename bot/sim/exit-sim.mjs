@@ -61,6 +61,9 @@ M['W2 J, swing lock 2x hourly swing'] = {...J, swingK: 2};
 M['W3 J, swing lock 1.5x, only swing >= 4%'] = {...J, swingK: 1.5, swingMin: 4};
 M['W4 J, lock a third of the gain (not half)'] = {...J, lockFrac: 1 / 3};
 M['W5 J, swing lock 1x hourly swing'] = {...J, swingK: 1};
+M['X1 J, volatility activation (lock arms at 2x hourly swing, 4-12%)'] = {...J, armPct: f => f.hrRange ? clamp(2 * f.hrRange, 4, 12) : 8};
+M['X2 J, runner: half at the target, rest on a 20% trail'] = {...J, tpFrac: 0.5, trail: () => 20};
+M['X3 J, runner: a third at the target, rest on a 3x-swing trail (6-20%)'] = {...J, trail: f => f.hrRange ? clamp(3 * f.hrRange, 6, 20) : 12};
 M['K2 J, partial sale on % only (no $ minimum)'] = {...J, minGain: 'pct'};
 M['K3 J, partial sale if its own net profit >= $0.10'] = {...J, minGain: 'net'};
 M['K4 J, sell ALL when the partial would be too small'] = {...J, minGain: 'fullExit'};
@@ -93,7 +96,7 @@ function simulate(coin, i0, m, sc) {
     if (tHit) {
       const gainUsd = qty * tgt - SIZE - 0.1, third = qty / 3 * tgt, thirdNet = third * (1 - FEE_SIDE) - NET_FEE - (SIZE / 3 + costs / 3);
       const okMin = m.minGain === 'pct' ? true : m.minGain === 'net' ? thirdNet >= 0.10 : gainUsd >= Math.max(1, SIZE * 0.1);
-      if (okMin) { sell(1 / 3, tgt * (1 - sc.slip), i, null); half = true; }
+      if (okMin) { sell(m.tpFrac ?? 1 / 3, tgt * (1 - sc.slip), i, null); half = true; }
       else if (m.minGain === 'fullExit') { sell(1, tgt * (1 - sc.slip), i, 'target hit, too small to split: sold all'); break; }
     }
     // momentum proxy (stand-in for confidence-based selling; uses only closes up to this candle)

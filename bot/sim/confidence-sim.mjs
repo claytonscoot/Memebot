@@ -156,7 +156,7 @@ if (process.env.REENTRY) {
 // EXIT_COMPARE=1: same entries, different profit locks (Dec 3 PQC review). Prints a table and writes exit-compare.json.
 if (process.env.EXIT_COMPARE) { const {M} = await import('./exit-sim.mjs'); const out = {};
   const pick = ['A previous funded entry (momentum, hourly-up hard)', 'B4 same, 4-h average (as simulated)', 'V3 research score >= 70', 'C graduated proxy score >= 60 (risk fit hard)'];
-  const exits = Object.keys(M).filter(k => /^J |^W|^I3/.test(k));
+  const exits = Object.keys(M).filter(k => /^J |^W|^I3|^X/.test(k));
   for (const en of pick) { setSeed(12345); const E = coins.map(c => ({c, idx: entries(c, V[en])}));
     for (const xn of exits) { const rs = E.flatMap(e => e.idx.map(({i, x}) => ({...simulate(e.c, i, M[xn], SCEN.typical), i, x}))), st = stats(rs);
       const d = rs.filter(r => !r.open).map(r => r.pnl).sort((a, b) => b - a), m = a => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(3) : null;
