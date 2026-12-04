@@ -6,13 +6,16 @@ const RPCS = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicn
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync('out/candles', {recursive: true});
 let rr = 0;
-async function rpc(method, params, tries = 8) {
+const stats = {};
+async function rpc(method, params, tries = 8, nullOk = true) {
   for (let i = 0; i < tries; i++) {
     const url = RPCS[(rr++) % RPCS.length];
     try {
       const r = await fetch(url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params})});
       if (r.status === 429 || r.status >= 500) { await sleep(1500 * (i + 1)); continue; }
       const j = await r.json(); if (j.error) { if (/rate|429|limit/i.test(JSON.stringify(j.error))) { await sleep(1500 * (i + 1)); continue; } throw new Error(JSON.stringify(j.error)); }
+      stats[url + ' ' + (j.result == null ? 'null' : 'ok')] = (stats[url + ' ' + (j.result == null ? 'null' : 'ok')] || 0) + 1;
+      if (j.result == null && !nullOk) { await sleep(800 * (i + 1)); continue; }
       return j.result;
     } catch (e) { if (i === tries - 1) throw e; await sleep(1000 * (i + 1)); }
   }
@@ -36,11 +39,11 @@ if (phase === 'all' || phase === 'swaps') {
   sigs = sigs.filter(s => !s.err);
   fs.writeFileSync('out/sigs.json', JSON.stringify(sigs.map(s => [s.signature, s.blockTime])));
   const swaps = []; let done = 0;
-  const work = sigs.slice(); const N = 6;
+  const work = sigs.slice(); const N = 3;
   await Promise.all(Array.from({length: N}, async () => {
     while (work.length) {
       const s = work.shift();
-      let tx; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}]); } catch (e) { swaps.push({sig: s.signature, t: s.blockTime, fail: String(e).slice(0, 100)}); continue; }
+      let tx; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}], 10, false); } catch (e) { swaps.push({sig: s.signature, t: s.blockTime, fail: String(e).slice(0, 100)}); continue; }
       done++; if (done % 200 === 0) console.log('tx', done, '/', sigs.length);
       if (!tx || !tx.meta) continue;
       const keys = tx.transaction.message.accountKeys.map(k => k.pubkey || k);
@@ -60,7 +63,7 @@ if (phase === 'all' || phase === 'swaps') {
   }));
   swaps.sort((a, b) => a.t - b.t);
   fs.writeFileSync('out/swaps.json', JSON.stringify(swaps, null, 0));
-  console.log('wallet events', swaps.length);
+  console.log('wallet events', swaps.length, JSON.stringify(stats));
 }
 // ---- GeckoTerminal ----
 async function gt(path) {
