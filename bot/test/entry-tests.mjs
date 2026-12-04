@@ -62,3 +62,12 @@ t2('04c: size score never above the score before demand points', () => {
   assert.equal(sizeScore(77, 64), 64); assert.equal(sizePct(sizeScore(77, 64)), 15);   // +13 points: passes, but stays at 15%
   assert.equal(sizeScore(60, 70), 60); assert.equal(sizePct(sizeScore(60, 70)), 15);   // negative points still shrink
   assert.equal(sizeScore(80, 80), 80); assert.equal(sizePct(80), 25); assert.equal(sizeScore(70, undefined), 70); assert.equal(sizePct(40), 10); });
+import {countsAsLosingBuy, dailyBuyLimitHit} from '../xs.mjs';
+t2('04d: profitable buys never count toward the daily limit; losses, break-even and unknown do', () => {
+  assert.equal(countsAsLosingBuy(0.42), false); assert.equal(countsAsLosingBuy(-0.3), true);
+  assert.equal(countsAsLosingBuy(0), true); assert.equal(countsAsLosingBuy(null), true); });
+t2('04d: 5 wins + 1 loss -> 1 counted, can still buy; 4 losses -> blocked; 3 losses + open position -> blocked', () => {
+  const day = [0.5, 0.3, -0.4, 0.2, 0.1, 0.6]; const n = day.filter(countsAsLosingBuy).length; assert.equal(n, 1);
+  assert.equal(dailyBuyLimitHit(n, false, 4), false);
+  assert.equal(dailyBuyLimitHit(4, false, 4), true); assert.equal(dailyBuyLimitHit(3, true, 4), true);
+  assert.equal(dailyBuyLimitHit(3, false, 4), false); assert.equal(dailyBuyLimitHit(undefined, false, 4), false); });

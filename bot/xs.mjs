@@ -160,3 +160,9 @@ export function aboveLow6hPure(h1, hist, price, nowMs = Date.now(), barsAt = now
 export function sizeScore(score, scoreOld) { return Math.min(score, scoreOld ?? score); }
 // Owner (Dec 3): high (75+) = 25% of the total balance, medium (50-74) = 15%, low = buyPct (default 10%). $20/coin hard cap applies after.
 export function sizePct(sz, buyPct) { return sz >= 75 ? 25 : sz >= 50 ? 15 : (buyPct ?? 10); }
+// Rules 2026-12-04d (owner, Dec 4 8:24 AM CT): the per-coin daily buy limit counts only LOSING buys. A buy whose whole
+// position closed with net profit after costs does not count; break-even, a loss or an unknown cost does. An open position
+// counts as one pending buy. The limit itself (maxBuysPerDay, 4 on the main bots) is unchanged.
+export const BUYLIM_VERSION = 'buylim-v1';
+export function countsAsLosingBuy(wholePnl) { return !(wholePnl > 0); }
+export function dailyBuyLimitHit(lossBuys, hasOpen, max) { return (lossBuys || 0) + (hasOpen ? 1 : 0) >= max; }

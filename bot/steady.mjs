@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION} from './xs.mjs';
+import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
@@ -1422,7 +1422,7 @@ function canBuyRules(price, info) {
   }
   if (S.totalPnl <= -cfg.totalLossLimit) return 'Total loss limit hit (' + usd(cfg.totalLossLimit, 0) + '). Bot stopped buying';
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
-  if (S.day.buys >= cfg.maxBuysPerDay) return 'Max buys for today reached';
+  if (dailyBuyLimitHit(S.day.lossBuys, !!S.pos, cfg.maxBuysPerDay)) return 'Max losing buys for today reached (' + (S.day.lossBuys || 0) + ' losing buys on this coin today; profitable buys don\'t count)';
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
   S.downMarket = false;
   if (marketDown()) {
@@ -1764,7 +1764,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04c'; // 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04d'; // 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -1855,6 +1855,7 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
   { const whole = p.costUnknown ? null : (p.outSoFar || 0) + out - (p.capIn ?? p.cost); // whole position incl. earlier partial sales
     { const xs = (S.xsOpen || []).find(x => x.id === p.xsId); if (xs) { xs.fundedDone = true; xs.fundedPnl = whole; xs.fundedWhy = why; } }
+    if (countsAsLosingBuy(whole)) { S.day.lossBuys = (S.day.lossBuys || 0) + 1; decide('loss_buy_count', {n: S.day.lossBuys, pnl: whole, v: BUYLIM_VERSION}); }
     S.lastWinExit = whole != null && whole > 0 ? {mint: MINT, price: px.coin, at: now(), why, conf: S.confidence ?? null, floor: p.stopFloor ?? null, pnl: whole} : null; }
   S.lastExitRug = /^Rug/.test(why); if (S.lastExitRug) S.rugBlockedAt = now();
   if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
@@ -1901,7 +1902,11 @@ async function settlePending(px) {
 // ---------- main loop ----------
 let info = S.info || null, infoAt = 0;
 async function step() {
-  if (dayKey(now()) !== S.day.key) S.day = {key: dayKey(now()), pnl: 0, buys: 0};
+  if (dayKey(now()) !== S.day.key) S.day = {key: dayKey(now()), pnl: 0, buys: 0, lossBuys: 0};
+  if (S.day.lossBuys == null) { // first run on 04d mid-day: count today's already-closed losing positions (partial sales grouped by entry)
+    const g = {}; for (const c of S.closed || []) { if (dayKey(c.at) !== S.day.key) continue; const k = String(c.entry); g[k] ||= {pnl: 0, unk: false, full: false};
+      if (c.pnl == null) g[k].unk = true; else g[k].pnl += c.pnl; if (!c.partial) g[k].full = true; }
+    S.day.lossBuys = Object.values(g).filter(x => x.full && countsAsLosingBuy(x.unk ? null : x.pnl)).length; }
   const infoEvery = cfg.rugGuard ? (S.pos ? 15e3 : 60e3) : 5 * 60e3;
   if (now() - infoAt >= infoEvery) { try { info = await market.info(); infoAt = now(); S.info = info; noteRug(info); } catch (e) { log('Couldn\'t refresh coin info: ' + e.message); if (cfg.rugGuard && S.pos && now() - infoAt > 2 * 60e3) log('Rug check: no fresh coin data for 2 min while holding'); } }
   const px = await market.prices();
@@ -2148,7 +2153,7 @@ async function maybeAdd(p, px, info, C, T) {
     if (tfs != null && tfs < 60) { S.addWhy = 'No add: ' + cls + ' score ' + tfs + ' (needs 60+)'; return; } }
   if (!p.pb || px.coin <= p.pbHi) return;                                   // needs a pullback that held, then a new high
   if (px.coin < p.entry * 1.05) return;                                      // and the trade clearly in profit
-  if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || S.day.buys >= cfg.maxBuysPerDay) return;
+  if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit || dailyBuyLimitHit(S.day.lossBuys, true, cfg.maxBuysPerDay)) return;
   if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
   if (S.exitPending) return;
   if (live && buyPause()) return; // owner's buy pause also stops adds
