@@ -265,7 +265,16 @@ async function setupLive() {
           const wi = keys.findIndex(k => (k.toBase58 ? k.toBase58() : String(k)) === addr);
           if (wi < 0) return null;
           const sum = arr => (arr || []).filter(b => b.owner === addr && b.mint === MINT).reduce((t, b) => t + Number(b.uiTokenAmount.uiAmount || 0), 0);
-          return {sol: (tx.meta.postBalances[wi] - tx.meta.preBalances[wi]) / 1e9, tok: sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances), feeLamports: wi === 0 ? tx.meta.fee : 0, lamports: tx.meta.postBalances[wi] - tx.meta.preBalances[wi]};
+          // MB-61: a buy that opens a new coin account also pays its rent deposit (~0.00204 SOL, refundable when the account
+          // is closed). That deposit is not part of the trade cost: measure it exactly (the new account's lamports) and keep it apart.
+          const mine = arr => (arr || []).filter(b => b.owner === addr && b.mint === MINT);
+          let rentLamports = 0;
+          for (const b of mine(tx.meta.postTokenBalances)) if (!mine(tx.meta.preTokenBalances).some(x => x.accountIndex === b.accountIndex) && (tx.meta.preBalances[b.accountIndex] || 0) === 0) rentLamports += tx.meta.postBalances[b.accountIndex] || 0;
+          // and the reverse: a sale that closes the coin account gets the deposit back; that refund is not sale proceeds either
+          for (const b of mine(tx.meta.preTokenBalances)) if ((tx.meta.postBalances[b.accountIndex] || 0) === 0 && (tx.meta.preBalances[b.accountIndex] || 0) > 0) rentLamports -= tx.meta.preBalances[b.accountIndex];
+          if (Math.abs(rentLamports) > 5e6) rentLamports = 0; // sanity: rent is ~2.04M lamports; anything bigger is not a plain deposit
+          const lam = tx.meta.postBalances[wi] - tx.meta.preBalances[wi];
+          return {sol: (lam + rentLamports) / 1e9, solWithRent: lam / 1e9, rentSol: rentLamports / 1e9, tok: sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances), feeLamports: wi === 0 ? tx.meta.fee : 0, lamports: lam};
         }
       } catch (e) {}
       await sleep(800 * (i + 1));
@@ -422,7 +431,8 @@ async function setupLive() {
       if (Math.abs(cost / spendUsd - 1) > 0.2) log('ALERT: buy cost ' + usd(cost) + ' is 20%+ off the intended ' + usd(spendUsd) + ' (recorded as the chain says).');
       if (!(qty > 0)) throw new Error('Swap confirmed but no coins arrived. Check ' + sig);
       log('Buy recorded ' + how + ': ' + usd(cost) + ' for ' + qty.toPrecision(6) + ' ' + cfg.coinName);
-      return {cost, qty, entry: cost / qty, sig, feeLamports: tx.feeLamports};
+      if (tx.rentSol > 0) log('Coin account deposit ' + tx.rentSol.toFixed(6) + ' SOL (' + usd(tx.rentSol * solPrice) + ', refundable) kept out of the trade cost');
+      return {cost, qty, entry: cost / qty, sig, feeLamports: tx.feeLamports, rentSol: tx.rentSol || 0, rentUsd: (tx.rentSol || 0) * solPrice};
     },
     async sell(pos, price, info, urgent, solPrice, frac = 1) {
       // Dec 3: LEAN hit its +50% take profit but the sell failed twice on "too many requests" while reading balances.
@@ -1812,7 +1822,8 @@ async function step() {
     if (live) releaseCash(60e3);
     S.pendingTx = null;
     const h24 = high24();
-    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, seen: px.coin,
+    if (r.rentSol) { S.rentLog = [...(S.rentLog || []), {at: now(), sig: r.sig, sol: r.rentSol, usd: r.rentUsd}].slice(-20); }
+    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin,
       capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION,
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION}};
