@@ -1184,16 +1184,16 @@ function entryQuality(price, info) {
 }
 function canBuy(price, info) {
   if (S.pos) return 'Already holding';
-  // Re-entry after a WINNING sale (Dec 3 8:55 PM; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
-  // No waiting time (owner: no cooldowns). Evidence instead: buy again only when the price is back ABOVE the sale price
-  // (renewed strength), or after it has fallen at least 2x the coin's hourly swing under the sale (a new, separate move).
-  // Re-entry sim on real candles (3 entry sets): "price above the previous winning exit" was the only rule that improved
-  // total net AND drawdown in all three (after-win re-entries: -0.41 -> -0.35, -0.30 -> -0.15, -0.24 -> +0.22 per trade).
-  // After a LOSING sale the owner's existing rule (price back above the sell) still applies on its own.
-  if (S.lastWinExit) { const w = S.lastWinExit, sw = Math.max(2, (hourSwing()?.pct) || 3);
+  // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
+  // No waiting time (owner: no cooldowns). Evidence instead: buy again only when the price is back ABOVE the sale price.
+  // Rules k first also allowed a re-buy after a fall of 2x the hourly swing; the exact comparison (9:20 PM, B1 vs B2 on
+  // 3 entry sets) showed that exception made results worse in the two larger sets (-56.0 -> -67.0, -87.2 -> -93.8), so
+  // it was removed (rules l). "Winning" = the WHOLE position's result incl. earlier partial sales. Stored per coin
+  // address, kept across restarts (S is saved to this bot's state file).
+  // After a LOSING position the owner's existing rule (price back above the sell) still applies on its own.
+  if (S.lastWinExit && (!S.lastWinExit.mint || S.lastWinExit.mint === MINT)) { const w = S.lastWinExit;
     if (price > w.price) { decide('reentry_ok', {why: 'price back above the winning sale', price, exit: w.price}); S.lastWinExit = null; }
-    else if (price <= w.price * (1 - 2 * sw / 100)) { decide('reentry_ok', {why: 'new move: fell ' + (2 * sw).toFixed(1) + '%+ under the winning sale', price, exit: w.price}); S.lastWinExit = null; }
-    else return 'Re-entry after a winning sale: waiting for the price to go back above the sale (' + mcOrPx(w.price) + ') or a new setup at least ' + (2 * sw).toFixed(1) + '% lower';
+    else return 'Re-entry after a winning trade: waiting for the price to go back above the sale (' + mcOrPx(w.price) + ')';
   }
   { const pz = live && buyPause(); if (pz) return 'Buying is PAUSED (' + pz + '). Open trades keep their stops.'; }
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
@@ -1574,7 +1574,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03k'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03l'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1651,7 +1651,8 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
     fill: p.qty > 0 ? out / p.qty : null, slipVsTriggerPct: p.qty > 0 && px.coin ? ((out / p.qty) / px.coin - 1) * 100 : null});
   if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
-  S.lastWinExit = pnl != null && pnl > 0 ? {price: px.coin, at: now(), why, conf: S.confidence ?? null, floor: p.stopFloor ?? null, pnl} : null;
+  { const whole = p.costUnknown ? null : (p.outSoFar || 0) + out - (p.capIn ?? p.cost); // whole position incl. earlier partial sales
+    S.lastWinExit = whole != null && whole > 0 ? {mint: MINT, price: px.coin, at: now(), why, conf: S.confidence ?? null, floor: p.stopFloor ?? null, pnl: whole} : null; }
   S.lastExitRug = /^Rug/.test(why); if (S.lastExitRug) S.rugBlockedAt = now();
   if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
     const recent = (S.rugExits || []).filter(t => t >= now() - 2 * 3.6e6); recent.push(now()); S.rugExits = recent;

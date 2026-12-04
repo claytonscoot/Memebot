@@ -125,6 +125,63 @@ test('No add unless confidence has risen since the buy', 'Bought at confidence 9
     ok(S.pos && !S.pos.adds, 'should not have added'); ok(/has not risen/.test(S.addWhy || ''), 'reason: ' + S.addWhy);
     return '"' + S.addWhy + '"'; });
 
+// ---- Dec 3 rules k/l: single-tick spike vs real moves (profit-lock high) ----
+test('One-tick spike does not arm the profit lock', 'Price jumps +12% for one reading and falls straight back: the high counts only +4% until confirmed, no lock, no sale',
+  () => { const S = run(setup('S1', {st: state(pos(10)), prices: [1, 1, 1.12, 1.01, 1.01, 1.0, 1.0]}));
+    ok(S.pos, 'should still hold, sold: ' + (S.closed[0]?.why || ''));
+    ok(near(S.pos.peak, 1.04, 0.001), 'counted high should be 1.04, got ' + S.pos.peak); ok(near(S.pos.rawPeak, 1.12, 0.001), 'raw high kept 1.12: ' + S.pos.rawPeak);
+    ok(!S.pos.locked, 'lock should not be armed');
+    return 'still holding; counted high +4%, raw high +12% kept for the record'; });
+test('A real fast rise still arms the lock', 'Price climbs +5%, +9%, +12%, holds, then falls: lock arms from the confirmed +12% and sells around +6%',
+  () => { const S = run(setup('S2', {st: state(pos(10)), prices: [1, 1.05, 1.09, 1.12, 1.12, 1.1, 1.07, 1.055]}));
+    const s = sales(S); ok(s.length === 1 && /Trailing stop/.test(s[0].why), 'expected one lock sale: ' + s.map(x => x.why));
+    ok(s[0].exit === 1.055, 'should sell at 1.055 (lock 1.06): @' + s[0].exit);
+    return 'sold at +5.5% by the lock armed from the confirmed high'; });
+test('A jump confirmed by the next reading counts in full', 'Price jumps +12% and STAYS there: the second reading confirms it, the lock arms at +6%',
+  () => { const S = run(setup('S3', {st: state(pos(10)), prices: [1, 1, 1.12, 1.12, 1.1, 1.08, 1.05]}));
+    const s = sales(S); ok(s.length === 1 && s[0].exit === 1.05, 'should sell at 1.05 (lock 1.06): ' + s.map(x => x.why + ' @' + x.exit));
+    return 'confirmed high +12%, sold at +5% under the +6% lock'; });
+test('A spike never lowers an existing stop', 'A trade already locked at +3% sees a one-tick spike: the stop stays at +3% or higher',
+  () => { const S = run(setup('S4', {st: state(pos(10, {stopFloor: 1.03, locked: true, peak: 1.06})), prices: [1.05, 1.05, 1.2, 1.05, 1.05, 1.05]}));
+    ok(S.pos && S.pos.stopFloor >= 1.03, 'stop should stay >= 1.03: ' + S.pos?.stopFloor);
+    return 'stop ' + f4(S.pos.stopFloor) + ' (was 1.03)'; });
+test('A drop during confirmation still sells', 'A trade with a +3% locked stop: price spikes then crashes under the stop: it sells at once',
+  () => { const S = run(setup('S5', {st: state(pos(10, {stopFloor: 1.03, locked: true, peak: 1.06})), prices: [1.05, 1.15, 1.0]}));
+    ok(!S.pos && sales(S).length === 1 && sales(S)[0].exit === 1.0, 'should sell at 1.0: ' + sales(S).map(x => x.why + ' @' + x.exit));
+    return 'sold at the first reading under the stop'; });
+
+// ---- Re-entry after a winning position (rules l) ----
+const winExit = (price, extra = {}) => ({mint: baseCfg.contract, price, at: T0 - 60e3, why: 'Trailing stop (locked in gain)', pnl: 0.5, ...extra});
+test('No re-buy on the same signal right after a win', 'Sold at 1.05 with a profit; price stays at 1.00-1.04: the bot waits, no buy',
+  () => { const S = run(setup('R1', {st: state(null, {lastWinExit: winExit(1.05)}), prices: [1, 1.02, 1.04, 1.03]}));
+    ok(!S.pos, 'should not have bought'); ok(/Re-entry after a winning trade/.test(S.waiting || ''), 'waiting reason: ' + S.waiting); ok(S.lastWinExit, 'memory kept');
+    return '"' + S.waiting + '"'; });
+test('Price exactly at the sale price is not enough', 'Price returns to exactly 1.05: still waiting',
+  () => { const S = run(setup('R2', {st: state(null, {lastWinExit: winExit(1.05)}), prices: [1.05, 1.05]}));
+    ok(S.lastWinExit && /Re-entry/.test(S.waiting || ''), 'should still wait: ' + S.waiting); return 'still waiting at 1.05'; });
+test('Price back above the sale re-opens buying', 'Price climbs to 1.06 (above the 1.05 sale): the re-entry block clears',
+  () => { const S = run(setup('R3', {st: state(null, {lastWinExit: winExit(1.05)}), prices: [1.04, 1.06, 1.06]}));
+    ok(!S.lastWinExit, 'block should clear'); ok(!/Re-entry/.test(S.waiting || ''), 'no longer waiting for re-entry: ' + S.waiting);
+    return 'cleared; now waiting on: "' + (S.waiting || 'nothing') + '"'; });
+test('Deep fall alone does not re-open buying', 'Price falls 15% under the sale and does not recover: still waiting (the 2x-swing exception was removed)',
+  () => { const S = run(setup('R4', {st: state(null, {lastWinExit: winExit(1.05)}), prices: [1, 0.95, 0.9, 0.89, 0.9]}));
+    ok(S.lastWinExit && !S.pos, 'should still wait'); return 'still waiting'; });
+test('Re-entry memory survives a restart', 'The bot restarts while waiting: the new copy still remembers the winning sale',
+  () => { const d = setup('R5', {st: state(null, {lastWinExit: winExit(1.05)}), prices: [1, 1.01, 1.02, 1.03]}); run(d, 2); const S = run(d);
+    ok(S.lastWinExit && S.lastWinExit.price === 1.05 && S.lastWinExit.mint === baseCfg.contract, 'memory lost: ' + JSON.stringify(S.lastWinExit));
+    return 'remembered sale 1.05 for ' + S.lastWinExit.mint.slice(0, 8); });
+test('Memory for another coin is ignored', 'A remembered sale of a DIFFERENT coin address does not block this coin',
+  () => { const S = run(setup('R6', {st: state(null, {lastWinExit: winExit(1.05, {mint: 'OtherMint'})}), prices: [1, 1.01]}));
+    ok(!/Re-entry/.test(S.waiting || ''), 'should not block: ' + S.waiting); return 'not blocked by another coin\'s sale'; });
+test('Whole-position result decides "winning"', 'Final sale makes +$0.07 but earlier partial sales lost money: the position lost, so no win memory',
+  () => { const S = run(setup('R7', {st: state(pos(5, {qty: 5, capIn: 10, outSoFar: 2, half: true, stopFloor: 1.015, parts: [{out: 2}]})), prices: [1.02, 1.014]}));
+    ok(!S.pos, 'should have sold'); ok(!S.lastWinExit, 'a losing position must not set win memory: ' + JSON.stringify(S.lastWinExit));
+    return 'final part ' + f2(S.closed[0].pnl ?? 0) + ', whole position lost: no win memory'; });
+test('Winning whole position sets the memory', 'Earlier partial sale +$1, final part near break-even: the whole position won, so re-entry needs price above this sale',
+  () => { const S = run(setup('R8', {st: state(pos(5, {qty: 5, capIn: 10, outSoFar: 6, half: true, stopFloor: 1.015, parts: [{out: 6}]})), prices: [1.02, 1.014]}));
+    ok(!S.pos && S.lastWinExit && S.lastWinExit.price === 1.014, 'win memory at 1.014 expected: ' + JSON.stringify(S.lastWinExit));
+    return 'win memory at the sale price 1.014'; });
+
 const pass = results.filter(r => r.ok).length;
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + '\n     ' + r.plain + '\n     -> ' + r.notes);
 console.log(`\n${pass} of ${results.length} passed`);

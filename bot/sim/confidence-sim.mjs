@@ -127,6 +127,10 @@ if (process.env.REENTRY) {
     'D recovery: dipped >= 1x hourly swing under the exit, now back above the lock level': (x, e) => e.dipped && x.c > e.lvl,
     'E cost-aware: expected move (1.5x swing) >= 2x costs and score >= score at exit + 5': (x, e) => 1.5 * x.hrRange >= 2 * COSTP && x.sc >= e.scoreAtExit + 5,
     'G B or D (renewed strength above the exit, or a real dip-and-recovery)': (x, e) => x.c > e.exitPx || (e.dipped && x.c > e.lvl),
+    'B1 strict: price above previous winning exit': (x, e) => x.c > e.exitPx,
+    'B2 deployed: above exit OR 2x swing under exit': (x, e) => x.c > e.exitPx || x.c <= e.exitPx * (1 - 2 * (e.swing || 3) / 100),
+    'B3 above exit OR (2x swing dip AND recovery: turning, higher lows, 1h up)': (x, e) => x.c > e.exitPx || (x.c <= e.exitPx * (1 - 2 * (e.swing || 3) / 100) && x.turning && x.higherLows && x.up1h),
+    'B4 above exit OR (2x swing dip AND score >= exit score + 10 AND 1.5x swing >= 2x costs)': (x, e) => x.c > e.exitPx || (x.c <= e.exitPx * (1 - 2 * (e.swing || 3) / 100) && x.sc >= e.scoreAtExit + 10 && 1.5 * x.hrRange >= 2 * COSTP),
     'F C and (B or D) and E': (x, e) => e.signalOff && (x.c > e.exitPx || (e.dipped && x.c > e.lvl)) && 1.5 * x.hrRange >= 2 * COSTP && x.sc >= e.scoreAtExit + 5,
   };
   const out = {};
