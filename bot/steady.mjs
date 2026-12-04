@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact} from './xs.mjs';
+import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
@@ -129,7 +129,8 @@ const market = process.env.MOCK_MARKET ? (await import(process.env.MOCK_MARKET))
       mintOff: t.audit?.mintAuthorityDisabled, freezeOff: t.audit?.freezeAuthorityDisabled,
       top10: num(t.audit?.topHoldersPercentage), devPct: num(t.audit?.devBalancePercentage), sus: t.audit?.isSus === true,
       organic: t.organicScoreLabel || null, buy5m: num(t.stats5m?.buyVolume), sell5m: num(t.stats5m?.sellVolume), buy1h: num(t.stats1h?.buyVolume), sell1h: num(t.stats1h?.sellVolume),
-      ch1h: num(t.stats1h?.priceChange), ch24h: num(t.stats24h?.priceChange), created: Date.parse(t.firstPool?.createdAt || t.createdAt || '') || null};
+      ch1h: num(t.stats1h?.priceChange), ch24h: num(t.stats24h?.priceChange), created: Date.parse(t.firstPool?.createdAt || t.createdAt || '') || null,
+      dem: demandSnap(t, now())}; // research record only (dem-v1): nothing reads it for trading
   }
 };
 
@@ -1215,7 +1216,7 @@ function cmpRecord(price, info, why, funded = false) {
   const c2 = S.c2 || {}, tf = S.tfConf || {};
   const scores = {v1: S.confidence ?? null, v1NoRug: S.confNoRug ?? null, v2: c2.score ?? null, v2best: c2.best ?? null, v3: S.v3?.score ?? null, v3type: S.v3?.type ?? null,
     tfBest: tf.best ?? null, tf: tf.best ? tf[tf.best] ?? null : null, opp2: S.opp2?.primary ?? null, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null};
-  const r = cmpNew({t: now(), price, plan, scores, meta: {coin: cfg.coinName, mint: MINT, src: 'bot'}});
+  const r = cmpNew({t: now(), price, plan, scores, meta: {coin: cfg.coinName, mint: MINT, src: 'bot', dem: info?.dem ? {...info.dem, ageS: Math.round((now() - info.dem.at) / 1000)} : null}});
   r.blocked = funded ? null : why ? why.split(/[(:0-9$]/)[0].trim().slice(0, 60) : 'none (all buy checks passed)'; r.funded = funded;
   O.push(r); S.cmpLastAt = now();
 }

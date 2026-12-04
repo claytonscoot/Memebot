@@ -69,6 +69,28 @@ export function cmpStep(r, price, prev, conf, t) {
 // Compact settled record (what is kept and archived).
 export function cmpCompact(r) {
   return {id: r.id, v: r.v, xsv: r.xsv, at: r.at, coin: r.coin, mint: r.mint, src: r.src, price: r.price, scores: r.scores, blocked: r.blocked ?? null, funded: r.funded ?? false,
-    plan: r.plan, h: r.h, maxPct: r.maxPct, minPct: r.minPct, race: r.race, nets: r.nets,
+    plan: r.plan, dem: r.dem ?? null, h: r.h, maxPct: r.maxPct, minPct: r.minPct, race: r.race, nets: r.nets,
     exits: Object.fromEntries(Object.entries(r.pol).map(([k, x]) => [k, {why: x.why, sales: x.sales, exitMin: x.exitAt ? Math.round((x.exitAt - r.at) / 60e3) : null}]))};
+}
+
+// ---- Point-in-time demand snapshot (dem-v1, Dec 4; ChatGPT review priority 2) ----
+// What the FREE providers we already call return about buyers, sellers, holders and organic activity, copied at the
+// moment of a comparison record (never rebuilt later). Jupiter tokens/v2 (shared info feed, <=45 s old) and the
+// DexScreener pair we already poll for prices. Every numeric field present is kept, so the inventory is measured, not
+// assumed. Unique buyers = Jupiter numNetBuyers/numTraders only if Jupiter sends them; transaction counts are kept as
+// counts and never relabelled as buyers.
+export const DEM_VERSION = 'dem-v1';
+const DEM_TOP = ['holderCount', 'organicScore', 'liquidity', 'mcap', 'fdv', 'usdPrice', 'circSupply', 'totalSupply', 'ctLikes', 'smartCtLikes'];
+const numOnly = o => { const r = {}; for (const [k, v] of Object.entries(o || {})) { const n = typeof v === 'number' ? v : typeof v === 'string' && v !== '' && !isNaN(+v) ? +v : null; if (n != null && Number.isFinite(n)) r[k] = Math.round(n * 1e4) / 1e4; } return r; };
+export function demandSnap(t, at = Date.now()) {
+  if (!t) return null;
+  const d = {v: DEM_VERSION, at};
+  for (const k of DEM_TOP) if (t[k] != null && Number.isFinite(+t[k])) d[k] = +t[k];
+  if (t.organicScoreLabel) d.organicLabel = t.organicScoreLabel;
+  if (t.launchpad) d.launchpad = String(t.launchpad).slice(0, 24); if (t.graduatedAt) d.graduatedAt = Date.parse(t.graduatedAt) || null;
+  if (t.updatedAt) d.providerAt = Date.parse(t.updatedAt) || null;
+  const a = t.audit || {}; d.audit = numOnly({top10: a.topHoldersPercentage, devPct: a.devBalancePercentage, devMints: a.devMints}); if (a.isSus != null) d.audit.sus = !!a.isSus;
+  for (const w of ['5m', '1h', '6h']) if (t['stats' + w]) d['s' + w] = numOnly(t['stats' + w]); // 24h left out to save store space
+  if (t._ds) d.ds = t._ds; // DexScreener: txns (buys/sells counts), volume, priceChange, liquidity, as returned
+  return d;
 }

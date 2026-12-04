@@ -15,7 +15,7 @@ import * as RES from './resource.mjs';
 import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
-import {CMP_EVERY, cmpNew, cmpStep, cmpCompact} from './xs.mjs';
+import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
 import {discoveryScore, rotate, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -290,7 +290,7 @@ async function bounceWatch() {
         const px = bestPrice(p.mint)?.usdPrice, rows = (CF[p.mint]?.h1?.rows || []).slice(-20).filter(x => x.l > 0).map(x => (x.h / x.l - 1) * 100).sort((a, b) => a - b);
         if (!(px > 0) || rows.length < 6) continue; const rg = rows[rows.length >> 1];
         const plan = {cls: 'intraday', range: +rg.toFixed(2), stopPct: Math.min(10, Math.max(3, 1.5 * rg)), arm: Math.min(8, Math.max(4, rg)), tp1: Math.min(15, Math.max(8, 2 * rg)), hr: +rg.toFixed(2)};
-        const r = cmpNew({t, price: px, plan, scores: {v1: null, v1NoRug: null, v2: null, v3: null, discovery: p.sig?.score ?? null, parkedConf: p.parkConf ?? null}, meta: {coin: p.symbol, mint: p.mint, src: 'parked'}});
+        const r = cmpNew({t, price: px, plan, scores: {v1: null, v1NoRug: null, v2: null, v3: null, discovery: p.sig?.score ?? null, parkedConf: p.parkConf ?? null}, meta: {coin: p.symbol, mint: p.mint, src: 'parked', dem: infos[p.mint] && now() - (infoAtMs[p.mint] || 0) < 120e3 ? {...demandSnap(dsTx[p.mint] && now() - dsTx[p.mint].at < 60e3 ? {...infos[p.mint], _ds: dsTx[p.mint]} : infos[p.mint], infoAtMs[p.mint]), ageS: Math.round((now() - infoAtMs[p.mint]) / 1000)} : null}});
         r.blocked = 'parked (no bot thread)'; r.lastPx = px; POOL.cmpOpen.push(r); POOL.cmpLast[p.mint] = t; }
       for (const m of Object.keys(POOL.cmpLast)) if (t - POOL.cmpLast[m] > 864e5) delete POOL.cmpLast[m];
     } catch (e) { say('[pool cmp] ' + String(e.message).slice(0, 120)); }
@@ -529,6 +529,7 @@ async function priceLoop() {
 // Dec 3 4:10 PM CT: second, free price source. Jupiter refused ~80% of the server's requests at 4 PM, so prices aged
 // up to 15 s. DexScreener (separate service, 300 calls/min free) is read every 4 s; a bot gets Jupiter's price when it
 // is under 10 s old, otherwise DexScreener's (under 15 s old), otherwise Jupiter's up to 45 s as before.
+const dsTx = {}; // dem-v1: DexScreener txns/volume per mint (research only)
 let dsPrices = {}, dsAtMs = {}, dsStats = {calls: 0, ok: 0, fail: 0}, dsPool = {}, dsCheck = {}, dsBadUntil = {}, dsUsed = {};
 const hot = {}, hotStats = {reads: 0, ok: 0, fail: 0, served: 0, since: Date.now()};
 async function dexLoop() {
@@ -550,10 +551,10 @@ function dexApply(arr) {
         const best = {};
         // exact contract only (the pool's BASE token must be our mint), deepest pool with $10K+ liquidity
         for (const p of Array.isArray(arr) ? arr : []) { const m = p?.baseToken?.address, px = Number(p?.priceUsd), liq = Number(p?.liquidity?.usd) || 0;
-          if (p?.chainId === 'solana' && m && px > 0 && liq >= 10000 && (!best[m] || liq > best[m].liq)) best[m] = {px, liq, pool: p.pairAddress, dex: p.dexId, quote: p.quoteToken?.symbol}; }
+          if (p?.chainId === 'solana' && m && px > 0 && liq >= 10000 && (!best[m] || liq > best[m].liq)) best[m] = {px, liq, pool: p.pairAddress, dex: p.dexId, quote: p.quoteToken?.symbol, tx: {txns: p.txns || null, volume: p.volume || null, liq: Math.round(liq), mcap: p.marketCap ?? null}}; }
         const t = now();
         for (const [m, b] of Object.entries(best)) {
-          dsPrices[m] = b.px; dsAtMs[m] = t; dsPool[m] = {pool: b.pool, dex: b.dex, liq: Math.round(b.liq), quote: b.quote};
+          dsPrices[m] = b.px; dsAtMs[m] = t; dsPool[m] = {pool: b.pool, dex: b.dex, liq: Math.round(b.liq), quote: b.quote}; dsTx[m] = {...b.tx, pool: b.pool, at: t}; // dem-v1 research snapshot
           // Check against Jupiter when Jupiter has a price under 20 s old: record the gap; over 3% = don't use the
           // backup for that coin for 10 min (it may be the wrong pool or a thin one).
           if (prices[m]?.usdPrice && t - (priceAtMs[m] || 0) < 20e3) {
@@ -613,6 +614,14 @@ async function infoLoop() {
   }
 }
 infoLoop();
+// dem-v1 inventory (Dec 4): which fields the free providers actually send right now, counted over the live records.
+function fieldInventory() {
+  const cnt = {}, add = k => { cnt[k] = (cnt[k] || 0) + 1; }; let n = 0, nd = 0;
+  for (const [m, t] of Object.entries(infos)) { if (now() - (infoAtMs[m] || 0) > 120e3) continue; n++;
+    for (const [k, v] of Object.entries(t)) { if (v != null && typeof v !== 'object') add('jup.' + k); else if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k2, v2] of Object.entries(v)) if (v2 != null && typeof v2 !== 'object') add('jup.' + k + '.' + k2); }
+    const d = dsTx[m]; if (d && now() - d.at < 60e3) { nd++; for (const g of ['txns', 'volume', 'priceChange']) for (const [w, v] of Object.entries(d[g] || {})) if (v && typeof v === 'object') for (const k3 of Object.keys(v)) add('ds.' + g + '.' + w + '.' + k3); else add('ds.' + g + '.' + w); } }
+  return {v: 'dem-v1', jupiterRecords: n, dexscreenerRecords: nd, fields: Object.fromEntries(Object.entries(cnt).sort())};
+}
 
 // ---- bots ----
 const bots = new Map(); // id -> {proc, cfgText, coin}
@@ -739,7 +748,7 @@ setInterval(async () => {
     MEM.protective = prot;
     const holding = holdIds.length;
     const startedAt = t - process.uptime() * 1000, q = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? {p50: v[Math.floor(v.length / 2)], max: v[v.length - 1]} : null; };
-    fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: t, v: RES.RES_VERSION, units: 'MiB (1 MiB = 1,048,576 bytes); rss = whole server process incl. bot threads',
+    fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: t, v: RES.RES_VERSION, providerFields: fieldInventory(), units: 'MiB (1 MiB = 1,048,576 bytes); rss = whole server process incl. bot threads',
       rssMb: rss, container: MEM.container || null, containerNote: MEM.container ? 'cgroup v' + MEM.container.v + '; workingSet = usage minus inactive file cache; levels use the higher of RSS and workingSet' : 'cgroup files not readable: levels use RSS only', limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - Math.max(rss, MEM.container?.workingSetMiB ?? 0)).toFixed(1), pct: +(Math.max(rss, MEM.container?.workingSetMiB ?? 0) / RES.LIMIT_MIB * 100).toFixed(1), protective: MEM.protective, kvStore: {usedMiB: KVS.used != null ? +(KVS.used / 1048576).toFixed(2) : null, rssMiB: KVS.rss != null ? +(KVS.rss / 1048576).toFixed(2) : null, staleCachesCleared: KVS.slimmed || 0, maxMiB: +(KVS.max / 1048576).toFixed(2), pct: KVS.pct, decisionLogsCopied: !KVS.skipDecisions, diskMiBByFolder: KVS.dirs, files: KVS.files, decisionLog: KVS.decisions || null, note: KVS.note}, 
       state: RES.stateName({level: MEM.level, rssMiB: rss, recovering: t - startedAt < 10 * 60e3, protectiveDegraded: prot.length > 0}), level: MEM.level, levelSince: MEM.since, growthMbPerMin: +(MEM.slope || 0).toFixed(1), projected60sMb: +(MEM.projected || rss).toFixed(1),
       peakMb: +MEM.peak.toFixed(1), peak24hMb: Math.max(MEM.peak, ...RST.peaks.map(p => p.mib)), restarts24h: RST.starts.filter(x => t - x < 864e5).length, afterRestart: (RST.marks || []).slice(-14), restarts7d: RST.starts.length, startedAt,
@@ -1020,7 +1029,7 @@ function handle(req, res) {
     const id = u.searchParams.get('ids'); mints.add(id);
     if (u.searchParams.get('hot') === '1') hot[id] = now() + 20e3;
     res.writeHead(200, {'content-type': 'application/json'});
-    return res.end(JSON.stringify(infos[id] && now() - infoAtMs[id] < 45e3 ? [infos[id]] : []));
+    return res.end(JSON.stringify(infos[id] && now() - infoAtMs[id] < 45e3 ? [dsTx[id] && now() - dsTx[id].at < 60e3 ? {...infos[id], _ds: dsTx[id]} : infos[id]] : []));
   }
   if (u.pathname === '/prices') {
     const id = u.searchParams.get('ids'); mints.add(id);
