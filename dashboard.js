@@ -177,11 +177,16 @@ function renderQuick(live, held, H, wallet, closed) {
   $('topBuy').innerHTML += cashNote;
   // Dec 4 (owner): recent sales, newest first. Whole positions (first buy + adds, every partial sale) when the trade history
   // has them, otherwise the bots' own sale records. Losses in red. Display only.
-  { const P = H && Array.isArray(H.positions) && H.positions.length ? H.positions.map(t => ({coin: t.coin, at: t.closedAt, pnl: t.pnl, cap: t.capIn, why: t.why}))
-      : (closed || []).filter(t => !t.partial).map(t => ({coin: t.coin, at: t.at, pnl: t.pnl, cap: t.cost, why: t.why}));
+  // Dec 4 (owner: "down $15 today ... I don't see it"): the trade history file can lag the bots by an hour or more, so
+  // sales newer than its last entry are added from the bots' own sale records. Partial sales count, like the Today total.
+  { const HP = H && Array.isArray(H.positions) ? H.positions : [], hLast = HP.reduce((m, t) => Math.max(m, t.closedAt || 0), 0);
+    const P = [...HP.map(t => ({coin: t.coin, at: t.closedAt, pnl: t.pnl, cap: t.capIn, why: t.why})),
+      ...(closed || []).filter(t => t.at > hLast + 120e3).map(t => ({coin: t.coin, at: t.at, pnl: t.pnl, cap: t.cost, why: (t.partial ? 'part sale: ' : '') + (t.why || '')}))];
     const S = P.filter(t => t.at).sort((a, b) => b.at - a.at).slice(0, 30), nm = c => esc(String(c || '').replace(/ \((auto-added|bounce watch)\)$/, ''));
     const today = S.filter(t => t.at >= dayStart), lossT = today.filter(t => !(t.pnl > 0)).length;
-    if ($('salesNote')) $('salesNote').innerHTML = S.length ? `Today: ${today.length} sold, <b class="${lossT ? 'dn' : 'up'}">${lossT} loss${lossT === 1 ? '' : 'es'}</b> · newest first` : 'No sales yet';
+    const soldPnl = sells.reduce((a, t) => a + (t.pnl || 0), 0);
+    if ($('salesNote')) $('salesNote').innerHTML = (S.length ? `Today: ${today.length} sold, <b class="${lossT ? 'dn' : 'up'}">${lossT} loss${lossT === 1 ? '' : 'es'}</b> · newest first` : 'No sales yet')
+      + `<br>Today's total ${sgn(todayPnl)} = sales ${sgn(soldPnl)} + open trades ${sgn(openPnl)}`;
     if ($('qSales')) $('qSales').innerHTML = S.map(t => { const pct = t.pnl != null && t.cap ? t.pnl / t.cap * 100 : null, c = t.pnl == null ? '' : t.pnl > 0 ? 'up' : 'dn';
       return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b class="${c === 'dn' ? 'dn' : ''}">${nm(t.coin)}</b><span class="sub">${esc(when(t.at))} · ${esc(t.why || '')}</span></div><div class="r" style="text-align:right"><b class="${c}">${t.pnl == null ? 'cost unknown' : sgn(t.pnl)}</b><span class="sub ${c}">${pct == null ? '' : (pct >= 0 ? '+' : '') + pct.toFixed(1) + '%'}</span></div></div></div>`; }).join('')
       || '<div class="empty" style="padding:14px">No sales yet.</div>'; }
