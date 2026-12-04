@@ -2,7 +2,7 @@
 // Never signs, never touches keys. Output: out/swaps.json, out/coins.json, out/candles/<pool>_<ts>.json
 import fs from 'fs';
 const W = process.env.WALLET;
-const RPCS = ['https://api.mainnet-beta.solana.com', 'https://solana-rpc.publicnode.com'];
+const RPCS = (process.env.RPCS || 'https://api.mainnet-beta.solana.com').split(',');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync('out/candles', {recursive: true});
 let rr = 0;
@@ -39,12 +39,12 @@ if (phase === 'all' || phase === 'swaps') {
   sigs = sigs.filter(s => !s.err);
   fs.writeFileSync('out/sigs.json', JSON.stringify(sigs.map(s => [s.signature, s.blockTime])));
   const swaps = []; let done = 0;
-  const work = sigs.slice(); const N = 3;
+  const work = sigs.slice(); const N = 2;
   await Promise.all(Array.from({length: N}, async () => {
     while (work.length) {
       const s = work.shift();
-      let tx; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}], 10, false); } catch (e) { swaps.push({sig: s.signature, t: s.blockTime, fail: String(e).slice(0, 100)}); continue; }
-      done++; if (done % 200 === 0) console.log('tx', done, '/', sigs.length);
+      let tx; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}], 6, false); } catch (e) { swaps.push({sig: s.signature, t: s.blockTime, fail: String(e).slice(0, 100)}); continue; }
+      done++; if (done % 50 === 0) { console.log('tx', done, '/', sigs.length, JSON.stringify(stats)); fs.writeFileSync('out/swaps.json', JSON.stringify(swaps)); }
       if (!tx || !tx.meta) continue;
       const keys = tx.transaction.message.accountKeys.map(k => k.pubkey || k);
       const payer = keys[0];

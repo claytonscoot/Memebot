@@ -11,13 +11,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - run: node bot/research/wallet-study.mjs 2>&1 | tail -150 > log.txt; cat log.txt
+      - run: node bot/research/wallet-study.mjs 2>&1 | tee log.txt | tail -150
+        timeout-minutes: 60
         env:
           WALLET: 5kxjafoGBadtFPv12qXZVmc7tGiDATAfnYvHfP4vXEfQ
           PHASE: all
       - if: always()
         run: |
-          mkdir -p out; cp log.txt out/ || true
+          mkdir -p out; tail -300 log.txt > out/log.txt || true
           cd out && git init -q && git checkout -q -b wallet-study-data && git add -A
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm data
           git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git wallet-study-data
