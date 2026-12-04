@@ -27,6 +27,37 @@ const QUOTES = {
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v': 'USDC',
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB': 'USDT',
 };
+async function txRec(sig, t) {
+  const tx = await rpc('getTransaction', [sig, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}], 14, false);
+  if (!tx || !tx.meta) return null;
+  const keys = tx.transaction.message.accountKeys.map(k => k.pubkey || k);
+  const signers = tx.transaction.message.accountKeys.filter(k => k.signer).map(k => k.pubkey);
+  const payer = keys[0], wi = keys.indexOf(W);
+  const solD = wi >= 0 ? (tx.meta.postBalances[wi] - tx.meta.preBalances[wi]) / 1e9 : 0;
+  const d = {}, other = {};
+  const add = (b, sign) => { const tgt = b.owner === W ? d : other; const k = b.owner === W ? b.mint : b.mint + '|' + b.owner; tgt[k] = (tgt[k] || 0) + sign * Number(b.uiTokenAmount.uiAmountString || 0); };
+  (tx.meta.preTokenBalances || []).forEach(b => add(b, -1));
+  (tx.meta.postTokenBalances || []).forEach(b => add(b, +1));
+  for (const o of [d, other]) for (const k of Object.keys(o)) if (Math.abs(o[k]) < 1e-12) delete o[k];
+  const progs = [...new Set((tx.transaction.message.instructions || []).map(i => i.programId))];
+  const logs = (tx.meta.logMessages || []).filter(l => /Instruction:|Program log: [A-Z]/.test(l)).slice(0, 12);
+  return {sig, t: tx.blockTime ?? t, payer: payer === W, payerKey: payer, wSigned: signers.includes(W), solD, fee: tx.meta.fee / 1e9, d, other, progs, logs};
+}
+if (phase === 'retry') {
+  const old = JSON.parse(fs.readFileSync('out/swaps.json'));
+  const keep = old.filter(x => !x.fail), todo = old.filter(x => x.fail);
+  // also re-fetch the no-payer token moves with the richer record
+  const redo = keep.filter(x => x.d && Object.keys(x.d).length);
+  const rest = keep.filter(x => !(x.d && Object.keys(x.d).length));
+  const out = [...rest]; let n = 0;
+  for (const x of [...todo, ...redo]) {
+    let r = null; try { r = await txRec(x.sig, x.t); } catch (e) { r = {sig: x.sig, t: x.t, fail: String(e).slice(0, 80)}; }
+    if (r) out.push(r); n++; await sleep(350);
+    if (n % 25 === 0) { console.log('retry', n, '/', todo.length + redo.length, JSON.stringify(stats)); fs.writeFileSync('out/swaps.json', JSON.stringify(out.sort((a, b) => a.t - b.t))); }
+  }
+  fs.writeFileSync('out/swaps.json', JSON.stringify(out.sort((a, b) => a.t - b.t)));
+  console.log('retry done', out.filter(x => x.fail).length, 'still failed', JSON.stringify(stats));
+}
 if (phase === 'all' || phase === 'swaps') {
   let before = null, sigs = [];
   while (true) {
@@ -76,20 +107,20 @@ async function gt(path) {
   }
   return {err: 429};
 }
-if (phase === 'all' || phase === 'candles') {
+if (phase === 'all' || phase === 'candles' || phase === 'retry') {
   const swaps = JSON.parse(fs.readFileSync('out/swaps.json'));
   // token events: a non-quote mint whose balance changed while SOL or a quote moved the other way
   const byMint = {};
   for (const s of swaps) for (const [m, q] of Object.entries(s.d || {})) { if (QUOTES[m]) continue; (byMint[m] ||= []).push({t: s.t, q}); }
   const coins = {};
-  const mints = Object.keys(byMint).filter(m => byMint[m].some(e => e.q > 0));
+  const mints = Object.keys(byMint);
   console.log('mints', mints.length);
   for (const m of mints) {
     const tok = await gt('/networks/solana/tokens/' + m);
     const pools = await gt('/networks/solana/tokens/' + m + '/pools?page=1');
     coins[m] = {token: tok?.data?.attributes || tok, pools: (pools?.data || []).map(p => ({id: p.attributes.address, name: p.attributes.name, dex: p.relationships?.dex?.data?.id, created: p.attributes.pool_created_at, liq: p.attributes.reserve_in_usd, fdv: p.attributes.fdv_usd, mc: p.attributes.market_cap_usd, price: p.attributes.base_token_price_usd, base: p.relationships?.base_token?.data?.id}))};
     // candles: for each buy cluster, 1000 one-minute candles ending 6h after the buy (covers ~10.7h before)
-    const buys = byMint[m].filter(e => e.q > 0).map(e => e.t).sort();
+    const buys = byMint[m].map(e => e.t).sort();
     const anchors = []; for (const t of buys) if (!anchors.length || t - anchors[anchors.length - 1] > 3 * 3600) anchors.push(t);
     coins[m].candles = [];
     const poolList = coins[m].pools.slice(0, 4);
