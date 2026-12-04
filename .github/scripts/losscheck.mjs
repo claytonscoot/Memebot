@@ -1,18 +1,19 @@
 // Read-only: for today's losing trades, price path after the sell (GeckoTerminal 5-min candles).
 const S = 'https://memebot-live-bots.onrender.com/state/', GT = 'https://api.geckoterminal.com/api/v2/networks/solana';
-const j = async u => { const r = await fetch(u, {headers: {accept: 'application/json'}}); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); };
+const j = async u => { for (let k = 0; k < 6; k++) { const r = await fetch(u, {headers: {accept: 'application/json'}}); if (r.ok) return r.json(); if (r.status !== 429) throw new Error(u + ' ' + r.status); await new Promise(z => setTimeout(z, 15000)); } throw new Error(u + ' 429 x6'); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const H = await j(S + 'audit-data/history.json');
 const day0 = Date.parse('2026-12-04T06:00:00Z');
 const tr = H.trades.filter(t => t.at >= day0 && t.pnl < 0);
 const out = [];
-const mints = {};
+const mints = {}, cand = {};
 for (const t of tr) {
   try {
     if (!mints[t.file]) { const st = await j(S + t.file); mints[t.file] = st.mint || st.cfg?.contract; }
     const mint = mints[t.file]; await sleep(2200);
-    const pools = await j(`${GT}/tokens/${mint}/pools?page=1`); const pool = pools.data[0].attributes.address; await sleep(2200);
-    const d = await j(`${GT}/pools/${pool}/ohlcv/minute?aggregate=5&limit=400&currency=usd&token=base`); await sleep(2200);
+    if (!cand[mint]) { const pools = await j(`${GT}/tokens/${mint}/pools?page=1`); const pool = pools.data[0].attributes.address; await sleep(4000);
+      cand[mint] = await j(`${GT}/pools/${pool}/ohlcv/minute?aggregate=5&limit=400&currency=usd&token=base`); await sleep(4000); }
+    const d = cand[mint];
     const c = d.data.attributes.ohlcv_list.map(([ts, o, h, l, cl]) => ({t: ts * 1000, h: +h, l: +l, c: +cl})).sort((a, b) => a.t - b.t);
     const exit = t.exit, entry = t.entry, after = c.filter(x => x.t >= t.at), w = ms => after.filter(x => x.t < t.at + ms);
     const hi = a => a.length ? Math.max(...a.map(x => x.h)) : null, lo = a => a.length ? Math.min(...a.map(x => x.l)) : null;
