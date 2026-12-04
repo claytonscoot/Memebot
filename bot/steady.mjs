@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
+import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
@@ -422,8 +423,36 @@ async function setupLive() {
     if (!pt.lastValidBlockHeight && now() - pt.sentAt > 5 * 60e3) return {state: 'expired'};
     return {state: 'unknown', why: 'not found yet, still valid'};
   }
+  // Job 1c (owner, Dec 4): Jupiter limit take-profit. Jupiter builds the deposit and cancel transactions; they are checked
+  // like a swap before signing (our wallet pays, it is the only signer, no plain SOL sent to anyone else, priority fee
+  // capped) and only the server copy holding the trading lock may sign. Needs the free JUP_API_KEY in the Render settings.
+  const ltpSignTx = async (b64, kind) => {
+    const tx = VersionedTransaction.deserialize(Buffer.from(b64, 'base64'));
+    const m = tx.message, keys = m.staticAccountKeys.map(k => k.toBase58());
+    if (keys[0] !== addr) throw new Error('Not signed: the fee payer of the Jupiter ' + kind + ' is not the bot wallet');
+    if (m.header.numRequiredSignatures !== 1) throw new Error('Not signed: the Jupiter ' + kind + ' wants ' + m.header.numRequiredSignatures + ' signers');
+    let cuPrice = 0, cuLimit = 1400000;
+    for (const ix of m.compiledInstructions) {
+      const prog = keys[ix.programIdIndex], d = Buffer.from(ix.data);
+      if (prog === 'ComputeBudget111111111111111111111111111111') { if (d[0] === 3) cuPrice = Number(d.readBigUInt64LE(1)); if (d[0] === 2) cuLimit = d.readUInt32LE(1); }
+      if (prog === '11111111111111111111111111111111' && d.length >= 12 && d.readUInt32LE(0) === 2) {
+        const to = ix.accountKeyIndexes[1] < keys.length ? keys[ix.accountKeyIndexes[1]] : null;
+        const lam = Number(d.readBigUInt64LE(4)); // a small account deposit (rent, at most 0.003 SOL) for the vault is allowed
+        if (to && to !== addr && to !== wsolAta && lam > 3e6) throw new Error('Not signed: the Jupiter ' + kind + ' sends ' + (lam / 1e9).toFixed(4) + ' SOL to an unknown account ' + to.slice(0, 8) + '…');
+      }
+    }
+    if (Math.ceil(cuPrice * cuLimit / 1e6) > 400000) throw new Error('Not signed: the Jupiter ' + kind + ' priority fee is over the cap');
+    const lease = leaseProblem('sell'); if (lease) throw new Error('Not signed: ' + lease);
+    { const f = await fenceProblem('sell'); if (f) throw new Error('Not signed: ' + f); }
+    tx.sign([kp]); S.lastTradeAt = now();
+    return Buffer.from(tx.serialize()).toString('base64');
+  };
+  const edKey = crypto.createPrivateKey({key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(kp.secretKey.slice(0, 32))]), format: 'der', type: 'pkcs8'});
+  const ltp = process.env.JUP_API_KEY ? ltpClient({apiKey: process.env.JUP_API_KEY.trim(), wallet: addr, base: process.env.JUP_TRIGGER_API || undefined, log,
+    signMessage: async u8 => new Uint8Array(crypto.sign(null, Buffer.from(u8), edKey)), signTx: b64 => ltpSignTx(b64, 'limit order')}) : null;
   return {
     addr,
+    ltp,
     resolveTx,
     setSwapLabel(kind, why, price) { swapKind = kind; swapWhy = why; swapUrgent = false; swapTiming = {kind, trigger: now(), decisionPrice: price ?? null, priceSrc: S.priceSrc || null}; },
     async buy(spendUsd, price, info, solPrice, limit) {
@@ -1668,6 +1697,7 @@ function setVolPlan(p, price) {
 }
 function exitReason(p, price, prev, info) {
   const ch = (price / p.entry - 1) * 100;
+  if (p.forceExit && !p.ltp) return [p.forceExit, true]; // Job 1c: the rest of a sale that waited for the limit order's cancel
   // Dec 3 8:55 PM (FLOAT 8:05 PM and PQC 6:24 PM): both profit locks were armed by ONE price spike that the next reading
   // erased (FLOAT jumped +5.5% in one step, peak +7.1% -> lock +3.6% -> sold 3 s later). A jump of more than 4% in a single
   // step now counts for the high only up to the coin's normal per-bar swing (1.5-4%) until the next reading confirms it (if the price stays up, the next step
@@ -1730,7 +1760,7 @@ function exitReason(p, price, prev, info) {
     // even after a partial sale (it used to say "locked in gain").
     if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even (+1.5%)') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
     const tp1 = S.tune?.tp1 ?? p.vp?.tp1 ?? 15;
-    if (!p.half && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3];
+    if (!p.half && !p.ltp && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3]; // Job 1c: skipped while the limit take-profit is open
     return null;
   }
   // Only for trades the bot pyramided into (owner, Dec 3: "case by case", keep each bot's own selling rules): sell a
@@ -1767,7 +1797,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04e'; // 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04f'; // 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -1836,6 +1866,117 @@ function positionRecord(p, finalOut, why, sig) {
   for (const t of S.tuneLog || []) if (!t.outcome && t.at < p.at) t.outcome = {pnl: r.pnl, closedAt: r.closedAt, why, kept: r.captured};
   decide('position_closed', r);
   return r;
+}
+// ---------- Job 1c (owner, Dec 4): $10 Jupiter limit take-profit, live only ----------
+// After each live buy of $10 or more: a Jupiter limit sell of $10.30 worth of the coins (the whole position if that is
+// smaller) at entry +15%. The rest keeps the normal exit plan; the third-off at +tp1 is skipped while the order is open
+// (the order IS the first take-profit). Before any full exit the order is cancelled (coins back to the wallet), then the
+// usual market sell runs. If the cancel can't get through, the coins in the wallet are sold now and the cancel is
+// retried every 30 s; the rest is sold as soon as it is back. Fills are booked from Jupiter's order record.
+let ltpBusy = null;
+const LTP_WHY = 'Limit take-profit filled at +15%';
+const ltpLeft = L => BigInt(L.raw) - BigInt(L.usedRaw || '0');
+async function ltpPlace(p, info) {
+  if (!live?.ltp || p.ltp || p.ltpTried || S.pos !== p) return;
+  p.ltpTried = true;
+  let bal = null; try { bal = await live.tokBal(true); } catch (e) {}
+  const dec = bal?.dec ?? info?.decimals ?? cfg.decimals;
+  if (dec == null) { log('Limit take-profit not placed (coin decimals unknown): normal exit plan.'); return; }
+  let qtyRaw = BigInt(Math.floor(p.qty * 10 ** dec)); if (bal?.raw > 0n && bal.raw < qtyRaw) qtyRaw = bal.raw;
+  const plan = ltpPlan({cost: p.cost, entry: p.entry, qtyRaw, dec});
+  if (!plan) { decide('ltp_skip', {cost: p.cost, why: 'buy under $10'}); return; }
+  p.ltp = {v: LTP_VERSION, state: 'placing', raw: plan.raw.toString(), dec, trigger: plan.trigger, whole: plan.whole, usdAtEntry: plan.usdAtEntry, at: now(), usedRaw: '0', outRaw: '0'};
+  save();
+  try {
+    const r = await live.ltp.place({mint: MINT, raw: plan.raw, triggerUsd: plan.trigger});
+    Object.assign(p.ltp, {id: r.id, sig: r.sig, state: 'open'});
+    log('Limit take-profit placed on Jupiter: ' + (plan.whole ? 'the whole position' : usd(plan.usdAtEntry) + ' of ' + usd(p.cost)) + ' sells at ' + plan.trigger.toPrecision(4) + ' (+15%). The rest keeps the normal exit plan.');
+    decide('ltp_placed', {id: r.id, sig: r.sig, raw: p.ltp.raw, trigger: plan.trigger, whole: plan.whole, usd: plan.usdAtEntry, v: LTP_VERSION});
+  } catch (e) {
+    const msg = String(e.message).slice(0, 160);
+    if (e.sent) { p.ltp.state = 'unknown'; p.ltp.err = msg; log('Limit take-profit: Jupiter answered with an error after the order was sent (' + msg + '). Checking whether it exists before anything else.'); }
+    else { p.ltpFail = msg; p.ltp = null; log('Limit take-profit not placed (' + msg + '): the normal exit plan (third off at +tp1, trailing) applies.'); }
+    decide('ltp_failed', {err: msg, sent: !!e.sent, v: LTP_VERSION});
+  }
+  save();
+}
+// Book whatever the order sold since the last look. Returns true if that closed the whole position.
+function ltpBook(p, L, r, px, sig) {
+  const du = r.usedRaw - BigInt(L.usedRaw || '0'), dout = r.outRaw - BigInt(L.outRaw || '0');
+  if (du <= 0n) return false;
+  L.usedRaw = r.usedRaw.toString(); L.outRaw = r.outRaw.toString();
+  const soldQty = Number(du) / 10 ** L.dec, out = Number(dout) / 1e9 * (px.sol || 0);
+  const full = L.whole && r.filled || soldQty >= p.qty * 0.999;
+  decide('ltp_fill', {id: L.id, soldQty, out, full, state: r.state, v: LTP_VERSION});
+  const closed = bookSale(p, out, soldQty, LTP_WHY + (r.filled ? '' : ' (part filled)'), sig || null, px, full) === true;
+  return closed;
+}
+// Wait (up to ~15 s) until the cancelled order's coins show in the wallet again.
+async function ltpWaitBack(before, want) {
+  for (let i = 0; i < 8; i++) {
+    await new Promise(res => setTimeout(res, i ? 2000 : 1500));
+    let t = null; try { t = await live.tokBal(true); } catch (e) {}
+    if (t && t.raw >= before + want * 999n / 1000n) return true;
+  }
+  return false;
+}
+// After an unclear placement (error after sending, or a restart mid-way): does the order exist? 'open' | 'none' | 'unknown'
+async function ltpResolve(p) {
+  const L = p.ltp; let o = null;
+  try { o = L.id ? await live.ltp.find(MINT, L.id) : (await live.ltp.active(MINT)).find(x => String(x.initialInputAmount) === L.raw) || null; } catch (e) { return 'unknown'; }
+  if (o) { L.id = o.id; L.state = ltpRead(o).state || 'open'; log('Limit take-profit found on Jupiter (' + L.state + '): kept.'); save(); return 'open'; }
+  let t = null; try { t = await live.tokBal(true); } catch (e) { return 'unknown'; }
+  if (t && t.raw >= BigInt(Math.floor(p.qty * 10 ** L.dec * 0.99))) { log('Limit take-profit: no order on Jupiter and all the coins are in the wallet, so it was never placed. Normal exit plan.'); p.ltpFail = 'not placed'; p.ltp = null; save(); return 'none'; }
+  return 'unknown';
+}
+// Cancel the order and get the coins back. 'closed' = a fill closed the position, 'back' = order gone and coins in the
+// wallet (or nothing was left in it), 'stuck' = the cancel didn't go through.
+async function ltpRelease(p, px, tries = 3) {
+  const L = p.ltp; if (!L) return 'back';
+  if (!L.id || L.state === 'unknown') { const k = await ltpResolve(p); if (k === 'none') return 'back'; if (k === 'unknown') return 'stuck'; }
+  let o = null; try { o = await live.ltp.find(MINT, L.id); } catch (e) {}
+  if (o) { const r = ltpRead(o); if (ltpBook(p, L, r, px)) return 'closed'; if (r.filled || r.left === 0n) { p.ltpDone = {...L, state: r.state}; p.ltp = null; return 'back'; } }
+  const left = ltpLeft(L);
+  let before = 0n; try { before = (await live.tokBal(true)).raw; } catch (e) {}
+  for (let i = 0; i < tries; i++) {
+    try {
+      const c = await live.ltp.cancel(L.id);
+      log('Limit take-profit cancelled (' + (c.sig ? c.sig.slice(0, 8) + '…' : 'no signature') + '): coins going back to the wallet.');
+      decide('ltp_cancel', {id: L.id, sig: c.sig, v: LTP_VERSION});
+      const back = await ltpWaitBack(before, left);
+      // a fill can race the cancel: read the order once more and book anything it sold
+      try { const o2 = await live.ltp.find(MINT, L.id); if (o2 && ltpBook(p, L, ltpRead(o2), px)) return 'closed'; } catch (e) {}
+      if (!back) log('Limit take-profit: coins not visible in the wallet yet after the cancel; the sell reads the real balance.');
+      p.ltpDone = {...L, state: 'cancelled', cancelSig: c.sig}; p.ltp = null; save();
+      return 'back';
+    } catch (e) {
+      L.err = String(e.message).slice(0, 160);
+      try { const o2 = await live.ltp.find(MINT, L.id); if (o2) { const r = ltpRead(o2); if (ltpBook(p, L, r, px)) return 'closed'; if (r.filled || (!r.open && r.left === 0n)) { p.ltpDone = {...L, state: r.state}; p.ltp = null; return 'back'; } } } catch (e2) {}
+      if (i + 1 < tries) await new Promise(res => setTimeout(res, 1000));
+    }
+  }
+  decide('ltp_cancel_failed', {id: L.id, err: L.err, v: LTP_VERSION});
+  return 'stuck';
+}
+// Every 45 s while an order is open (30 s while a cancel is owed): book fills, clean up expired orders, retry a cancel.
+async function ltpTick(p, px) {
+  const L = p.ltp; if (!L || !live?.ltp || ltpBusy) return;
+  if (L.state === 'placing') L.state = 'unknown'; // a restart during placement
+  if (now() - (L.checkAt || 0) < (L.stuck ? 30e3 : 45e3)) return;
+  L.checkAt = now();
+  if (L.state === 'unknown' && !L.stuck) { if (await ltpResolve(p) === 'unknown' && now() - L.at > 10 * 60e3 && !L.alerted) { L.alerted = true; S.alert = cfg.coinName + ': could not confirm whether the Jupiter limit take-profit exists (' + (L.err || '?') + '). Still checking.'; log('ALERT: ' + S.alert); } return; }
+  if (L.stuck) {
+    const g = await ltpRelease(p, px, 1);
+    if (g === 'stuck') { if (L.stuck) S.waiting = 'Sell owed (' + (p.forceExit || 'exit') + '): the coins in the Jupiter limit order could not be cancelled yet. Retrying every 30 s'; return; }
+    if (g === 'back' && L.stuck) log('Limit take-profit cancelled on retry: selling the rest now (' + p.forceExit + ').');
+    return;
+  }
+  let o = null; try { o = await live.ltp.find(MINT, L.id); } catch (e) { L.err = String(e.message).slice(0, 160); return; }
+  if (!o) return;
+  const r = ltpRead(o); L.state = r.state;
+  if (ltpBook(p, L, r, px)) return;
+  if (r.filled || (!r.open && r.left === 0n)) { log('Limit take-profit done: ' + usd(Number(BigInt(L.outRaw)) / 1e9 * (px.sol || 0)) + ' received. The rest rides the normal exit plan.'); p.ltpDone = {...L}; p.ltp = null; save(); return; }
+  if (r.needsWithdraw) { log('Limit take-profit ended without filling (' + r.state + '): getting the coins back.'); await ltpRelease(p, px, 1); }
 }
 // Book a sale from its transaction: partial or full (review B: the real amount sold, not the planned fraction).
 function bookSale(p, out, soldQty, why, sig, px, full) {
@@ -1940,6 +2081,8 @@ async function step() {
       if (live && now() - (p.unresolved.checkAt || 0) > 10 * 60e3) { p.unresolved.checkAt = now(); let t = null; try { t = await live.tokBal(true); } catch (e) { try { t = await live.jupBal(); } catch (e2) {} } if (t && t.raw > 0n) { log('Coins are back in view (' + t.ui + '): normal management resumes.'); p.qty = t.ui; p.unresolved = null; S.alert = null; } }
       if (p.unresolved) return;
     }
+    if (process.env.MOCK_LIVE && p.testPlace && !p.ltpTried) { await ltpPlace(p, info); } // tests only: run the placement right after a booked buy
+    if (live && p.ltp) { await ltpTick(p, px); if (S.pos !== p) return; if (p.ltp?.stuck) return; }
     const ex = exitReason(p, px.coin, prev, info);
     if (!ex && S.exitPending) { log('The sell reason cleared (' + S.exitPending.why + '), so the failed-sell retries stop.'); S.exitPending = null; }
     // Dec 3 review fix: failed sells cost a network fee each time (388 failures cost about $5.15). After 3 quick tries,
@@ -1964,6 +2107,24 @@ async function step() {
     if (ex) {
       try {
         const frac = ex[2] || 1;
+        if (live && (p.ltp || ltpBusy) && frac >= 1) { // Job 1c: cancel the limit order first, then the usual market sell
+          if (ltpBusy) await ltpBusy;
+          const g = p.ltp ? await ltpRelease(p, px) : 'back';
+          if (g === 'closed' || S.pos !== p) return;
+          if (g === 'stuck') {
+            p.ltp.stuck = true; p.forceExit = ex[0]; p.ltp.checkAt = now();
+            const inOrder = Number(ltpLeft(p.ltp)) / 10 ** p.ltp.dec, free = p.qty - inOrder;
+            S.alert = cfg.coinName + ': ' + ex[0] + ', but the Jupiter limit order could not be cancelled (' + (p.ltp.err || '?') + '). ' + (free > p.qty * 0.01 ? 'Selling the coins in the wallet now; ' : '') + 'retrying the cancel every 30 s.';
+            log('ALERT: ' + S.alert);
+            if (free > p.qty * 0.01) {
+              live.setSwapLabel?.('sell', ex[0], px.coin);
+              const r = await T.sell({...p, qty: free}, px.coin, info, true, px.sol, 1);
+              S.pendingTx = null; decide('sell', {why: ex[0] + ' (wallet part, limit order stuck)', frac: free / p.qty, out: r.out, sig: r.sig});
+              bookSale(p, r.out, r.soldQty ?? free, ex[0] + ' (coins outside the limit order)', r.sig, px, false);
+            }
+            save(); return;
+          }
+        }
         live?.setSwapLabel?.('sell', ex[0], px.coin);
         S.exitTiming = {limited: 0}; PRIO.postMessage({type: 'exit', id: STATE_FILE, until: now() + 45e3}); exitsNow.set(STATE_FILE, now() + 45e3);
         let r; try { r = await T.sell(p, px.coin, info, !!ex[1], px.sol, frac); } finally { PRIO.postMessage({type: 'exitDone', id: STATE_FILE}); exitsNow.delete(STATE_FILE); }
@@ -2108,6 +2269,7 @@ async function step() {
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
     if (S.strongBuy) { log('HIGH-CONFIDENCE BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' (' + (S.buyPlan || '') + ')' + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
+    if (live?.ltp && r.cost >= 10) { const P0 = S.pos; ltpBusy = ltpPlace(P0, info).catch(e => log('Limit take-profit error: ' + e.message)).finally(() => { ltpBusy = null; }); } // Job 1c
   } catch (e) { log((e.pending || e.unconfirmed ? 'Buy sent, outcome being checked: ' : 'Buy skipped: ') + e.message); }
 }
 
