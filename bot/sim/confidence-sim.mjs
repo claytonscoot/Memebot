@@ -64,6 +64,22 @@ function score(x, extKey = 'h4', steep = false) {
   return {score: clamp(Math.round(p), 0, 100), parts};
 }
 
+// ---- Confidence V3 (research only; ChatGPT 6:20 PM design). Fixed illustrative weights, NOT tuned on this data. ----
+// Expected net opportunity 25 · entry price quality 20 · volatility/stop fit 20 · trend or recovery 15 · relative strength 10 · participation 10
+function v3(x) {
+  const s = x.hrRange; if (!s || s * 1.5 > 10) return null; // stop fit is a mandatory gate, not points
+  const P = {};
+  P.netOpp = 25 * clamp((2 * s - COST) / 8, 0, 1);                                    // ~4-6 h move (2x hourly swing) minus ~3% costs
+  P.entry = 20 - clamp((x.ext.h4 - 1) * 5, 0, 12) - clamp((x.ch1h / s - 0.3) * 20, 0, 8) + (x.higherLows ? 0 : -3);
+  P.entry = clamp(P.entry, 0, 20);
+  P.vol = s < 3 ? 20 * clamp((s - 1.5) / 1.5, 0, 1) : s <= 6 ? 20 : 20 * clamp((6.67 - s) / 0.67, 0, 1);
+  const mom = x.trend && x.volUp, rec = x.ext.h4 < -3 && x.turning;
+  P.structure = mom || (rec && x.higherLows) ? 15 : rec || x.trend ? 7 : 0;
+  P.relStr = x.rel == null ? 5 : clamp(5 + x.rel * 1.5, 0, 10);
+  P.particip = (x.volUp ? 5 : 0) + (x.turning ? 5 : 0);
+  const score = Math.round(Object.values(P).reduce((a, b) => a + b, 0));
+  return {score, parts: Object.fromEntries(Object.entries(P).map(([k, v]) => [k, Math.round(v * 10) / 10])), type: mom ? 'momentum' : rec ? 'recovery' : 'other'};
+}
 const riskFits = x => x.hrRange && x.hrRange * 1.5 <= 10;
 const N6 = (x, k) => x.trend && x.volUp && x.notPumped && x.up1h && riskFits(x) && x.hrRange >= 3 && x.ch1h < 0.6 * x.hrRange && x.ext[k] < 4;
 const V = {
@@ -79,6 +95,9 @@ const V = {
 for (const t of [60, 65, 70, 75, 80, 85, 90, 95]) V[`C graduated proxy score >= ${t} (risk fit hard)`] = x => riskFits(x) && x.sc >= t;
 V['F graduated >= 75 AND (momentum OR recovery) setup'] = x => riskFits(x) && x.sc >= 75 && ((x.trend && x.volUp) || (x.ext.h4 < -3 && x.turning));
 for (const t of [60, 65, 70, 75, 80, 85]) V[`G steep graduated proxy >= ${t} (risk fit hard)`] = x => riskFits(x) && x.sg >= t;
+for (const t of [60, 70, 75, 80, 85]) V[`V3 research score >= ${t}`] = x => x.s3 >= t;
+V['V3 >= 70, momentum type only'] = x => x.s3 >= 70 && x.t3 === 'momentum';
+V['V3 >= 70, recovery type only'] = x => x.s3 >= 70 && x.t3 === 'recovery';
 V['C + hard 3% minimum, score >= 70'] = x => riskFits(x) && x.hrRange >= 3 && x.sc >= 70;
 V['R random (baseline)'] = x => x.rnd < 1 / 60;
 
@@ -87,7 +106,7 @@ function entries(coin, rule) {
   for (let i = 300; i < b.length - 13; i++) {
     if (b[i][0] - last < 12 * 3.6e6) { rand(); continue; }
     if (b[i + 1][0] - b[i][0] > 30 * 60e3) { rand(); continue; }
-    const x = look(b, i); const sc = score(x); x.sc = sc?.score ?? -1; x.parts = sc?.parts; const g = score(x, 'h4', true); x.sg = g?.score ?? -1; x.gparts = g?.parts; x.rnd = rand();
+    const x = look(b, i); const sc = score(x); x.sc = sc?.score ?? -1; x.parts = sc?.parts; const g = score(x, 'h4', true); x.sg = g?.score ?? -1; x.gparts = g?.parts; const v = v3(x); x.s3 = v?.score ?? -1; x.p3 = v?.parts; x.t3 = v?.type; x.rnd = rand();
     if (rule(x)) { out.push({i, x}); last = b[i][0]; }
   }
   return out;
@@ -105,11 +124,15 @@ for (const [name, rule] of Object.entries(V)) {
     per[sn] = stats(rs);
     if (sn !== 'typical') continue;
     per.ci90PerTrade = ci(rs);
-    const [h1, h2] = half(rs); per.firstHalf = stats(h1).net; per.secondHalf = stats(h2).net;
+    { const d = rs.filter(r => !r.open).map(r => r.pnl).sort((a, b) => b - a), m = a => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(3) : null;
+      per.perTradeExTop1 = m(d.slice(1)); per.perTradeExTop3 = m(d.slice(3)); per.medianPerTrade = d.length ? +d[d.length >> 1].toFixed(3) : null;
+      setSeed(777); const bs = []; for (let k = 0; k < 4000 && d.length > 4; k++) { let t = 0; for (let j = 0; j < d.length; j++) t += d[Math.floor(rand() * d.length)]; bs.push(t / d.length); } bs.sort((a, b) => a - b);
+      per.bootstrap90PerTrade = bs.length ? [+bs[Math.floor(bs.length * 0.05)].toFixed(3), +bs[Math.floor(bs.length * 0.95)].toFixed(3)] : null; }
+    const [h1, h2] = half(rs); per.firstHalf = stats(h1).net; per.secondHalf = stats(h2).net; per.devPerTrade = stats(h1).expectancy; per.validationPerTrade = stats(h2).expectancy;
     per.memeOnly = stats(rs.filter(r => !NON_MEME.test(r.coin)));
     per.byMarket = {}; for (const [k, f] of [['market down (median coin < -1%/h)', r => r.x.mkt1h != null && r.x.mkt1h < -1], ['market flat', r => r.x.mkt1h != null && Math.abs(r.x.mkt1h) <= 1], ['market up (> +1%/h)', r => r.x.mkt1h > 1]]) { const g = rs.filter(f); if (g.length) per.byMarket[k] = stats(g); }
     for (const r of rs) rows.push({variant: name, coin: r.coin, at: new Date(r.at).toISOString(), open: r.open, why: r.why, pnl: r.pnl, mfe: r.mfe, mae: r.mae, holdMin: r.holdMin,
-      swing: r.x.hrRange, ch1h: r.x.ch1h, ext3h: r.x.ext.h3, ext4h: r.x.ext.h4, rel: r.x.rel, score: r.x.sc, steepScore: r.x.sg, parts: JSON.stringify(r.x.parts || {})});
+      swing: r.x.hrRange, ch1h: r.x.ch1h, ext3h: r.x.ext.h3, ext4h: r.x.ext.h4, rel: r.x.rel, score: r.x.sc, steepScore: r.x.sg, v3: r.x.s3, v3type: r.x.t3, v3parts: JSON.stringify(r.x.p3 || {}), parts: JSON.stringify(r.x.parts || {})});
   }
   res.variants[name] = per;
 }
@@ -124,6 +147,6 @@ const keys = Object.keys(rows[0] || {});
 fs.writeFileSync(OUT + '/confidence-sim-positions.csv', keys.join(',') + '\n' + rows.map(r => keys.map(k => typeof r[k] === 'number' ? +r[k].toFixed(4) : JSON.stringify(r[k] ?? '')).join(',')).join('\n'));
 for (const [n, p] of Object.entries(res.variants)) {
   const t = p.typical;
-  console.log(n.slice(0, 58).padEnd(58), 'n', String(t.complete).padStart(3), '| fav', String(p.favorable.net).padStart(7), '| typ', String(t.net).padStart(7), `(${t.expectancy}/tr, 90% ${JSON.stringify(p.ci90PerTrade)})`, '| str', String(p.stressed.net).padStart(7), '| win', t.winRate, 'PF', t.profitFactor, 'DD', t.maxDrawdown, '| halves', p.firstHalf, p.secondHalf);
+  console.log(n.slice(0, 58).padEnd(58), 'n', String(t.complete).padStart(3), '| fav', String(p.favorable.net).padStart(7), '| typ', String(t.net).padStart(7), `(${t.expectancy}/tr, 90% ${JSON.stringify(p.ci90PerTrade)})`, '| str', String(p.stressed.net).padStart(7), '| win', t.winRate, 'PF', t.profitFactor, 'DD', t.maxDrawdown, '| halves', p.firstHalf, p.secondHalf, '| exTop1', p.perTradeExTop1, 'med', p.medianPerTrade, 'boot', JSON.stringify(p.bootstrap90PerTrade), 'dev/val', p.devPerTrade, p.validationPerTrade);
 }
 console.log(res.avgWindowAgreement);

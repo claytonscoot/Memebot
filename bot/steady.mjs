@@ -879,8 +879,10 @@ function confidence(price, info) {
   n = Math.max(0, n);
   // Owner (Dec 3 6:13 PM CT, "Yes to all"): the +20 for a clean rug check should not count as opportunity (rug safety is
   // already a hard gate). SHADOW first: scoreNoRug is recorded beside the funded score; it goes live after ~20 buys compared.
-  const noRug = Math.max(0, n - (red ? 0 : 20));
-  return {score: n, scoreNoRug: noRug, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
+  // ChatGPT (6:20 PM): don't just subtract 20 and keep 70. Normalize the opportunity points (max 80 once rug points are
+  // gone) back to 0-100. Today's funded bar (70 incl. 20 rug points = 50 of 80 opportunity points) equals 62.5 normalized.
+  const noRug = Math.max(0, n - (red ? 0 : 20)), noRugNorm = Math.round(noRug / 80 * 100);
+  return {score: n, scoreNoRug: noRugNorm, scoreNoRugRaw: noRug, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
 }
 // Owner (Dec 3, 1:24 PM CT): the "break-even" stop sits 1.5% above the buy price (was 0.5%), so a break-even exit
 // covers the swap fees and slippage instead of losing them (5 such exits lost $2.48 before this).
