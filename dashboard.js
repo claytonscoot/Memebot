@@ -106,9 +106,31 @@ async function load() {
   if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
   // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
   if ($('strip')) { const L = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.c2?.score ?? -1) - (a.S.c2?.score ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
-  // Rejected-buy results (record only): of the skipped buys that settled, how many were missed winners vs good skips, by reason
-  if ($('rejects')) { const by = {}; for (const b of live) for (const r of b.S.rejects || []) if (r.done) { const o = by[r.cat] ||= {n: 0, win: 0, skip: 0, flat: 0}; o.n++; r.result === 'missed winner' ? o.win++ : r.result === 'good skip' ? o.skip++ : o.flat++; }
-    const rows = Object.entries(by).sort((a, b) => b[1].n - a[1].n); $('rejects').innerHTML = rows.length ? '<b>Skipped buys, checked afterwards</b> (record only):<br>' + rows.map(([c, o]) => `${esc(c)}: ${o.n} settled · <span class="up">${o.win} would have hit +10% first</span> · <span class="dn">${o.skip} fell 5% first</span> · ${o.flat} flat`).join('<br>') : 'Skipped buys: tracking started, first results within a few hours.'; }
+  // Rejected-buy results (record only). ChatGPT dashboard review (Dec 3 6 PM): compact summary first, full table folded,
+  // full rule names, the two rug labels merged, and an estimated NET expectancy (winner +10%, loser -5%, else the 6-h move,
+  // minus ~3% round-trip costs) instead of only win/loss counts.
+  if ($('rejects')) {
+    const label = r => { const w = String(r.why || r.cat || '');
+      if (/^Rug check/i.test(w)) return 'Rug check (failed, or 2-min pause after a red flag)';
+      // old hard rules that are now weighted (owner, Dec 3): keep them, but say they are history
+      if (/Needs up on the hour/.test(w)) return 'Hourly trend not up (OLD hard rule, weighted since 5:38 PM)';
+      if (/^Daily trend down/.test(w)) return 'Daily trend down (OLD hard rule, weighted since 1:55 PM)';
+      if (/^Market is down.*Waiting/.test(w)) return 'Market down (OLD hard rule, weighted since 2:21 PM)';
+      return w.replace(/\s*\(.*?\)/g, '').replace(/[-+]?\d[\d.,]*%/g, 'X%').replace(/\$[\d.,]+[KM]?/g, '$X').replace(/\. (Bounce rule|Needs|Waiting).*$/, '').replace(/:.*$/, '').replace(/\s+/g, ' ').trim().slice(0, 90) || r.cat; };
+    const by = {}; let pending = 0;
+    for (const b of live) for (const r of b.S.rejects || []) { if (!r.done) { pending++; continue; }
+      const k = label(r), o = by[k] ||= {n: 0, win: 0, skip: 0, sum: 0, coins: new Set(), last: 0};
+      o.n++; o.coins.add(b.name); o.last = Math.max(o.last, r.at);
+      const mv = r.result === 'missed winner' ? 10 : r.result === 'good skip' ? -5 : Math.max(-5, Math.min(10, r.endPct ?? 0));
+      o.sum += mv; r.result === 'missed winner' ? o.win++ : r.result === 'good skip' && o.skip++; }
+    const rows = Object.entries(by).map(([k, o]) => ({k, ...o, gross: o.sum / o.n, net: o.sum / o.n - 3})).sort((a, b) => b.n - a.n);
+    const N = rows.reduce((a, r) => a + r.n, 0), W = rows.reduce((a, r) => a + r.win, 0), Sk = rows.reduce((a, r) => a + r.skip, 0);
+    const netAll = N ? rows.reduce((a, r) => a + r.sum, 0) / N - 3 : null, big = rows.filter(r => r.n >= 8 && r.coins.size >= 3), safety = /^(Rug|Liquidity|Coin age|Mint)/;
+    const best = [...big].sort((a, b) => a.net - b.net)[0], worst = big.filter(r => !safety.test(r.k)).sort((a, b) => b.net - a.net)[0]; // safety rules are mandatory, never "questionable"
+    const pc = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 90 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+    if ($('rejSum')) $('rejSum').innerHTML = N ? `${N} settled, ${pending} pending · ${Sk} fell 5% first, ${W} hit +10% first · skipped buys average <b class="${netAll > 0 ? 'up' : 'dn'}">${pc(netAll)}</b> after costs` + (best ? `<br>Saving the most: ${esc(best.k)} (${pc(best.net)})` : '') + (worst && worst !== best ? `<br>Most questionable: ${esc(worst.k)} (${pc(worst.net)})` : '') : 'Tracking started, first results within a few hours.';
+    $('rejects').innerHTML = rows.map(r => `<tr><td>${esc(r.k)}</td><td>${r.n}</td><td>${r.coins.size}</td><td>${Math.round(r.win / r.n * 100)}%</td><td>${pc(r.gross)}</td><td class="${r.net > 0 ? 'up' : 'dn'}">${pc(r.net)}</td><td>${ago(r.last)}</td></tr>`).join('');
+  }
   { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
   $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
   const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
