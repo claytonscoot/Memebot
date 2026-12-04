@@ -505,7 +505,7 @@ function startBot(c) {
   const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, CANDLE_FEED: `http://127.0.0.1:${PORT}/candles`, FILL_FEED: `http://127.0.0.1:${PORT}/fill`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
     LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
-  const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96}});
+  const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 10}}); // MB-50: each thread reserved ~55 MB of heap but used ~22 MB (memory.json 9:38 PM); a 10 MB young generation (V8 default can grow to ~48 MB) keeps that reserve small
   proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
   proc.stderr.on('data', d => say(`[${c.id}] ERR ${String(d).trim().slice(0, 300)}`));
   proc.on('error', e => say(`[${c.id}] ERR ${String(e?.message || e).slice(0, 300)}`));
