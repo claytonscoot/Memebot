@@ -6,6 +6,8 @@ const OUT = process.argv[2] || 'candles.json', GT = 'https://api.geckoterminal.c
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function j(url) { for (let i = 0; i < 5; i++) { const r = await fetch(url, {headers: {accept: 'application/json'}}); if (r.status === 429) { await sleep(15000 * (i + 1)); continue; } if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); } throw new Error('rate limited'); }
 const coins = new Map();
+// MINTS_FILE (research, Dec 4): coins that must be fetched first (funded trades and shadow entries), before the usual list
+if (process.env.MINTS_FILE) { try { for (const c of JSON.parse(fs.readFileSync(process.env.MINTS_FILE, 'utf8'))) coins.set(c.mint, {mint: c.mint, symbol: c.symbol, pool: null, src: 'research'}); } catch (e) { console.log('MINTS_FILE', e.message); } }
 for (const f of fs.readdirSync('bot').filter(f => f.endsWith('-config.json'))) { try { const c = JSON.parse(fs.readFileSync('bot/' + f, 'utf8')); if (c.contract) coins.set(c.contract, {mint: c.contract, symbol: c.coinName, pool: c.pool || null, src: 'bot'}); } catch (e) {} }
 try { for (const c of JSON.parse(fs.readFileSync('bot/bounce-coins.json', 'utf8'))) coins.set(c.mint, {mint: c.mint, symbol: c.symbol, pool: c.pool || null, src: 'bounce'}); } catch (e) {}
 try { const s = await j('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + Date.now());
