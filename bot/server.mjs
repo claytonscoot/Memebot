@@ -12,7 +12,9 @@ import {createClient} from 'redis';
 import {Worker, BroadcastChannel} from 'node:worker_threads';
 import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
 import * as RES from './resource.mjs';
+import {fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
+import * as POOLX from './pool.mjs';
 import {discoveryScore, rotate, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -84,9 +86,14 @@ function coinList() {
     }
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
-  const bd = branchDir('bounce-data');
+  const bd = branchDir('bounce-data'); if (started) poolLoad(); // after the memory-store restore
   for (const f of fs.readdirSync(bd).filter(f => f.endsWith('-config.json'))) {
     const key = f.replace('-config.json', '');
+    if (POOL.parked[key]) { // parked in the shared pool: no thread, unless it somehow holds a trade or has a transaction open
+      let st = {}; try { st = JSON.parse(fs.readFileSync(`${bd}/${key}.json`, 'utf8')); } catch (e) {}
+      if (!st.pos && !st.pendingTx && !st.exitPending && st.waiting !== 'Buying') continue;
+      delete POOL.parked[key]; say(`[pool] ${key}: unparked because it holds a trade or has a transaction open`);
+    }
     out.push({id: 'bounce-' + key, cfg: `${bd}/${f}`, branch: 'bounce-data', file: `${key}.json`});
   }
   // One purchase path per coin (bot/funnel.mjs onePerMint): a contract named by two configs runs ONE bot.
@@ -94,15 +101,21 @@ function coinList() {
   const seen = new Map(); for (const x of out) if (x.mint) seen.set(x.mint, (seen.get(x.mint) || 0) + 1);
   if ([...seen.values()].some(n => n > 1)) {
     for (const x of out) if (seen.get(x.mint) > 1) { try { x.holding = !!JSON.parse(fs.readFileSync(`${branchDir(x.branch)}/${x.file}`, 'utf8')).pos; } catch (e) {} }
-    const r = onePerMint(out); OWN.dropped = r.dropped; OWN.conflicts = r.conflicts;
+    const r = onePerMint(out); OWN.dropped = r.dropped; OWN.conflicts = r.conflicts; setOwners(r.keep, r.conflicts);
     if (r.dropped.length && now() - (OWN.saidAt || 0) > 30 * 60e3) { OWN.saidAt = now(); say(`[owner] one bot per coin: not running ${r.dropped.join(', ')} (another bot already trades that contract)`); }
     if (r.conflicts.length) say(`[owner] WARNING two bots hold the same coin: ${JSON.stringify(r.conflicts)}`);
     return r.keep;
   }
-  OWN.dropped = []; OWN.conflicts = [];
+  OWN.dropped = []; OWN.conflicts = []; setOwners(out, []);
   return out;
 }
 const OWN = {dropped: [], conflicts: []};
+// Ownership fencing (ChatGPT 11:09 PM #17-18): one bot id may trade each contract. When two bots hold the same coin, the
+// first in onePerMint order is the ONE seller (it sells the real wallet balance, which covers both records); the other's
+// sends are refused and the conflict is reported. Checked by the bot right before signing (/own) and before a buy reserves cash.
+const OWNERS = new Map(); // mint -> bot id
+function setOwners(list, conflicts) { OWNERS.clear(); for (const x of list) if (x.mint && !OWNERS.has(x.mint)) OWNERS.set(x.mint, x.id); for (const c of conflicts) OWNERS.set(c.mint, c.ids[0]); }
+const fenceCheck = (id, gen, mint) => fenceCheckX(bots, OWNERS, id, gen, mint);
 
 // ---- bounce watch list (owner, Dec 2: "more tickers"). bot/bounce-coins.json holds rug-checked coins. The server watches
 // all of them cheaply (price + chart lines) and only runs a full bot for the ones sitting near a support line, because
@@ -112,6 +125,22 @@ const watch = {}; // mint -> {lines, at, pool, farSince}
 const NEVER_MINTS = new Set(['3L2oWkSGAiA7pG52cHw1aFfuGSxoiHRRfuSsEr1Vpump']); // known copycat: never traded
 let SCR = null; // latest screener list (read every 5 min in marketHistory)
 const FUNNEL = {at: 0, scores: {}, events: [], qualified: 0, scored: 0};
+// Rotation history that survives restarts (ChatGPT 11:09 PM #24): audit-data/rotation-history.json (kept in KV), last 24 h,
+// at most 400 events: promotions, demotions, pool park/wake and recall probes, with the reason and memory level.
+const histFile = () => `${branchDir('audit-data')}/rotation-history.json`;
+let rotHistLoaded = false;
+const rotHistLoad = () => { if (rotHistLoaded || !started) return; rotHistLoaded = true; try { FUNNEL.events = (JSON.parse(fs.readFileSync(histFile(), 'utf8')).events || []).concat(FUNNEL.events); } catch (e) {} };
+function rotEvent(ev) {
+  rotHistLoad();
+  FUNNEL.events.unshift({at: now(), level: MEM.level, mib: Math.round(rssMiB()), ...ev});
+  FUNNEL.events = FUNNEL.events.filter(e => now() - e.at < 864e5).slice(0, 400);
+  try { fs.writeFileSync(histFile(), JSON.stringify({v: 1, events: FUNNEL.events})); } catch (e) {}
+}
+// Shared idle-watch pool (bot/pool.mjs): parked rotating bots keep their config and state file but run no thread.
+const POOL = {loaded: false, parked: {}, probes: [], wakes: [], lastProbeAt: 0, wokeAt: {}, lowSince: {}};
+const poolFile = () => `${branchDir('bounce-data')}/pool.json`;
+function poolLoad() { if (POOL.loaded) return; POOL.loaded = true; try { Object.assign(POOL, JSON.parse(fs.readFileSync(poolFile(), 'utf8')), {loaded: true}); } catch (e) {} }
+function poolSave() { try { const {loaded, ...rest} = POOL; fs.writeFileSync(poolFile(), JSON.stringify(rest)); } catch (e) {} }
 let watchLoaded = false;
 
 async function bounceWatch() {
@@ -186,7 +215,7 @@ async function bounceWatch() {
   // one in, memory-neutral); net additions wait. At level 2+ nothing new starts.
   if (MEM.level === 1 && dec.promote.length) { const out = dec.demote.length; if (dec.promote.length > out) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory level 1: ${dec.promote.length - out} extra promotion(s) held; swaps still allowed`); } dec.promote = dec.promote.slice(0, out); } }
   if (MEM.level >= 2 && dec.promote.length) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory load level ${MEM.level}: ${dec.promote.length} promotion(s) held back`); } dec.promote = []; dec.demote = dec.demote.filter(d => !/^swapped/.test(d.why)); }
-  const logEv = (kind, sym, why) => { FUNNEL.events.unshift({at: now(), kind, coin: sym, why}); FUNNEL.events.length = Math.min(FUNNEL.events.length, 60); };
+  const logEv = (kind, sym, why, extra = {}) => rotEvent({kind, coin: sym, why, ...extra});
   for (const {bot, why} of dec.demote) {
     try { fs.unlinkSync(`${dir}/${bot.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + bot.f).catch(() => {}); delete cache['bounce-data/' + bot.f];
     changed = true; logEv('demoted', bot.name, why); say(`[funnel] ${bot.name} demoted: ${why} (its learning is kept)`);
@@ -202,6 +231,35 @@ async function bounceWatch() {
       minLiquidity: 50000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
     changed = true; logEv('promoted', c.symbol, c.why); say(`[funnel] ${c.symbol} promoted to the hunt list: ${c.why}`);
   }
+  // ---- Shared idle-watch pool (pool-v1): park rotating bots that are clearly nowhere near a buy; wake them on any setup sign.
+  try {
+    poolLoad(); const t = now(), demotedKeys = new Set(dec.demote.map(d => d.bot.key));
+    for (const k of Object.keys(POOL.parked)) if (demotedKeys.has(k) || !fs.existsSync(`${dir}/${k}-config.json`)) delete POOL.parked[k];
+    const sigOf = (mint, sym) => { const sc = FUNNEL.scores[mint] || scoreOf(mint, sym); return {score: sc.stale ? null : sc.score, supportPts: sc.parts?.find(p => p.k === 'support')?.pts ?? 0, ch1h: sc.ch1h ?? null, ch24h: sc.ch24h ?? null}; };
+    const ph = [];
+    for (const a of active.slice(0, MAX_BOUNCE)) {
+      if (!fs.existsSync(`${dir}/${a.f}`) || POOL.parked[a.key] || demotedKeys.has(a.key)) continue;
+      let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
+      const fresh = st.updated && t - st.updated < 3 * 60e3, conf = fresh ? st.confidence ?? null : null;
+      POOL.lowSince[a.key] = conf != null && conf < POOLX.P.parkConf ? (POOL.lowSince[a.key] || t) : 0;
+      for (const pr of POOL.probes) if (pr.key === a.key && !pr.done && fresh && st.updated > pr.at) pr.maxConf = Math.max(pr.maxConf ?? 0, conf ?? 0);
+      for (const w of POOL.wakes) if (w.key === a.key && t - w.at < 30 * 60e3 && fresh && st.updated > w.at) w.maxConf = Math.max(w.maxConf ?? 0, conf ?? 0);
+      ph.push({key: a.key, holding: !!st.pos, buying: st.waiting === 'Buying', pending: !!st.pendingTx || !!st.exitPending, conf, lowSince: POOL.lowSince[a.key],
+        startedAt: Math.max(POOL.wokeAt[a.key] || 0, a.cfg._startedAt || 0) || null, probeUntil: POOL.probes.find(p => p.key === a.key && !p.done)?.until || 0, sig: sigOf(a.cfg.contract, a.cfg.coinName)});
+    }
+    for (const pr of POOL.probes) if (!pr.done && t > pr.until) { pr.done = true; logEv('probe done', pr.symbol, `recall probe: best buy confidence ${pr.maxConf ?? 'none'}${(pr.maxConf ?? 0) >= 70 ? ' (MISSED by the wake rules)' : ''}`, {score: 'buy confidence v1'}); }
+    for (const k of Object.keys(POOL.parked)) { const p = POOL.parked[k]; p.sig = sigOf(p.mint, p.symbol); }
+    const free = MEM.level === 0 ? Infinity : MEM.level === 1 ? Math.max(0, (MEM.idleCap ?? 0) - runningIdle()) : 0;
+    const pd = POOLX.decide({hunt: ph, parked: POOL.parked, t, level: MEM.level, lastProbeAt: POOL.lastProbeAt, freeSlots: free});
+    for (const x of pd.park) { const a = active.find(y => y.key === x.key); if (!a) continue;
+      POOL.parked[x.key] = {since: t, mint: a.cfg.contract, symbol: a.cfg.coinName, why: x.why, sig: sigOf(a.cfg.contract, a.cfg.coinName)};
+      changed = true; logEv('parked', a.cfg.coinName, x.why + '; thread stopped, still watched by the shared pool, learning kept', {worker: 'terminated', score: 'buy confidence v1'}); }
+    for (const x of pd.wake) { const p = POOL.parked[x.key]; if (!p) continue; delete POOL.parked[x.key]; POOL.wokeAt[x.key] = t; POOL.lowSince[x.key] = 0;
+      if (x.probe) { POOL.lastProbeAt = t; POOL.probes.push({key: x.key, symbol: p.symbol, at: t, until: t + POOLX.P.probeRunMin * 60e3}); POOL.probes = POOL.probes.filter(q => t - q.at < 7 * 864e5).slice(-200); }
+      else { POOL.wakes.push({key: x.key, symbol: p.symbol, at: t, why: x.why}); POOL.wakes = POOL.wakes.filter(q => t - q.at < 7 * 864e5).slice(-300); }
+      changed = true; logEv(x.probe ? 'probe' : 'woke', p.symbol, x.why + '; thread started with its saved state (learning restored)', {worker: 'created', score: 'discovery v1'}); }
+    poolSave();
+  } catch (e) { say('[pool] ' + String(e.message).slice(0, 160)); }
   try { fs.writeFileSync(memFile, JSON.stringify(Object.fromEntries(Object.entries(fmem).filter(([, v]) => now() - (v.demotedAt || 0) < 864e5 || v.okChecks || v.lowSince)))); } catch (e) {}
   const near = cands; FUNNEL.at = now(); FUNNEL.qualified = list.length; FUNNEL.scored = cands.length;
   fs.writeFileSync(`${dir}/active.json`, JSON.stringify(fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => { const c = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); return {key: f.replace('-config.json', ''), mint: c.contract, symbol: c.coinName}; })));
@@ -213,7 +271,7 @@ let bounceSaidAt = 0;
 // color band, the ranked broader watchlist (discovery score, which is not buy confidence), promotions/demotions with
 // reasons, and repeat-trading stats per coin. Written once a minute; read-only.
 function funnelSnap() {
-  if (!started) return;
+  if (!started) return; rotHistLoad();
   const t = now(), tiers = SCR?.tiers || {}, hunt = [];
   for (const b of bots.values()) {
     let cfg = {}, st = {}; try { cfg = JSON.parse(b.cfgText); } catch (e) {} try { st = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); } catch (e) {}
@@ -236,7 +294,9 @@ function funnelSnap() {
   const out = {at: t, v: FUNNEL_VERSION, params: FUNNEL_P,
     levels: {broad: tiers.broad ?? null, liquidityOk: tiers.liquidityOk ?? null, screened: tiers.listed ?? null, qualified: FUNNEL.qualified, detailed: Object.values(FUNNEL.scores).filter(s => !s.stale).length,
       hunt: hunt.filter(h => !h.holding).length, funded: hunt.filter(h => h.holding).length, rotatingSlots: MAX_BOUNCE, screenerAt: SCR?.updated || null},
-    noneAttractive: attractive === 0, attractive, hunt, watchlist, events: FUNNEL.events.slice(0, 30), repeat: rs,
+    noneAttractive: attractive === 0, attractive, hunt, watchlist, events: FUNNEL.events.slice(0, 40), repeat: rs,
+    pool: {v: POOLX.POOL_VERSION, params: POOLX.P, parked: Object.values(POOL.parked).map(p => ({coin: p.symbol, mint: p.mint, since: p.since, why: p.why, discovery: p.sig?.score ?? null, ch1h: p.sig?.ch1h ?? null})),
+      recall: POOLX.recall(POOL.probes), probes: POOL.probes.slice(-10), wakes24h: POOL.wakes.filter(w => t - w.at < 864e5).length, wakesReached70: POOL.wakes.filter(w => t - w.at < 864e5 && (w.maxConf ?? 0) >= 70).length, threadsRunning: runningIdle()},
     note: 'Ticker colors use the real buy confidence (needs 70+ to buy). Discovery score only ranks coins without a bot; it never buys.'};
   try { fs.writeFileSync(`${branchDir('audit-data')}/funnel.json`, JSON.stringify(out)); } catch (e) {}
 }
@@ -520,15 +580,16 @@ function startBot(c) {
   const dir = branchDir(c.branch);
   // Each bot runs as a thread inside this one process (separate processes ran out of memory on the $7 plan).
   // The wallet key was already unlocked once at startup; bots get the unlocked key, not the slow passphrase step.
+  const gen = `${c.id}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`; // ownership generation (fencing)
   const env = {...process.env, CONFIG_FILE: c.cfg, STATE_ROOT: `${ROOT}/.data`, RUN_SECONDS: '0', TICK_MS, PRICE_FEED: `http://127.0.0.1:${PORT}/prices`, JUP_QUEUE: `http://127.0.0.1:${PORT}/jupq`, CANDLE_FEED: `http://127.0.0.1:${PORT}/candles`, FILL_FEED: `http://127.0.0.1:${PORT}/fill`, INFO_FEED: `http://127.0.0.1:${PORT}/info`, WALLET_FEED: `http://127.0.0.1:${PORT}/wallet-feed`, GH_TOKEN: '', KV_URL: '',
-    LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME};
+    LEASE_FILE: kv ? LEASE_FILE : '', OWNER_TOKEN: ME, FENCE_URL: `http://127.0.0.1:${PORT}/own`, FENCE_GEN: gen, FENCE_ID: c.id};
   if (unlockedKey) env.BOT_PRIVATE_KEY = unlockedKey;
   const proc = new Worker(`${ROOT}/bot/steady.mjs`, {argv: [`${dir}/${c.file}`], env, stdout: true, stderr: true, resourceLimits: {maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 10}}); // MB-50: each thread reserved ~55 MB of heap but used ~22 MB (memory.json 9:38 PM); a 10 MB young generation (V8 default can grow to ~48 MB) keeps that reserve small
   proc.stdout.on('data', d => String(d).trim().split('\n').forEach(l => say(`[${c.id}] ${l}`)));
   proc.stderr.on('data', d => say(`[${c.id}] ERR ${String(d).trim().slice(0, 300)}`));
   proc.on('error', e => say(`[${c.id}] ERR ${String(e?.message || e).slice(0, 300)}`));
   proc.on('exit', code => { say(`[${c.id}] stopped (${code})`); const b = bots.get(c.id); if (b && b.proc === proc) b.proc = null; });
-  bots.set(c.id, {proc, cfgText, c});
+  bots.set(c.id, {proc, cfgText, c, gen});
   say(`[${c.id}] started`);
 }
 function stopBot(id) { const b = bots.get(id); if (b?.proc) { const pr = b.proc; stopping.set(id, Promise.race([pr.terminate().catch(() => {}), new Promise(r => setTimeout(r, 10e3))]).then(() => stopping.delete(id))); } bots.delete(id); }
@@ -569,9 +630,13 @@ function pumpStart() {
 //   not a cooldown). Sells, stops and open-trade monitoring are never shed. The level is sent to every bot thread.
 const holdingOf = b => { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); return !!o.pos || o.waiting === 'Buying'; } catch (e) { return true; } };
 setInterval(() => {
-  const v = rssMiB(), t = Date.now(), r = RES.step(MEM, v, t), was = MEM.level;
+  // Container-aware (ChatGPT 11:09 PM #5): the level follows whichever is higher, process RSS or the container's working
+  // set (cgroup), since Render enforces the container limit. Both are recorded.
+  const rv = rssMiB(), C = RES.container(); MEM.container = C;
+  const cw = C?.workingSetMiB ?? 0, v = Math.max(rv, cw), src = cw > rv ? 'container working set' : 'process RSS';
+  const t = Date.now(), r = RES.step(MEM, v, t, src), was = MEM.level;
   Object.assign(MEM, r);
-  if (r.note) { say(`[memory] ${r.note}`); MEM.events.push({at: t, from: was, to: r.level, mib: Math.round(v), note: r.note}); MEM.events = MEM.events.slice(-30); }
+  if (r.note) { say(`[memory] ${r.note}`); MEM.events.push({at: t, from: was, to: r.level, mib: Math.round(v), rssMib: Math.round(rv), containerMib: C ? Math.round(cw) : null, reason: r.reason, note: r.note}); MEM.events = MEM.events.slice(-30); }
   const lv = MEM.level;
   if (lv === 0) MEM.idleCap = null; else MEM.idleCap = Math.min(MEM.idleCap ?? runningIdle(), lv >= 2 ? runningIdle() : Infinity);
   try { PRIO.postMessage({type: 'mem', level: lv, rss: v * 1048576}); } catch (e) {}
@@ -596,13 +661,30 @@ setInterval(async () => {
     per.sort((a, b) => b.totalMb - a.totalMb);
     const cpu = process.cpuUsage(cpuPrev), cpuSec = (cpu.user + cpu.system) / 1e6, dt = (t - cpuAt) / 1e3; cpuPrev = process.cpuUsage(); cpuAt = t;
     const rss = mb(pm.rss); RST.peaks.push({at: t, mib: Math.round(MEM.peak)}); RST.peaks = RST.peaks.filter(p => t - p.at < 864e5); if (RST.peaks.length > 1440) RST.peaks = RST.peaks.slice(-1440);
+    { const up = process.uptime() / 60, mk = RST.marks || (RST.marks = []), st0 = Math.round(t - process.uptime() * 1000); // memory at 1/15/30/60/120/240 min after each restart (ChatGPT #3)
+      for (const m of [1, 15, 30, 60, 120, 240]) if (up >= m && !mk.some(x => Math.abs(x.start - st0) < 120e3 && x.min === m)) mk.push({start: st0, min: m, at: t, rssMib: Math.round(rss), containerMib: MEM.container ? Math.round(MEM.container.workingSetMiB) : null, threadsHeapMib: Math.round(per.reduce((a, x) => a + x.totalMb, 0)), bots: [...bots.values()].filter(b => b.proc).length});
+      RST.marks = mk.filter(x => t - x.at < 7 * 864e5).slice(-120); }
     try { fs.writeFileSync(restartsFile(), JSON.stringify(RST)); } catch (e) {}
-    const holding = [...bots.values()].filter(b => { try { return !!JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')).pos; } catch (e) { return false; } }).length;
+    // Protective execution health (ChatGPT 11:09 PM #40): computed fresh every minute from the holding bots' own state,
+    // so a past failure clears once it recovers. Any reason = PROTECTIVE EXECUTION DEGRADED, with the reason shown.
+    const prot = [], holdIds = [];
+    for (const b of bots.values()) { let st; try { st = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); } catch (e) { continue; } if (!st.pos || st.mode !== 'live') continue;
+      holdIds.push(b.c.id); const nm = st.cfg?.coinName || b.c.id;
+      if (!b.proc) prot.push(`${nm}: its bot is not running`);
+      if (t - (st.updated || 0) > 90e3) prot.push(`${nm}: bot has not checked in for ${Math.round((t - (st.updated || 0)) / 1e3)} s`);
+      if (st.priceAt && t - st.priceAt > 90e3) prot.push(`${nm}: price is ${Math.round((t - st.priceAt) / 1e3)} s old`);
+      if (st.pendingTx && t - (st.pendingTx.sentAt || t) > 120e3) prot.push(`${nm}: waiting on a ${st.pendingTx.kind} whose outcome is unknown (${Math.round((t - st.pendingTx.sentAt) / 60e3)} min)`);
+      if (st.exitPending && (st.exitPending.fails || 0) >= 2) prot.push(`${nm}: protective sell failed ${st.exitPending.fails} times (${String(st.exitPending.why || '').slice(0, 60)})`);
+    }
+    for (const c of OWN.conflicts || []) prot.push(`two bots claim the same coin (${c.ids.join(', ')}): only ${c.ids[0]} may sell`);
+    const effMiB = Math.max(rss, MEM.container?.workingSetMiB ?? 0); if (holdIds.length && RES.LIMIT_MIB - effMiB < 150) prot.push(`container memory critical: ${Math.round(RES.LIMIT_MIB - effMiB)} MiB left`);
+    MEM.protective = prot;
+    const holding = holdIds.length;
     const startedAt = t - process.uptime() * 1000, q = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? {p50: v[Math.floor(v.length / 2)], max: v[v.length - 1]} : null; };
     fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: t, v: RES.RES_VERSION, units: 'MiB (1 MiB = 1,048,576 bytes); rss = whole server process incl. bot threads',
-      rssMb: rss, limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - rss).toFixed(1), pct: +(rss / RES.LIMIT_MIB * 100).toFixed(1),
-      state: RES.stateName({level: MEM.level, rssMiB: rss, recovering: t - startedAt < 10 * 60e3}), level: MEM.level, levelSince: MEM.since, growthMbPerMin: +(MEM.slope || 0).toFixed(1), projected60sMb: +(MEM.projected || rss).toFixed(1),
-      peakMb: +MEM.peak.toFixed(1), peak24hMb: Math.max(MEM.peak, ...RST.peaks.map(p => p.mib)), restarts24h: RST.starts.filter(x => t - x < 864e5).length, restarts7d: RST.starts.length, startedAt,
+      rssMb: rss, container: MEM.container || null, containerNote: MEM.container ? 'cgroup v' + MEM.container.v + '; workingSet = usage minus inactive file cache; levels use the higher of RSS and workingSet' : 'cgroup files not readable: levels use RSS only', limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - Math.max(rss, MEM.container?.workingSetMiB ?? 0)).toFixed(1), pct: +(Math.max(rss, MEM.container?.workingSetMiB ?? 0) / RES.LIMIT_MIB * 100).toFixed(1), protective: MEM.protective, 
+      state: RES.stateName({level: MEM.level, rssMiB: rss, recovering: t - startedAt < 10 * 60e3, protectiveDegraded: prot.length > 0}), level: MEM.level, levelSince: MEM.since, growthMbPerMin: +(MEM.slope || 0).toFixed(1), projected60sMb: +(MEM.projected || rss).toFixed(1),
+      peakMb: +MEM.peak.toFixed(1), peak24hMb: Math.max(MEM.peak, ...RST.peaks.map(p => p.mib)), restarts24h: RST.starts.filter(x => t - x < 864e5).length, afterRestart: (RST.marks || []).slice(-14), restarts7d: RST.starts.length, startedAt,
       limits: RES.L, levelEvents: MEM.events, idlePaused: MEM.paused || 0, idleRunning: runningIdle(), idleCap: MEM.idleCap ?? null, onePerCoin: OWN,
       cpu: {coresUsed: +(cpuSec / dt).toFixed(3), note: 'whole process, all threads; 1.0 = one full core'},
       parent: {heapUsedMb: mb(pm.heapUsed), heapTotalMb: mb(pm.heapTotal), externalMb: mb(pm.external), arrayBuffersMb: mb(pm.arrayBuffers), ...PM.read()},
@@ -847,6 +929,7 @@ function handle(req, res) {
     const c = setPause('you pressed Pause on the dashboard', 'owner');
     res.writeHead(200, hdr); return res.end(JSON.stringify(c));
   }
+  if (u.pathname === '/own') { const why = fenceCheck(u.searchParams.get('id'), u.searchParams.get('gen'), u.searchParams.get('mint')); res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify({ok: !why, why})); }
   if (u.pathname === '/jupq') { // bot threads' Jupiter calls (MB-48 queue)
     const path = u.searchParams.get('path') || '', prio = Math.max(1, Math.min(9, +u.searchParams.get('p') || 8));
     if (!/^\/(swap\/v1\/(quote|swap)|ultra\/v1\/balances\/|tokens\/v2\/|price\/v3)/.test(path)) { res.writeHead(400); return res.end('{}'); }
@@ -931,8 +1014,9 @@ function stateFiles() {
   for (const [k, p] of stateList()) {
     seen.add(k);
     try { const st = fs.statSync(p), c = SF.get(k);
-      if (c && c.m === st.mtimeMs && c.s === st.size) { out[k] = c.v; continue; }
-      const v = JSON.parse(fs.readFileSync(p, 'utf8')); SF.set(k, {m: st.mtimeMs, s: st.size, v}); out[k] = v; } catch (e) {}
+      // inode too: a bot's atomic save (temp file + rename) gives the file a new inode even if time and size match
+      if (c && c.m === st.mtimeMs && c.s === st.size && c.i === st.ino) { out[k] = c.v; continue; }
+      const v = JSON.parse(fs.readFileSync(p, 'utf8')); SF.set(k, {m: st.mtimeMs, s: st.size, i: st.ino, v}); out[k] = v; } catch (e) {}
   }
   for (const k of SF.keys()) if (!seen.has(k)) SF.delete(k);
   return out;
@@ -941,7 +1025,7 @@ async function saveKV() {
   if (!kv || !LIVE || !started) return;
   try {
     await kv.set('mode', 'live');
-    for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size;
+    for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size + ':' + st.ino; // inode: atomic saves (rename) change it
       if (cache[k] === mark) continue; const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
       await kv.set('f:' + k, t); cache[k] = mark; }
   } catch (e) { say('memory save failed: ' + e.message); }
@@ -952,7 +1036,7 @@ async function restoreKV() {
   for (const key of await kv.keys('f:*')) {
     const [b, f] = key.slice(2).split('/'), t = await kv.get(key);
     if (!/^[a-z0-9-]+$/.test(b) || !/^[A-Za-z0-9_-]+\.json$/.test(f)) continue;
-    fs.writeFileSync(`${branchDir(b)}/${f}`, t); { const st = fs.statSync(`${branchDir(b)}/${f}`); cache[`${b}/${f}`] = st.mtimeMs + ':' + st.size; } n++;
+    fs.writeFileSync(`${branchDir(b)}/${f}`, t); { const st = fs.statSync(`${branchDir(b)}/${f}`); cache[`${b}/${f}`] = st.mtimeMs + ':' + st.size + ':' + st.ino; } n++;
   }
   say(`Restored ${n} saved files from memory.`);
 }

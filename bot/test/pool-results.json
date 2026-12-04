@@ -1,0 +1,55 @@
+{
+ "at": "2026-12-04T05:15:04.649Z",
+ "results": [
+  {
+   "name": "weak idle bot is parked",
+   "ok": true,
+   "notes": "buy confidence 30 (under 50 for 20 min) and no setup sign"
+  },
+  {
+   "name": "never parks a bot holding, buying or with a transaction open",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "does not park at 50+ confidence or before 10 min low",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "parks sooner (5 min) under memory pressure",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "keeps the thread when there is a setup sign (momentum, not near support)",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "wake signals: score, support, momentum, daily strength",
+   "ok": true,
+   "notes": "breakouts and daily strength wake a coin even far from support"
+  },
+  {
+   "name": "wakes at most 3 per check, best first, and only with free slots",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "recall probe: oldest parked coin is woken every 30 min with no signal",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "a probing bot is not parked again before its probe ends",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "recall counts probes that reached 70+ as misses",
+   "ok": true,
+   "notes": ""
+  }
+ ]
+}

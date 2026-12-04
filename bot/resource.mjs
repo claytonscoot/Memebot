@@ -36,18 +36,20 @@ const levelFor = v => v >= L[3].at ? 3 : v >= L[2].at ? 2 : v >= L[1].at ? 1 : 0
 // One step of the state machine. st = {level, since, belowSince, samples:[{t,v}], peak}. Returns the new state plus a note.
 // Restricting is immediate (actual or projected memory). Resuming is gradual: one level at a time, after `hold` ms below
 // that level's resume point. Growth only ever ESCALATES early; it never delays a resume by itself.
-export function step(st, rssMiB, t) {
+export function step(st, rssMiB, t, src = 'process RSS') {
   const samples = st.samples.concat({t, v: rssMiB}).filter(x => t - x.t <= L.window);
   const slope = growth(samples, t);
   const projected = slope > L.fastMiBPerMin ? rssMiB + slope : rssMiB; // where memory is heading in 60 s
   const want = Math.max(levelFor(rssMiB), levelFor(projected));
   let {level, since, belowSince} = st, note = null;
-  if (want > level) { note = `restrict ${level} -> ${want} at ${rssMiB.toFixed(0)} MiB` + (projected > rssMiB ? ` (climbing ${slope.toFixed(0)} MiB/min, heading for ${projected.toFixed(0)})` : ''); level = want; since = t; belowSince = 0; }
+  let reason = null;
+  if (want > level) { reason = levelFor(rssMiB) >= want ? (src === 'process RSS' ? 'absolute threshold' : 'container pressure') : 'predicted threshold (rapid allocation)';
+    note = `restrict ${level} -> ${want} at ${rssMiB.toFixed(0)} MiB of ${src}: ${reason}` + (projected > rssMiB ? ` (climbing ${slope.toFixed(0)} MiB/min, heading for ${projected.toFixed(0)})` : ''); level = want; since = t; belowSince = 0; }
   else if (level > 0 && rssMiB < L[level].resume && projected < L[level].resume) {
     belowSince = belowSince || t;
-    if (t - belowSince >= L.hold) { note = `resume ${level} -> ${level - 1} at ${rssMiB.toFixed(0)} MiB (below ${L[level].resume} for ${L.hold / 1e3} s)`; level--; since = t; belowSince = 0; }
+    if (t - belowSince >= L.hold) { reason = 'recovery'; note = `resume ${level} -> ${level - 1} at ${rssMiB.toFixed(0)} MiB (below ${L[level].resume} for ${L.hold / 1e3} s)`; level--; since = t; belowSince = 0; }
   } else belowSince = 0;
-  return {level, since, belowSince, samples, peak: Math.max(st.peak || 0, rssMiB), slope, projected, note};
+  return {level, since, belowSince, samples, peak: Math.max(st.peak || 0, rssMiB), slope, projected, note, reason};
 }
 export const fresh = t => ({level: 0, since: t, belowSince: 0, samples: [], peak: 0});
 
@@ -58,4 +60,18 @@ export function stateName({level, rssMiB, recovering, protectiveDegraded}) {
   if (level > 0) return L[level].name;
   if (recovering) return 'RECOVERING';
   return rssMiB >= L.elevated ? 'ELEVATED' : 'NORMAL';
+}
+
+// Container memory (cgroup v2, else v1), read from the kernel files. workingSet = usage minus inactive file cache (what
+// hosting platforms usually count; page cache the kernel can drop is excluded). null where the files are not readable.
+import fs from 'node:fs';
+const rd = f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch (e) { return null; } };
+export function container() {
+  let cur = rd('/sys/fs/cgroup/memory.current'), max = rd('/sys/fs/cgroup/memory.max'), stat = rd('/sys/fs/cgroup/memory.stat'), ev = rd('/sys/fs/cgroup/memory.events'), v = 2;
+  if (cur == null) { cur = rd('/sys/fs/cgroup/memory/memory.usage_in_bytes'); max = rd('/sys/fs/cgroup/memory/memory.limit_in_bytes'); stat = rd('/sys/fs/cgroup/memory/memory.stat'); v = 1; }
+  if (cur == null) return null;
+  const st = {}; for (const l of (stat || '').split('\n')) { const [k, x] = l.split(' '); if (k) st[k] = +x; }
+  const evs = {}; for (const l of (ev || '').split('\n')) { const [k, x] = l.split(' '); if (k) evs[k] = +x; }
+  const inactive = st.inactive_file ?? st.total_inactive_file ?? 0, usage = +cur, lim = max && max !== 'max' && +max < 1e15 ? +max : null;
+  return {v, usageMiB: mib(usage), workingSetMiB: mib(Math.max(0, usage - inactive)), limitMiB: lim ? mib(lim) : null, anonMiB: st.anon != null ? mib(st.anon) : st.total_rss != null ? mib(st.total_rss) : null, fileMiB: st.file != null ? mib(st.file) : st.total_cache != null ? mib(st.total_cache) : null, events: evs};
 }

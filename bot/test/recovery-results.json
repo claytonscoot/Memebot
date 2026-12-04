@@ -1,5 +1,5 @@
 {
- "at": "2026-12-04T04:47:46.958Z",
+ "at": "2026-12-04T05:15:04.611Z",
  "results": [
   {
    "name": "Restart with an open trade: recovered, original cost kept, stop works",
@@ -65,6 +65,21 @@
    "name": "Memory-critical buy is DEFERRED, not queued: nothing sent, then a fresh check buys at the new price",
    "ok": true,
    "notes": "deferred 1x with zero sends and no reservation; after recovery one buy at the NEW price 1.03 (not the old 1.00)"
+  },
+  {
+   "name": "Stale prices after a restart while holding: no sale on old data, stop kept, one sale when a fresh price is under the stop",
+   "ok": true,
+   "notes": "90 s with no price: nothing sent; first fresh price 0.88 (under the 0.9 stop) sold once at 0.88"
+  },
+  {
+   "name": "Price feed goes stale while a raised stop (profit lock) is armed: the lock survives and fires on the fresh price",
+   "ok": true,
+   "notes": "lock 0.97 kept through a 90 s outage, sold once at 0.96"
+  },
+  {
+   "name": "No buy on a stale price: a buy signal with no fresh price sends nothing",
+   "ok": true,
+   "notes": "zero buys while no price is available"
   }
  ]
 }

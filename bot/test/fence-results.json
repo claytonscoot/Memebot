@@ -1,0 +1,45 @@
+{
+ "at": "2026-12-04T05:15:04.707Z",
+ "results": [
+  {
+   "name": "current generation of the owner may trade",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "stale generation (an older copy of the same bot) is refused",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "a bot that is not the coin owner is refused",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "a stopped bot is refused",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "two bots holding the same coin: exactly one seller",
+   "ok": true,
+   "notes": "both keep running (protection kept), only pqc may send; it sells the real wallet balance"
+  },
+  {
+   "name": "bot: allowed when the server says so",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "bot: a SELL is refused when the server clearly says another copy owns it",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "bot: server unreachable: BUY waits (fail closed), SELL goes ahead (fail open, protection first)",
+   "ok": true,
+   "notes": ""
+  }
+ ]
+}

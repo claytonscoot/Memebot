@@ -135,6 +135,25 @@ test('Memory-critical buy is DEFERRED, not queued: nothing sent, then a fresh ch
   return 'deferred ' + S.memDeferrals.n + 'x with zero sends and no reservation; after recovery one buy at the NEW price 1.03 (not the old 1.00)';
 });
 
+test('Stale prices after a restart while holding: no sale on old data, stop kept, one sale when a fresh price is under the stop', () => {
+  const dir = setup('stale1', {st: state(pos(10)), ch: chain({tok: 10}), prices: [null, null, null, null, null, null, 0.88, 0.87]});
+  const {S, C} = run(dir);
+  ok(sells(C).length === 1 && buys(C).length === 0, 'expected exactly one sell, got ' + sells(C).length + ' / buys ' + buys(C).length);
+  ok(Math.abs(sells(C)[0].price - 0.88) < 1e-9, 'sold at ' + sells(C)[0].price + ', not the first fresh price 0.88');
+  return '90 s with no price: nothing sent; first fresh price 0.88 (under the 0.9 stop) sold once at 0.88';
+});
+test('Price feed goes stale while a raised stop (profit lock) is armed: the lock survives and fires on the fresh price', () => {
+  const dir = setup('stale2', {st: state(pos(10, {stopFloor: 0.97, peak: 1.08, last: 1.05})), ch: chain({tok: 10}), prices: [1.05, null, null, null, null, null, null, 0.96, 0.95]});
+  const {S, C} = run(dir);
+  ok(sells(C).length === 1 && Math.abs(sells(C)[0].price - 0.96) < 1e-9, 'expected one sale at 0.96, got ' + JSON.stringify(sells(C).map(x => x.price)));
+  return 'lock 0.97 kept through a 90 s outage, sold once at 0.96';
+});
+test('No buy on a stale price: a buy signal with no fresh price sends nothing', () => {
+  const dir = setup('stale3', {cfg: {buyNowId: 'T2', rugGuard: false, maxBuysPerDay: 4}, st: state(null, {cash: 100}), ch: chain({sol: 1}), prices: [null, null, null, null]});
+  const {C} = run(dir); ok(buys(C).length === 0, 'bought with no price: ' + buys(C).length);
+  return 'zero buys while no price is available';
+});
+
 const pass = results.filter(r => r.ok).length;
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + ' :: ' + r.notes);
 console.log(pass + ' of ' + results.length + ' passed');

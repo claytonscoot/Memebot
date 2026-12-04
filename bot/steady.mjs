@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
+import {fenceProblem as fenceProblemX} from './fence.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
@@ -348,6 +349,7 @@ async function setupLive() {
     const sig = bs58.encode(tx.signatures[0]);
     // Review A2 (Dec 3): only the server copy that holds the trading lock may send. Checked right before every send.
     const lease = leaseProblem(swapKind); if (lease) { const err = new Error('Not sent: ' + lease); err.refused = true; throw err; }
+    { const f = await fenceProblem(swapKind); if (f) { const err = new Error('Not sent: ' + f); err.refused = true; throw err; } } // ownership fencing at the signing boundary
     // Review A3 (Dec 3): remember the transaction BEFORE sending it, so its outcome is tracked by signature even across
     // a restart, and nothing else is sent for this coin until that outcome is known.
     S.pendingTx = {sig, kind: swapKind, why: swapWhy, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: s.lastValidBlockHeight, sentAt: now()};
@@ -454,7 +456,8 @@ async function setupLive() {
     async sell(pos, price, info, urgent, solPrice, frac = 1) {
       // Dec 3: LEAN hit its +50% take profit but the sell failed twice on "too many requests" while reading balances.
       // A busy Solana server must never block a sell: fall back to the amount recorded at the buy.
-      let sol0 = null; try { sol0 = await solBal(); } catch (e) {}
+      // MB-58 (Dec 3 10:05 PM FLOAT stop: 2.1 s from trigger to quote): a SOL balance was read here and never used. Removed:
+      // a protective sell now goes straight to the coin balance and the quote.
       let tok;
       try { tok = await tokBal(pos.qty > 0); }
       catch (e) {
@@ -1706,6 +1709,10 @@ const ADOPT_COST = {
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
 const RULES_VERSION = '2026-12-03m'; // bump when buy/exit rules change, so results can be compared by version
+// Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
+// closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
+// stop when the server clearly says another bot or a newer copy owns the coin.
+const fenceProblem = kind => fenceProblemX(kind, {url: process.env.FENCE_URL, id: process.env.FENCE_ID, gen: process.env.FENCE_GEN, mint: MINT});
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1983,6 +1990,7 @@ async function step() {
   // the $3 minimum, so buys stay single.
   let stage = null;
   if (total >= (cfg.stagedFromUsd ?? 150) && spend * 0.15 >= 3) { stage = {max: spend, next: [0.25, 0.20, 0.15]}; spend = spend * 0.4; }
+  if (live) { const f = await fenceProblem('buy'); if (f) { S.waiting = 'Waiting: ' + f; return; } } // fencing before any cash is reserved
   let rsvNote = '';
   if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
   if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
