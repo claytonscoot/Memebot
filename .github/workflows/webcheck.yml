@@ -12,11 +12,10 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          { echo "== server health"; curl -s -m 20 $S/ | head -c 1500; echo
-            echo "== server state warren"; curl -s -m 20 -D - -H "Origin: $D" "$S/state/warren-data/warren.json" | head -c 600; echo
-            for b in steady job si lean warren stank float; do curl -s -m 20 "$S/state/$b-data/$b.json" | jq -c --arg b $b '{b:$b, mode, ageSec: ((now*1000 - .updated)/1000|floor), pos: (.pos|if . then {cost,entry,adopted} else null end), waiting, blocked, lastErr: .lastError, log: (.log[0:4]|map(.[1]))}'; done
-            echo "== dashboard.js has LIVESRV?"; curl -s -m 20 "$D/dashboard.js?t=$(date +%s)" | grep -c LIVESRV
-            echo "== dashboard.js headers"; curl -s -m 20 -I "$D/dashboard.js" ; } > check.txt 2>&1
+          { echo "== history.json"; curl -s -m 30 "$S/audit-data/history.json" -o h.json; ls -l h.json; jq -c '{at, n, posN: (.positions|length), tradesN: (.trades|length)}' h.json
+            echo "== newest 12 trades"; jq -c '.trades[0:12][] | {coin, at: (.at/1000|strftime("%H:%M")), pnl, why}' h.json
+            echo "== newest 12 positions"; jq -c '.positions[0:12][] | {coin, at: (.closedAt/1000|strftime("%H:%M")), pnl, why}' h.json
+            echo "== raw head"; head -c 300 h.json; echo; } > check.txt 2>&1
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/check.txt . && git add check.txt
