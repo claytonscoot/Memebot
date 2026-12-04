@@ -18,6 +18,7 @@ jobs:
           for f in price-sources jupiter-queue candle-feed wallet history breaker helius equity control funnel; do curl -s -m 20 "$S/state/audit-data/$f.json" > out/$f.json; done
           for i in 1 2 3 4; do curl -s -m 30 "$S/state-all" > out/state-all.json; grep -q switching out/state-all.json || break; sleep 40; done
           curl -s -m 20 "$S/" > out/health.json
+          curl -s -m 20 "$S/state/bounce-data/pool.json" > out/pool.json
           ls -la out > out/ls.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/* . && git add .
