@@ -1,29 +1,27 @@
 // Momentum mode tests (mom-v1). Run: node bot/test/mom-tests.mjs. Pure signal (bot/xs.mjs) + the real engine's exits.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {momSignal} from '../xs.mjs';
-import {ltpPlan} from '../ltp.mjs';
+import {momBreakout, momStopNow} from '../xs.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), BOT = path.join(HERE, '..', 'steady.mjs');
 const results = []; const test = (name, fn) => { try { results.push({name, ok: true, notes: fn()}); } catch (e) { results.push({name, ok: false, notes: e.message}); } };
 const ok = (c, m) => { if (!c) throw new Error(m); };
-const base = {price: 0.93, top: 1, lowSinceTop: 0.9, prev2m: 0.92, swing: 20, up6: 60, ch1h: 5, ch24h: 80, buy5m: 10, sell5m: 5};
-test('Runner pulled back 10% (target 10% = half of a 20% swing), turned up: BUY', () => { const r = momSignal(base); ok(r.ok, r.why); ok(Math.abs(r.stop - 0.873) < 1e-9, 'stop ' + r.stop); return r.why + ', stop ' + r.stopPct.toFixed(1) + '%'; });
-test('Not a runner (10% over the 6-hour low): no', () => { ok(!momSignal({...base, up6: 10}).ok, 'bought'); return 'blocked'; });
-test('Down on the hour or the day: no', () => { ok(!momSignal({...base, ch1h: -1}).ok && !momSignal({...base, ch24h: -5}).ok, 'bought'); return 'blocked'; });
-test('Pullback too small (3% on a 20% swing): waits', () => { const r = momSignal({...base, lowSinceTop: 0.97, price: 0.99}); ok(!r.ok && /waiting for a 10.0% pullback/.test(r.why), r.why); return r.why; });
-test('Collapse (35% off the high): no', () => { const r = momSignal({...base, lowSinceTop: 0.65, price: 0.67}); ok(!r.ok && /too deep/.test(r.why), r.why); return r.why; });
-test('Still falling (not 1.5% off the low): waits', () => { const r = momSignal({...base, price: 0.905}); ok(!r.ok && /turn up/.test(r.why), r.why); return r.why; });
-test('More sellers than buyers: no', () => { ok(!momSignal({...base, buy5m: 3, sell5m: 9}).ok, 'bought'); return 'blocked'; });
-test('Calm coin (swing 4%): pullback target is the 4% minimum', () => { const r = momSignal({...base, swing: 4, lowSinceTop: 0.955, price: 0.975, prev2m: 0.96}); ok(r.ok && r.pb === 4, r.why); return r.why; });
-test('Stop is never past -18% and at least 4% under entry', () => {
-  const deep = momSignal({...base, swing: 60, lowSinceTop: 0.72, price: 0.75, prev2m: 0.74}); ok(deep.ok && deep.stopPct <= 18 && Math.abs(deep.stop - 0.72 * 0.97) < 1e-9, 'deep ' + deep.stopPct);
-  const shallow = momSignal({...base, swing: 8, lowSinceTop: 0.955, price: 0.99, prev2m: 0.97}); ok(shallow.ok && shallow.stopPct >= 4 - 1e-9, 'shallow ' + shallow.stopPct); return 'deep ' + deep.stopPct.toFixed(1) + '%, shallow ' + shallow.stopPct.toFixed(1) + '%'; });
-test('Limit take-profit for a $20 momentum buy: whole position at +50%', () => { const p = ltpPlan({cost: 20, entry: 1, qtyRaw: 20_000_000n, dec: 6, tpPct: 50, wholeAlways: true}); ok(p.whole && p.raw === 20_000_000n && p.trigger === 1.5, JSON.stringify({w: p.whole, t: p.trigger})); return 'whole, at 1.5'; });
-
+const base = {price: 1.05, hiPrev1h: 1, low15: 0.95, up6: 60, ch1h: 5, ch24h: 80, buy5m: 300, sell5m: 200, buy1h: 1200, sell1h: 1200};
+test('Runner breaks its 1-hour high on 2.5x volume with more buying: BUY', () => { const r = momBreakout(base); ok(r.ok, r.why); ok(Math.abs(r.stop - 0.9215) < 1e-9, 'stop ' + r.stop); return r.why + ', stop -' + r.stopPct.toFixed(1) + '%'; });
+test('Not a runner (10% over the 6-hour low): no', () => { ok(!momBreakout({...base, up6: 10}).ok, 'bought'); return 'blocked'; });
+test('Down on the hour or the day: no', () => { ok(!momBreakout({...base, ch1h: -1}).ok && !momBreakout({...base, ch24h: -5}).ok, 'bought'); return 'blocked'; });
+test('Under the 1-hour high: waits', () => { const r = momBreakout({...base, price: 0.98}); ok(!r.ok && /waiting for a break/.test(r.why), r.why); return r.why; });
+test('Breakout on normal volume: no', () => { const r = momBreakout({...base, buy5m: 120, sell5m: 80}); ok(!r.ok && /volume surge/.test(r.why), r.why); return r.why; });
+test('More selling than buying: no', () => { ok(!momBreakout({...base, buy5m: 200, sell5m: 300}).ok, 'bought'); return 'blocked'; });
+test('Stop never past -18% and at least 4% under entry', () => {
+  const deep = momBreakout({...base, low15: 0.7}); ok(deep.ok && Math.abs(deep.stopPct - 18) < 1e-9, 'deep ' + deep.stopPct);
+  const tight = momBreakout({...base, low15: 1.04}); ok(tight.ok && Math.abs(tight.stopPct - 4) < 1e-9, 'tight ' + tight.stopPct); return 'deep -18%, tight -4%'; });
+test('Trailing stop: start, break-even at +10%, 20% under the peak from +20%, never down', () => {
+  const s0 = momStopNow({entry: 1, stop: 0.9, peak: 1.05}), s1 = momStopNow({entry: 1, stop: 0.9, peak: 1.12}), s2 = momStopNow({entry: 1, stop: 0.9, peak: 1.2}), s3 = momStopNow({entry: 1, stop: 0.9, peak: 3});
+  ok(s0 === 0.9 && s1 === 1.015 && Math.abs(s2 - 1.015) < 1e-9 && Math.abs(s3 - 2.4) < 1e-9, [s0, s1, s2, s3].join()); return '0.9, 1.015, 1.015, 2.4 (peak 3x)'; });
 const T0 = Date.parse('2026-12-03T12:00:00Z');
 const baseCfg = {coinName: 'TST', contract: 'TestMint1111111111111111111111111111111111', pool: '', budget: 25, buySize: 10, dipFromHighPct: 15, takeProfitPct: 20, stopLossPct: 20, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, maxSlippagePct: 2, maxPriceImpactPct: 3, dailyLossLimit: 25, totalLossLimit: 25, maxBuysPerDay: 0, minLiquidity: 40000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''};
 const pos = (extra = {}) => ({cost: 20, qty: 20, entry: 1, peak: 1, low: 1, last: 1, at: T0 - 60e3, sig: 'BuySig', capIn: 20, outSoFar: 0, parts: [], addLog: [], adds: 0, rulesVersion: 'test', stopFloor: 0.88,
-  mom: {v: 'mom-v1', stop: 0.88, tp: 1.5}, ctx: {conf: 30, rules: 'test', mom: true}, thesis: {cls: 'intraday', entryConf: 30, tf: {scalp: 60, intraday: 60, day: 60, swing: 60}, stopDistancePct: 12}, ...extra});
+  mom: {v: 'mom-v2', stop: 0.88}, ctx: {conf: 30, rules: 'test', mom: true}, thesis: {cls: 'intraday', entryConf: 30, tf: {scalp: 60, intraday: 60, day: 60, swing: 60}, stopDistancePct: 12}, ...extra});
 const state = p => ({mode: 'live', coin: 'TST', mint: baseCfg.contract, cash: 100, pos: p, closed: [], positions: [], hist: [], curve: [], day: {key: '2026-12-03', pnl: 0, buys: 0}, totalPnl: 0, fees: 0, slip: 0, lastLossAt: 0, log: [], started: T0, runs: 0, tick: 0, adoptAt: T0 + 864e5 * 30, readyNext: T0 + 864e5 * 30});
 function run(name, st, prices) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbmom-' + name + '-'));
@@ -36,9 +34,13 @@ function run(name, st, prices) {
   return {S: JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), C: JSON.parse(fs.readFileSync(path.join(dir, 'chain.json'), 'utf8'))};
 }
 const sells = C => C.sends.filter(s => s.kind === 'sell');
-test('Engine: momentum trade rides a dip to -10% and a +40% run (no lock, no thirds), sells all at +50%', () => {
-  const {S, C} = run('tp', state(pos()), [1, 0.95, 0.9, 0.95, 1.1, 1.25, 1.4, 1.3, 1.45, 1.5, 1.4]);
-  const s = sells(C); ok(s.length === 1 && s[0].price === 1.5 && Math.abs(s[0].qty - 20) < 1e-6, 'sells ' + JSON.stringify(s)); ok(/Momentum take-profit/.test(S.closed[0]?.why), S.closed[0]?.why); return 'one sale of all 20 at 1.5';
+test('Engine: momentum trade has no cap: rides to 3x, sells on the 20% trail from the peak', () => {
+  const {S, C} = run('trail', state(pos()), [1, 0.95, 1.05, 1.15, 1.3, 1.5, 1.8, 2.1, 2.4, 2.7, 3, 3, 2.8, 2.6, 2.39, 2.2]);
+  const s = sells(C); ok(s.length === 1 && s[0].price === 2.39 && Math.abs(s[0].qty - 20) < 1e-6, 'sells ' + JSON.stringify(s)); ok(/trailing stop/.test(S.closed[0]?.why), S.closed[0]?.why); return 'one sale of all 20 at 2.39 (peak 3)';
+});
+test('Engine: up 12% then back: sells at break-even, not a loss', () => {
+  const {S, C} = run('be', state(pos()), [1, 1.05, 1.12, 1.12, 1.08, 1.03, 1.01]);
+  const s = sells(C); ok(s.length === 1 && s[0].price === 1.01, 'sells ' + JSON.stringify(s)); ok(/break-even/.test(S.closed[0]?.why), S.closed[0]?.why); return 'sold at 1.01 (floor 1.015)';
 });
 test('Engine: momentum stop under the pullback low', () => {
   const {S, C} = run('stop', state(pos()), [1, 0.95, 0.9, 0.89, 0.87, 0.85]);

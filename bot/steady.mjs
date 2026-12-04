@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, MOM_VERSION, MOM_TP_PCT} from './xs.mjs';
+import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
@@ -1401,26 +1401,25 @@ function ppShadow(price, info, off) {
 function ppSettle(price) { for (const r of S.pp2Log || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
   if (!r.first && price >= r.price * 1.10) r.first = 'up10'; else if (!r.first && price <= r.price * 0.95) r.first = 'down5';
   if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; decide('pp2_result', r); } } } // Dec 4: copied to the decision log (S.pp2Log keeps 72 h)
-// ---------- Momentum mode (mom-v1, owner Dec 4 ~1:03 PM CT). See momSignal() in bot/xs.mjs for the exact rule. ----------
+// ---------- Momentum mode (mom-v2, owner Dec 4 1:10 PM CT: trailing stop, no cap). Exact rule: momBreakout() + momStopNow() in bot/xs.mjs. ----------
 // MOM_FUNDED: real-money momentum buys. Off until the owner OKs the exact rule; the paper record below runs either way.
 const MOM_FUNDED = false;
 function momCheck(price, info) {
-  const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3); if (h.length < 10 || now() - h[0][0] < 30 * 60e3) return {ok: false, why: 'collecting 30+ min of prices'};
-  let ti = 0; h.forEach((x, i) => { if (x[1] >= h[ti][1]) ti = i; });
-  const top = h[ti][1], lowSinceTop = Math.min(...h.slice(ti).map(x => x[1]), price);
-  const p2 = S.hist.filter(([t]) => t <= now() - 2 * 60e3), prev2m = p2.length ? p2[p2.length - 1][1] : null;
-  return momSignal({price, top, lowSinceTop, prev2m, swing: hourSwing()?.pct, up6: low6h(price).pct, ch1h: info?.ch1h, ch24h: info?.ch24h, buy5m: info?.buy5m, sell5m: info?.sell5m});
+  const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3 && t <= now() - 30e3); if (h.length < 10 || now() - h[0][0] < 45 * 60e3) return {ok: false, why: 'collecting 45+ min of prices'};
+  const l15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3).map(x => x[1]);
+  return momBreakout({price, hiPrev1h: Math.max(...h.map(x => x[1])), low15: Math.min(...l15, price), up6: low6h(price).pct, ch1h: info?.ch1h, ch24h: info?.ch24h, buy5m: info?.buy5m, sell5m: info?.sell5m, buy1h: info?.buy1h, sell1h: info?.sell1h});
 }
-// Paper record of every momentum signal (one per 30 min per coin), settled at the stop, at +50%, or after 24 h.
+// Paper record of every momentum signal (one per 30 min per coin), settled by the same trailing stop as the real trade (or after 48 h).
 function momShadow(price, M) {
   const L = S.momLog ||= [], last = L[L.length - 1]; if (last && now() - last.at < 30 * 60e3) return;
-  const r = {at: now(), v: MOM_VERSION, price, stop: M.stop, tp: price * (1 + MOM_TP_PCT / 100), why: M.why, funded: MOM_FUNDED && !!live, max: price, min: price};
+  const r = {at: now(), v: MOM_VERSION, price, stop: M.stop, why: M.why, funded: MOM_FUNDED && !!live, max: price, min: price};
   L.push(r); S.momLog = L.filter(x => !x.done || now() - x.at < 72 * 3.6e6).slice(-40); decide('mom_signal', r);
 }
 function momSettle(price) {
-  for (const r of S.momLog || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
-    const how = price <= r.stop ? 'stop' : price >= r.tp ? 'tp' : now() - r.at > 24 * 3.6e6 ? '24h' : null;
-    if (how) { r.done = true; r.how = how; r.endPct = Math.round(((how === 'stop' ? r.stop : how === 'tp' ? r.tp : price) / r.price - 1) * 1000) / 10; r.netPct = Math.round((r.endPct - 2.7) * 10) / 10; decide('mom_result', r); } }
+  for (const r of S.momLog || []) { if (r.done) continue;
+    const st = momStopNow({entry: r.price, stop: r.stop, peak: r.max}); r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
+    const how = price <= st ? (st > r.stop ? 'trail' : 'stop') : now() - r.at > 48 * 3.6e6 ? '48h' : null;
+    if (how) { r.done = true; r.how = how; r.endPct = Math.round(((how === '48h' ? price : st) / r.price - 1) * 1000) / 10; r.netPct = Math.round((r.endPct - 2.7) * 10) / 10; decide('mom_result', r); } }
 }
 function canBuyRules(price, info) {
   if (S.pos) return 'Already holding';
@@ -1741,9 +1740,11 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
   if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
-  if (p.mom) { // momentum trade: its own stop under the pullback low and one take-profit at +50% (no lock, no trailing, no thirds)
-    if (price <= p.stopFloor) return ['Momentum stop (under the pullback low, ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%)', true];
-    if (!p.ltp && price >= p.mom.tp) return ['Momentum take-profit at +' + MOM_TP_PCT + '%', false];
+  if (p.mom) { // momentum trade (mom-v2): starting stop, break-even once +10%, then a 20% trailing stop once +20%. No cap, no thirds, no adds.
+    if (prev) p.mom.peak = Math.max(p.mom.peak || p.entry, Math.min(price, prev)); // a high counts once two price readings in a row reach it (one bad print can't raise the stop)
+    const st = momStopNow({entry: p.entry, stop: p.mom.stop, peak: p.mom.peak || p.entry});
+    if (st > p.stopFloor) p.stopFloor = st;
+    if (price <= p.stopFloor) return [p.stopFloor >= p.entry * (1 + MOM_TRAIL_AT / 100) * (1 - MOM_TRAIL_PCT / 100) && p.mom.peak >= p.entry * (1 + MOM_TRAIL_AT / 100) ? 'Momentum trailing stop (' + MOM_TRAIL_PCT + '% under the peak of +' + ((p.mom.peak / p.entry - 1) * 100).toFixed(0) + '%)' : p.stopFloor >= p.entry ? 'Momentum break-even stop' : 'Momentum stop (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%)', true];
     return null;
   }
   // Owner (Dec 3, 1:32 PM CT, C): sell early when the trade's reason is gone. The trade's own timeframe score has to
@@ -1836,7 +1837,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04h'; // 04h (Dec 4, owner: "enact this now", "dont cap it to 10"): momentum buys (mom-v1) on runners after a chart-sized pullback and turn up; stop under the pullback low (-4% to -18%), Jupiter limit sell of the whole position at +50%, up to the $20 cap, no adds; paper shadow always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04h'; // 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -1922,14 +1923,14 @@ async function ltpPlace(p, info) {
   const dec = bal?.dec ?? info?.decimals ?? cfg.decimals;
   if (dec == null) { log('Limit take-profit not placed (coin decimals unknown): normal exit plan.'); return; }
   let qtyRaw = BigInt(Math.floor(p.qty * 10 ** dec)); if (bal?.raw > 0n && bal.raw < qtyRaw) qtyRaw = bal.raw;
-  const plan = ltpPlan({cost: p.cost, entry: p.entry, qtyRaw, dec, tpPct: p.mom ? MOM_TP_PCT : undefined, wholeAlways: !!p.mom});
+  const plan = ltpPlan({cost: p.cost, entry: p.entry, qtyRaw, dec, });
   if (!plan) { decide('ltp_skip', {cost: p.cost, why: 'buy under $10'}); return; }
-  p.ltp = {v: LTP_VERSION, tpPct: p.mom ? MOM_TP_PCT : 15, state: 'placing', raw: plan.raw.toString(), dec, trigger: plan.trigger, whole: plan.whole, usdAtEntry: plan.usdAtEntry, at: now(), usedRaw: '0', outRaw: '0'};
+  p.ltp = {v: LTP_VERSION, tpPct: 15, state: 'placing', raw: plan.raw.toString(), dec, trigger: plan.trigger, whole: plan.whole, usdAtEntry: plan.usdAtEntry, at: now(), usedRaw: '0', outRaw: '0'};
   save();
   try {
     const r = await live.ltp.place({mint: MINT, raw: plan.raw, triggerUsd: plan.trigger});
     Object.assign(p.ltp, {id: r.id, sig: r.sig, state: 'open'});
-    log('Limit take-profit placed on Jupiter: ' + (plan.whole ? 'the whole position' : usd(plan.usdAtEntry) + ' of ' + usd(p.cost)) + ' sells at ' + plan.trigger.toPrecision(4) + ' (+' + (p.mom ? MOM_TP_PCT : 15) + '%). The rest keeps the normal exit plan.');
+    log('Limit take-profit placed on Jupiter: ' + (plan.whole ? 'the whole position' : usd(plan.usdAtEntry) + ' of ' + usd(p.cost)) + ' sells at ' + plan.trigger.toPrecision(4) + ' (+15%). The rest keeps the normal exit plan.');
     decide('ltp_placed', {id: r.id, sig: r.sig, raw: p.ltp.raw, trigger: plan.trigger, whole: plan.whole, usd: plan.usdAtEntry, v: LTP_VERSION});
   } catch (e) {
     const msg = String(e.message).slice(0, 160);
@@ -2294,8 +2295,8 @@ async function step() {
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
     if (stage) S.pos.stage = stage;
     if (S.momBuy) { const M = S.momBuy, stop = Math.min(r.entry * 0.96, Math.max(M.stop, r.entry * 0.82));
-      S.pos.mom = {v: MOM_VERSION, why: M.why, stop, tp: r.entry * (1 + MOM_TP_PCT / 100), pb: M.pb, depth: M.depth}; S.pos.stopFloor = stop; S.pos.ctx.mom = true; S.momBuy = null;
-      log('MOMENTUM BUY: ' + M.why + '. Stop ' + mcOrPx(stop) + ' (' + ((stop / r.entry - 1) * 100).toFixed(1) + '%), take-profit +' + MOM_TP_PCT + '% at ' + mcOrPx(S.pos.mom.tp) + '.'); }
+      S.pos.mom = {v: MOM_VERSION, why: M.why, stop}; S.pos.stopFloor = stop; S.pos.ctx.mom = true; S.momBuy = null;
+      log('MOMENTUM BUY: ' + M.why + '. Stop ' + mcOrPx(stop) + ' (' + ((stop / r.entry - 1) * 100).toFixed(1) + '%). Break-even once +' + MOM_BE_PCT + '%, then a ' + MOM_TRAIL_PCT + '% trailing stop once +' + MOM_TRAIL_AT + '%, no cap.'); }
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
     S.pos.exec = execRecord('buy', px.coin, r.cost, r.qty, r);
@@ -2313,7 +2314,7 @@ async function step() {
     if (S.buyNow) { S.buyNowDone = cfg.buyNowId; S.buyNow = false; log('That was the one-time buy the owner asked for.'); }
     if (S.strongBuy) { log('HIGH-CONFIDENCE BUY (25% of balance): ' + S.strongBuy); S.pos.strong = true; S.strongBuy = null; }
     log('BOUGHT ' + cfg.coinName + ' for ' + usd(r.cost) + ' (' + (S.buyPlan || '') + ')' + ' at ' + r.entry.toPrecision(4) + ' (limit ' + limit.toPrecision(4) + ', price seen ' + px.coin.toPrecision(4) + ', all-in fill ' + ((r.entry / px.coin - 1) * 100).toFixed(2) + '% vs seen)');
-    if (live?.ltp && r.cost >= 10) { const P0 = S.pos; ltpBusy = ltpPlace(P0, info).catch(e => log('Limit take-profit error: ' + e.message)).finally(() => { ltpBusy = null; }); } // Job 1c
+    if (live?.ltp && r.cost >= 10 && !S.pos?.mom) { const P0 = S.pos; ltpBusy = ltpPlace(P0, info).catch(e => log('Limit take-profit error: ' + e.message)).finally(() => { ltpBusy = null; }); } // Job 1c
   } catch (e) { log((e.pending || e.unconfirmed ? 'Buy sent, outcome being checked: ' : 'Buy skipped: ') + e.message); }
 }
 

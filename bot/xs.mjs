@@ -184,7 +184,7 @@ export const swingTooBig = sw => sw > SWSTOP_CEIL - SWSTOP_MIN_CUSHION;
 //  turn: price is 1.5%+ off the pullback low and higher than 2 min ago, with more buyers than sellers (5 min)
 //  stop: 3% under the pullback low, never past -18% (and at least 4% under the entry)
 //  take-profit: the whole position at +50% (Jupiter limit order when the key is set; otherwise a market sale at +50%)
-export const MOM_VERSION = 'mom-v1', MOM_TP_PCT = 50, MOM_MIN_UP6 = 25;
+export const MOM_VERSION = 'mom-v2', MOM_TP_PCT = 50, MOM_MIN_UP6 = 25, MOM_BE_PCT = 10, MOM_TRAIL_AT = 20, MOM_TRAIL_PCT = 20;
 export function momSignal({price, top, lowSinceTop, prev2m, swing, up6, ch1h, ch24h, buy5m, sell5m}) {
   const no = why => ({ok: false, why});
   if (!(up6 >= MOM_MIN_UP6)) return no('not a runner (' + (up6 == null ? '?' : up6.toFixed(0)) + '% above the 6-hour low, needs 25%+)');
@@ -199,4 +199,31 @@ export function momSignal({price, top, lowSinceTop, prev2m, swing, up6, ch1h, ch
   if (!(buy5m > sell5m)) return no('more sellers than buyers (5 min)');
   const stop = Math.min(price * 0.96, Math.max(lowSinceTop * 0.97, price * 0.82));
   return {ok: true, why: 'runner ' + up6.toFixed(0) + '% over the 6-hour low, pulled back ' + depth.toFixed(1) + '% (target ' + pb.toFixed(1) + '%), turned up', pb, depth, stop, stopPct: (1 - stop / price) * 100, tp: price * (1 + MOM_TP_PCT / 100)};
+}
+
+// mom-v2 (Dec 4, owner: "trailing stop loss ... dont put hard caps on how much we can make"). Replay on the owner's 26
+// runner coins: breakout entries beat pullback entries (-1.5% vs -4.5% a trade), best exit = break-even at +10%, then a
+// 20% trailing stop once up 20%, no cap. Entry: a runner (25%+ over the 6-hour low, up on the hour and the day) breaks
+// above its high of the past hour with 5-minute volume at least 2x its normal 5-minute volume and more buying than selling.
+// Stop 3% under the 15-minute low, between -4% and -18%.
+export function momBreakout({price, hiPrev1h, low15, up6, ch1h, ch24h, buy5m, sell5m, buy1h, sell1h}) {
+  const no = why => ({ok: false, why});
+  if (!(up6 >= MOM_MIN_UP6)) return no('not a runner (' + (up6 == null ? '?' : up6.toFixed(0)) + '% above the 6-hour low, needs 25%+)');
+  if (!(ch24h > 0)) return no('not up on the day');
+  if (!(ch1h > 0)) return no('not up on the hour');
+  if (!(hiPrev1h > 0) || !(low15 > 0)) return no('chart not ready');
+  if (!(price > hiPrev1h)) return no('waiting for a break above the 1-hour high (' + ((hiPrev1h / price - 1) * 100).toFixed(1) + '% away)');
+  const v5 = (buy5m || 0) + (sell5m || 0), v1 = (buy1h || 0) + (sell1h || 0);
+  if (!(v1 > 0) || !(v5 >= 2 * v1 / 12)) return no('breakout without a volume surge (5-min volume ' + (v1 > 0 ? (v5 / (v1 / 12)).toFixed(1) : '?') + 'x normal, needs 2x)');
+  if (!(buy5m > sell5m)) return no('more selling than buying (5 min)');
+  const stop = Math.min(price * 0.96, Math.max(low15 * 0.97, price * 0.82));
+  return {ok: true, why: 'runner ' + up6.toFixed(0) + '% over the 6-hour low broke its 1-hour high on ' + (v5 / (v1 / 12)).toFixed(1) + 'x volume', stop, stopPct: (1 - stop / price) * 100};
+}
+// Trailing exit for a momentum trade. Returns the stop level now: the starting stop, raised to break-even (+1.5%) once the
+// peak reached +10%, and to 20% under the peak once the peak reached +20%. It never goes down.
+export function momStopNow({entry, stop, peak}) {
+  let s = stop;
+  if (peak >= entry * (1 + MOM_BE_PCT / 100)) s = Math.max(s, entry * 1.015);
+  if (peak >= entry * (1 + MOM_TRAIL_AT / 100)) s = Math.max(s, peak * (1 - MOM_TRAIL_PCT / 100));
+  return s;
 }
