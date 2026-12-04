@@ -27,7 +27,7 @@ const sigs = []; let before;
 for (;;) { const r = await rpc('getSignaturesForAddress', [wallet, {limit: 1000, before}]); if (!r?.length) break; sigs.push(...r); before = r[r.length - 1].signature; if (r.length < 1000) break; }
 const rows = [];
 for (const s of sigs) {
-  const tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}]); await sleep(250);
+  let tx = null; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed'}]); } catch (e) { rows.push({sig: s.signature, unreadable: String(e.message).slice(0, 120)}); continue; } await sleep(250);
   if (!tx) continue;
   const keys = tx.transaction.message.accountKeys.map(k => k.pubkey || k), wi = keys.indexOf(wallet), m = tx.meta;
   const nSig = tx.transaction.signatures.length, base = 5000 * nSig, fee = m.fee;
