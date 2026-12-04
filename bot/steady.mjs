@@ -470,6 +470,12 @@ async function setupLive() {
         const got = Number(q.outAmount) / 10 ** dec, implied = spendUsd / got; quotedQty = got;
         const worse = implied / price - 1;
         if (worse * 100 > cfg.maxPriceImpactPct) throw new Error('Quote is ' + (worse * 100).toFixed(2) + '% worse than the market price, over your ' + cfg.maxPriceImpactPct + '% limit. Skipped.');
+        if (S.momBuy) { // owner (Dec 4 1:28 PM CT): momentum buys only when the expected round-trip cost stays under 2%
+          const imp = Math.max(0, worse * 100, (Number(q.priceImpactPct) || 0) * 100), feePct = MOM_FEE_USD / spendUsd * 100, rt = 2 * imp + feePct;
+          const rec = {quoteVsMarketPct: +(worse * 100).toFixed(3), jupImpactPct: +((Number(q.priceImpactPct) || 0) * 100).toFixed(3), feePct: +feePct.toFixed(3), roundTripPct: +rt.toFixed(3), spendUsd, ok: rt <= MOM_MAX_RT_PCT};
+          S.momCost = rec; decide('mom_cost', rec);
+          if (rt > MOM_MAX_RT_PCT) throw new Error('Momentum buy skipped: expected round-trip cost ' + rt.toFixed(2) + '% (quote ' + (worse * 100).toFixed(2) + '% over market, Jupiter impact ' + rec.jupImpactPct.toFixed(2) + '%, fees ' + feePct.toFixed(2) + '%) is over ' + MOM_MAX_RT_PCT + '%');
+        }
         // limit price: even the WORST fill the swap allows (quote minus slippage) must be at or under the limit
         const worst = spendUsd / (Number(q.otherAmountThreshold) / 10 ** dec);
         if (limit && worst > limit) throw new Error('Worst possible fill $' + worst.toPrecision(4) + ' is above the limit $' + limit.toPrecision(4) + '. Skipped.');
@@ -893,6 +899,20 @@ function othersHolding() {
     }
   } catch (e) { return null; }
   return out;
+}
+// Owner (Dec 4 1:28 PM CT): momentum-only daily loss stop. Realized momentum losses today across ALL bots (their result
+// files sit together) of $10 or more pause new momentum buys until tomorrow. Open trades keep their own stops.
+const MOM_DAY_LOSS_USD = 10, MOM_MAX_RT_PCT = 2, MOM_FEE_USD = 0.02; // fees: network + priority, both sides (about $0.01 a swap)
+function momDayPnl() {
+  const root = process.env.STATE_ROOT, today = dayKey(now()); let sum = 0;
+  const add = o => { for (const c of o?.closed || []) { if (c.mom && c.pnl != null && dayKey(c.at) === today) sum += c.pnl; } };
+  if (!root) { add(S); return sum; }
+  try {
+    for (const b of fs.readdirSync(root)) for (const f of (() => { try { return fs.readdirSync(root + '/' + b); } catch (e) { return []; } })().filter(f => f.endsWith('.json'))) {
+      try { const o = JSON.parse(fs.readFileSync(root + '/' + b + '/' + f, 'utf8')); if (o.mode === 'live') add(o); } catch (e) {}
+    }
+  } catch (e) { return null; }
+  return sum;
 }
 // Dec 3: open trades across ALL bots (their result files sit together on the server), valued at their last price.
 // Used for the account total when the wallet's coin accounts can't be read (the free Solana server keeps refusing).
@@ -1488,7 +1508,8 @@ function canBuyRules(price, info) {
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (dailyBuyLimitHit(S.day.lossBuys, !!S.pos, cfg.maxBuysPerDay)) return 'Max losing buys for today reached (' + (S.day.lossBuys || 0) + ' losing buys on this coin today; profitable buys don\'t count)';
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
-  if (momOk) { S.momBuy = M; S.bounceBuy = null; S.buyAt = price * 1.01; decide('mom_buy_signal', {price, why: M.why, stop: M.stop}); return null; }
+  if (momOk) { const md = momDayPnl(); if (md == null || md <= -MOM_DAY_LOSS_USD) { decide('mom_day_stop', {pnl: md}); return md == null ? 'Momentum buys paused: could not read today\'s momentum results' : 'Momentum daily loss stop: ' + usd(md) + ' today (limit -$' + MOM_DAY_LOSS_USD + '), no new momentum buys until tomorrow'; } }
+  if (momOk) { S.momBuy = {...M, price}; S.momCost = null; S.bounceBuy = null; S.buyAt = price * 1.01; decide('mom_buy_signal', {price, why: M.why, stop: M.stop}); return null; }
   S.downMarket = false;
   if (marketDown()) {
     // Owner (Dec 3, 2:19 PM CT): "the red market should not stop buys if confidence is high". The old down-market block
@@ -2026,7 +2047,7 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
   const frac = full || !(soldQty > 0) ? 1 : Math.min(1, soldQty / p.qty);
   if (frac < 0.999) {
     const part = p.cost * frac, pnl = p.costUnknown ? null : out - part;
-    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null});
+    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, mom: !!p.mom, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null});
     if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; }
     p.cost -= part; p.qty -= soldQty; p.half = true; p.outSoFar += out; p.parts.push({at: now(), out, cost: part, qty: soldQty, why, sig});
     S.exitPending = null; S.alert = null;
@@ -2035,7 +2056,7 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
     S.waiting = 'Holding the runner'; return false;
   }
   const pnl = p.costUnknown ? null : out - p.cost;
-  S.closed.unshift({cost: p.cost, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null,
+  S.closed.unshift({cost: p.cost, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, mom: !!p.mom, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null,
     fill: p.qty > 0 ? out / p.qty : null, slipVsTriggerPct: p.qty > 0 && px.coin ? ((out / p.qty) / px.coin - 1) * 100 : null});
   if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
@@ -2297,7 +2318,7 @@ async function step() {
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
     if (stage) S.pos.stage = stage;
     if (S.momBuy) { const M = S.momBuy, stop = Math.min(r.entry * 0.96, Math.max(M.stop, r.entry * 0.82));
-      S.pos.mom = {v: MOM_VERSION, why: M.why, stop}; S.pos.stopFloor = stop; S.pos.ctx.mom = true; S.momBuy = null;
+      S.pos.mom = {v: MOM_VERSION, why: M.why, stop, cost: S.momCost || null, fillVsSignalPct: M.price ? +((r.entry / M.price - 1) * 100).toFixed(2) : null}; S.pos.stopFloor = stop; S.pos.ctx.mom = true; S.momBuy = null;
       log('MOMENTUM BUY: ' + M.why + '. Stop ' + mcOrPx(stop) + ' (' + ((stop / r.entry - 1) * 100).toFixed(1) + '%). Break-even once +' + MOM_BE_PCT + '%, then a ' + MOM_TRAIL_PCT + '% trailing stop once +' + MOM_TRAIL_AT + '%, no cap.'); }
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
