@@ -23,7 +23,8 @@ import {BroadcastChannel} from 'node:worker_threads';
 // so the sell gets the shared Jupiter/Solana request budget first.
 const PRIO = new BroadcastChannel('memebot-priority'); PRIO.unref?.();
 const exitsNow = new Map(); // bot id -> until
-PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); };
+let MEMLV = 0, MEMAT = 0; // server memory load level (MB-50): 3 = critical, new buys wait; sells never affected
+PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); else if (m.type === 'mem') { MEMLV = m.level | 0; MEMAT = Date.now(); } };
 const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 
 const STATE_FILE = process.argv[2] || 'steady.json';
@@ -1283,6 +1284,7 @@ function entryQuality(price, info) {
   return null;
 }
 function canBuy(price, info) {
+  if (MEMLV >= 3 && Date.now() - MEMAT < 30e3) return 'Server memory is critical: new buys wait until it recovers (stops and sells keep running)';
   if (S.pos) return 'Already holding';
   // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
   // No waiting time (owner: no cooldowns). Evidence instead: buy again only when the price is back ABOVE the sale price.

@@ -167,6 +167,7 @@ async function bounceWatch() {
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
+  if (MEM.level >= 1 && dec.promote.length) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory load level ${MEM.level}: ${dec.promote.length} promotion(s) held back`); } dec.promote = []; dec.demote = dec.demote.filter(d => !/^swapped/.test(d.why)); }
   const logEv = (kind, sym, why) => { FUNNEL.events.unshift({at: now(), kind, coin: sym, why}); FUNNEL.events.length = Math.min(FUNNEL.events.length, 60); };
   for (const {bot, why} of dec.demote) {
     try { fs.unlinkSync(`${dir}/${bot.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + bot.f).catch(() => {}); delete cache['bounce-data/' + bot.f];
@@ -524,24 +525,47 @@ function queueStart(c, rank) {
   if (i === -1) startQ.push(c); else startQ.splice(i, 0, c);
   if (!startPumping) pumpStart();
 }
+// MB-50: every restart climbed to the 2 GB limit within ~90 s while all 32 bots started (OOM 9:28 and 9:30 PM CT).
+// Bots holding a trade and the owner's bots start first, 2.5 s apart. Idle screener/rotating bots start only while the
+// whole process is under MEM.startMax, 6 s apart, so memory can settle between them.
+const MEM = {startMax: 1.3e9, newMax: 1.45e9, relief: 1.7e9, critical: 1.85e9, level: 0, since: Date.now(), peak: 0};
 function pumpStart() {
-  const c = startQ.shift(); if (!c) { startPumping = false; return; }
+  const c = startQ[0]; if (!c) { startPumping = false; return; }
   startPumping = true;
+  const crit = c._rank === 0 || !/^(auto|bounce)-/.test(c.id), rss = process.memoryUsage().rss;
+  if (!crit && rss > MEM.startMax) { setTimeout(pumpStart, 5000); return; }
+  startQ.shift();
   if (!bots.get(c.id)?.proc && !restarting.has(c.id) && coinList().some(x => x.id === c.id)) startBot(c);
-  setTimeout(pumpStart, 2500);
+  setTimeout(pumpStart, crit ? 2500 : 6000);
 }
-// Memory relief: if the process goes over 1.85 GB, stop ONE screener/bounce bot that holds no trade (nothing is sold;
-// it restarts later when memory is back under 1.6 GB). The owner's bots and bots holding a trade are never stopped.
+// Memory relief and load shedding (MB-50, Dec 3 9:35 PM CT). Levels by whole-process memory (limit 2 GiB):
+//   0 normal | 1 >= 1.45 GB: no new idle bots, no promotions | 2 >= 1.7 GB: also stop ONE idle screener/rotating bot every
+//   5 s (no trade, not buying; its learning is kept) | 3 >= 1.85 GB: also NEW BUYS WAIT in every bot (technical safety,
+//   not a cooldown). Sells, stops and open-trade monitoring are never shed. The level is sent to every bot thread.
+const holdingOf = b => { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); return !!o.pos || o.waiting === 'Buying'; } catch (e) { return true; } };
 setInterval(() => {
-  const rss = process.memoryUsage().rss; if (rss < 1.85e9) return;
+  const rss = process.memoryUsage().rss; MEM.peak = Math.max(MEM.peak, rss);
+  const lv = rss >= MEM.critical ? 3 : rss >= MEM.relief ? 2 : rss >= MEM.newMax ? 1 : 0;
+  if (lv !== MEM.level) { say(`[memory] ${(rss / 1e9).toFixed(2)} GB: load level ${MEM.level} -> ${lv}`); MEM.level = lv; MEM.since = Date.now(); }
+  try { PRIO.postMessage({type: 'mem', level: lv, rss}); } catch (e) {}
+  if (lv < 2) return;
   for (const [id, b] of bots) {
-    if (!/^(auto|bounce)-/.test(id) || !b.proc) continue;
-    let holding = true; try { holding = !!JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')).pos; } catch (e) {}
-    if (holding) continue;
-    say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: pausing screener bot ${id} (no open trade) to stay under the 2 GB limit`);
+    if (!/^(auto|bounce)-/.test(id) || !b.proc || holdingOf(b)) continue;
+    say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: pausing idle bot ${id} (no open trade) to stay under the 2 GB limit`);
     stopBot(id); return;
   }
-}, 20e3);
+}, 5e3);
+// MB-50 measurement: parent heap/external/buffers and each bot thread's own V8 heap, once a minute (audit-data/memory.json)
+setInterval(async () => {
+  try { const pm = process.memoryUsage(), per = [];
+    for (const [id, b] of bots) { if (!b.proc?.getHeapStatistics) continue; try { const h = await b.proc.getHeapStatistics(); per.push({id, usedMb: +(h.used_heap_size / 1048576).toFixed(1), totalMb: +(h.total_heap_size / 1048576).toFixed(1), externalMb: +((h.external_memory || 0) / 1048576).toFixed(1)}); } catch (e) {} }
+    per.sort((a, b) => b.totalMb - a.totalMb);
+    const mb = v => +(v / 1048576).toFixed(1);
+    fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: Date.now(), rssMb: mb(pm.rss), parent: {heapUsedMb: mb(pm.heapUsed), heapTotalMb: mb(pm.heapTotal), externalMb: mb(pm.external), arrayBuffersMb: mb(pm.arrayBuffers)},
+      level: MEM.level, levelSince: MEM.since, peakMb: mb(MEM.peak), limits: {startMax: MEM.startMax, newMax: MEM.newMax, relief: MEM.relief, critical: MEM.critical}, bots: bots.size, running: [...bots.values()].filter(b => b.proc).length,
+      threadsHeapTotalMb: +per.reduce((a, x) => a + x.totalMb, 0).toFixed(1), threadsHeapUsedMb: +per.reduce((a, x) => a + x.usedMb, 0).toFixed(1), startQueue: startQ.length, cachedStateFiles: SF.size, candleCoins: Object.keys(CF).length, perThread: per}));
+  } catch (e) {}
+}, 60e3);
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
   for (const id of [...bots.keys()]) if (!ids.has(id)) { say(`[${id}] removed from the coin list, stopping`); stopBot(id); }
@@ -553,11 +577,11 @@ function reconcile() {
       // bot with no open trade waits while memory is over 1.75 GB; the owner's bots and any bot holding a trade always start.
       let holding = false; try { holding = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {}
       const rss = process.memoryUsage().rss;
-      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > 1.6e9) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
+      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > MEM.newMax) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
       queueStart(c, holding ? 0 : /^(auto|bounce)-/.test(c.id) ? 2 : 1);
     }
     else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }
-    else if (!b.proc) startBot(c);
+    else if (!b.proc) { let h = false; try { h = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {} queueStart(c, h ? 0 : /^(auto|bounce)-/.test(c.id) ? 2 : 1); } // a stopped thread restarts through the memory-aware queue (holding = first)
   }
 }
 
@@ -845,22 +869,37 @@ function handle(req, res) {
 // the new copy waits until the old one has stopped and saved, then picks up exactly where it left off.
 let kv = null, started = false, handedOver = false;
 const cache = {};
-function stateFiles() {
-  const out = {}, base = `${ROOT}/.data`;
+// MB-50 (Dec 3 9:35 PM CT): every caller used to read and parse ALL ~90 state files (about 12 MB of JSON) each time, and
+// saveKV did that every 5 s and kept a full text copy of every file. Now a file is only read again when it changed
+// (same modification time and size = the parsed copy is reused), and the memory store is updated by modification time.
+const SF = new Map(); // 'branch/file' -> {m, s, v}
+function stateList() {
+  const out = [], base = `${ROOT}/.data`;
   if (!fs.existsSync(base)) return out;
   // Dec 3 3:49 PM CT: cash-reservations.json sits at the top of .data (not in a folder); reading it as a folder
   // crashed the server in a loop right after the QI buy. Only folders are scanned now.
   for (const b of fs.readdirSync(base)) { let isDir = false; try { isDir = fs.statSync(`${base}/${b}`).isDirectory(); } catch (e) {} if (!isDir) continue;
-  for (const f of fs.readdirSync(`${base}/${b}`).filter(f => f.endsWith('.json'))) {
-    try { const t = fs.readFileSync(`${base}/${b}/${f}`, 'utf8'); JSON.parse(t); out[`${b}/${f}`] = JSON.parse(t); } catch (e) {}
-  } }
+    for (const f of fs.readdirSync(`${base}/${b}`).filter(f => f.endsWith('.json'))) out.push([`${b}/${f}`, `${base}/${b}/${f}`]); }
+  return out;
+}
+function stateFiles() {
+  const out = {}, seen = new Set();
+  for (const [k, p] of stateList()) {
+    seen.add(k);
+    try { const st = fs.statSync(p), c = SF.get(k);
+      if (c && c.m === st.mtimeMs && c.s === st.size) { out[k] = c.v; continue; }
+      const v = JSON.parse(fs.readFileSync(p, 'utf8')); SF.set(k, {m: st.mtimeMs, s: st.size, v}); out[k] = v; } catch (e) {}
+  }
+  for (const k of SF.keys()) if (!seen.has(k)) SF.delete(k);
   return out;
 }
 async function saveKV() {
   if (!kv || !LIVE || !started) return;
   try {
     await kv.set('mode', 'live');
-    for (const [k, v] of Object.entries(stateFiles())) { const t = JSON.stringify(v); if (cache[k] !== t) { await kv.set('f:' + k, t); cache[k] = t; } }
+    for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size;
+      if (cache[k] === mark) continue; const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
+      await kv.set('f:' + k, t); cache[k] = mark; }
   } catch (e) { say('memory save failed: ' + e.message); }
 }
 async function restoreKV() {
@@ -869,7 +908,7 @@ async function restoreKV() {
   for (const key of await kv.keys('f:*')) {
     const [b, f] = key.slice(2).split('/'), t = await kv.get(key);
     if (!/^[a-z0-9-]+$/.test(b) || !/^[A-Za-z0-9_-]+\.json$/.test(f)) continue;
-    fs.writeFileSync(`${branchDir(b)}/${f}`, t); cache[`${b}/${f}`] = t; n++;
+    fs.writeFileSync(`${branchDir(b)}/${f}`, t); { const st = fs.statSync(`${branchDir(b)}/${f}`); cache[`${b}/${f}`] = st.mtimeMs + ':' + st.size; } n++;
   }
   say(`Restored ${n} saved files from memory.`);
 }
