@@ -6,19 +6,18 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 75
     steps:
-      - run: |
-          mkdir out; cd out
-          S=https://memebot-live-bots.onrender.com
-          D=https://memebot-practice.onrender.com
-          { echo "== server health"; curl -s -m 20 $S/ | head -c 1500; echo
-            echo "== server state warren"; curl -s -m 20 -D - -H "Origin: $D" "$S/state/warren-data/warren.json" | head -c 600; echo
-            for b in steady job si lean warren stank float; do curl -s -m 20 "$S/state/$b-data/$b.json" | jq -c --arg b $b '{b:$b, mode, ageSec: ((now*1000 - .updated)/1000|floor), pos: (.pos|if . then {cost,entry,adopted} else null end), waiting, blocked, lastErr: .lastError, log: (.log[0:4]|map(.[1]))}'; done
-            echo "== dashboard.js has LIVESRV?"; curl -s -m 20 "$D/dashboard.js?t=$(date +%s)" | grep -c LIVESRV
-            echo "== dashboard.js headers"; curl -s -m 20 -I "$D/dashboard.js" ; } > check.txt 2>&1
-          cat check.txt
-      - run: |
-          git init -q d && cd d && git checkout -q -b webcheck-data && cp ../out/check.txt . && git add check.txt
-          git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm check
-          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git webcheck-data
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: node bot/research/wallet-study.mjs 2>&1 | tail -150 > log.txt; cat log.txt
+        env:
+          WALLET: 5kxjafoGBadtFPv12qXZVmc7tGiDATAfnYvHfP4vXEfQ
+          PHASE: all
+      - if: always()
+        run: |
+          mkdir -p out; cp log.txt out/ || true
+          cd out && git init -q && git checkout -q -b wallet-study-data && git add -A
+          git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm data
+          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git wallet-study-data
