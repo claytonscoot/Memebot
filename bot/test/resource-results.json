@@ -1,0 +1,45 @@
+{
+ "at": "2026-12-04T04:47:45.328Z",
+ "results": [
+  {
+   "name": "Restrict points (MiB of RSS)",
+   "ok": true,
+   "notes": "1,383 / 1,621 / 1,764 MiB (= the v1 1.45e9 / 1.7e9 / 1.85e9 bytes)"
+  },
+  {
+   "name": "No flapping between restrict and resume points",
+   "ok": true,
+   "notes": "level 1 held while memory moved between 1,290 and 1,395 MiB (resume point 1,280)"
+  },
+  {
+   "name": "Gradual resume: one level at a time, 30 s below each resume point",
+   "ok": true,
+   "notes": "at 1,400 MiB: 3 held 25 s, 3->2 at 30 s, 2->1 30 s later, then held at 1 (needs < 1,280)"
+  },
+  {
+   "name": "Gradual resume all the way down",
+   "ok": true,
+   "notes": "3 -> 2 -> 1 -> 0, each step after 30 s: 3333332222222111111100000000000000000000"
+  },
+  {
+   "name": "Fast growth escalates early",
+   "ok": true,
+   "notes": "climbing 240 MiB/min at 1,370 MiB -> level 1 before reaching 1,383"
+  },
+  {
+   "name": "Slow drift does not escalate",
+   "ok": true,
+   "notes": "12 MiB/min drift at 1,311 MiB stays NORMAL"
+  },
+  {
+   "name": "Growth slope math",
+   "ok": true,
+   "notes": "+10 MiB per 5 s = 120 MiB/min"
+  },
+  {
+   "name": "State names",
+   "ok": true,
+   "notes": "all 7 states"
+  }
+ ]
+}

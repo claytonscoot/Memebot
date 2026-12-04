@@ -139,3 +139,21 @@ export function repeatStats(trades, positions = []) {
   }
   return out;
 }
+
+// Layer D, one purchase path per coin (ChatGPT 10:33 PM): at most ONE bot may trade a given contract. If two configs name
+// the same contract (owner + screener, screener + rotating...), the one HOLDING a trade keeps it; otherwise owner > screener
+// > rotating. The others are not started (their state files are kept). If two hold, both keep running (never abandon a
+// trade) and the conflict is reported.
+export function onePerMint(list) {
+  const rank = x => (x.holding ? 0 : 10) + (/^auto-/.test(x.id) ? 1 : /^bounce-/.test(x.id) ? 2 : 0);
+  const by = new Map(); for (const x of list) { if (!x.mint) continue; (by.get(x.mint) || by.set(x.mint, []).get(x.mint)).push(x); }
+  const drop = new Set(), conflicts = [];
+  for (const [mint, xs] of by) {
+    if (xs.length < 2) continue;
+    xs.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+    const holders = xs.filter(x => x.holding);
+    if (holders.length > 1) conflicts.push({mint, ids: holders.map(x => x.id)});
+    for (const x of xs.slice(1)) if (!x.holding) drop.add(x.id);
+  }
+  return {keep: list.filter(x => !drop.has(x.id)), dropped: [...drop], conflicts};
+}

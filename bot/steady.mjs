@@ -18,12 +18,14 @@
 //   - daily loss limit (no more buys that day), total loss limit (no more buys at all)
 import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
+import {perfMeter} from './perfmeter.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
 const PRIO = new BroadcastChannel('memebot-priority'); PRIO.unref?.();
 const exitsNow = new Map(); // bot id -> until
 let MEMLV = 0, MEMAT = 0; // server memory load level (MB-50): 3 = critical, new buys wait; sells never affected
+if (process.env.MOCK_MARKET && process.env.MOCK_MEMLV) { MEMLV = +process.env.MOCK_MEMLV; MEMAT = 8.64e15; } // tests only
 PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); else if (m.type === 'mem') { MEMLV = m.level | 0; MEMAT = Date.now(); } };
 const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 
@@ -75,8 +77,16 @@ const dayKey = t => new Date(t).toLocaleDateString('en-CA', {timeZone: cfg.timeZ
 // ---------- state ----------
 const fresh = () => ({mode: 'paper', coin: cfg.coinName, mint: MINT, cash: cfg.budget, pos: null, closed: [], hist: [], curve: [[now(), cfg.budget]],
   day: {key: dayKey(now()), pnl: 0, buys: 0}, totalPnl: 0, fees: 0, slip: 0, lastLossAt: 0, log: [], started: now(), runs: 0, tick: 0});
-let S;
-try { S = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch (e) { S = fresh(); }
+// MB-50 (Dec 3): a memory kill can land in the middle of a save. Saves now go to a temp file that is renamed over the
+// state (atomic on the same disk), and the previous good copy is kept as .bak. A damaged state file is never replaced by a
+// blank one while a good copy exists: the .bak is loaded instead (and the damaged file kept as .bad for review).
+let S, loadNote = null;
+try { S = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); }
+catch (e) {
+  let bak = null; try { bak = JSON.parse(fs.readFileSync(STATE_FILE + '.bak', 'utf8')); } catch (e2) {}
+  if (bak) { S = bak; loadNote = 'State file was damaged (' + String(e.message).slice(0, 60) + '): loaded the last good copy'; try { fs.copyFileSync(STATE_FILE, STATE_FILE + '.bad'); } catch (e3) {} }
+  else { S = fresh(); if (fs.existsSync(STATE_FILE)) { loadNote = 'State file was damaged and no good copy exists: started a clean record (wallet check will find any coins held)'; try { fs.copyFileSync(STATE_FILE, STATE_FILE + '.bad'); } catch (e3) {} } }
+}
 const log = msg => { if (S.log[0]?.[1] === msg) { S.log[0][0] = now(); return; } S.log.unshift([now(), msg]); S.log = S.log.slice(0, 300); console.log(new Date().toISOString().slice(11, 19), msg); };
 
 // ---------- market data ----------
@@ -147,6 +157,7 @@ const paper = {
 // ---------- live trading (only if switched on) ----------
 let live = null;
 async function setupLive() {
+  if (process.env.MOCK_LIVE && process.env.MOCK_MARKET) return (await import(process.env.MOCK_LIVE)).default({getS: () => S, cfg, now}); // tests only: fake chain, no key, no network
   if (cfg.paperOnly) { S.setup = 'This coin is set to fake money only (paperOnly in its config).'; return null; }
   const sw = (process.env.LIVE_TRADING || '').trim().toLowerCase();
   if (sw !== 'on') { S.setup = process.env.BOT_PRIVATE_KEY ? 'Secret phrase found. Live switch is ' + (sw ? '"' + sw + '"' : 'not set') + ', so trading fake money.' : 'No secret phrase set. Trading fake money.'; return null; }
@@ -1283,8 +1294,18 @@ function entryQuality(price, info) {
   if (xs.length >= 30) { const avg = xs.reduce((a, b) => a + b, 0) / xs.length, ext = (price / avg - 1) * 100; if (ext >= 4) return 'Entry check: no chasing (' + ext.toFixed(1) + '% above its 4-hour average)'; }
   return null;
 }
+// MB-50 (ChatGPT 10:33 PM): a buy that memory pressure blocks is DEFERRED, never queued. The full rules run first; only a
+// buy that would otherwise go ahead is counted as deferred. Nothing is reserved or remembered: the next tick re-runs every
+// check from scratch with fresh prices and a fresh quote. Sells, stops and the fast stop watch never come here.
 function canBuy(price, info) {
-  if (MEMLV >= 3 && Date.now() - MEMAT < 30e3) return 'Server memory is critical: new buys wait until it recovers (stops and sells keep running)';
+  const why = canBuyRules(price, info);
+  if (why || !(MEMLV >= 3 && Date.now() - MEMAT < 30e3)) return why;
+  const d = S.memDeferrals || (S.memDeferrals = {n: 0, log: []});
+  if (Date.now() - (d.lastAt || 0) > 60e3) { d.n++; d.log.push({at: Date.now(), price, conf: S.confidence ?? null}); d.log = d.log.slice(-20); log('Buy deferred: server memory is high. Nothing is queued; it will be re-checked from scratch with fresh prices when memory recovers. Stops and sells keep running.'); }
+  d.lastAt = Date.now();
+  return 'Server memory is high: this buy is deferred (not queued); it is re-checked from scratch when memory recovers. Stops and sells keep running';
+}
+function canBuyRules(price, info) {
   if (S.pos) return 'Already holding';
   // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
   // No waiting time (owner: no cooldowns). Evidence instead: buy again only when the price is back ABOVE the sale price.
@@ -2096,7 +2117,13 @@ async function equity() {
   if ((!S.walletTotalAt || now() - S.walletTotalAt > (process.env.STATE_ROOT ? 60 * 60e3 : 60e3)) && now() - (S.walletTotalTry || 0) > (process.env.STATE_ROOT ? 10 * 60e3 : 0)) { S.walletTotalTry = now(); try { S.walletTotalUsd = await live.walletTotal(S.solPrice); S.walletTotalAt = now(); } catch (e) {} } // Dec 3: a failed read waits 10 min (was retried every step, flooding the public Solana servers)
   return S.walletUsd + (S.pos ? S.pos.qty * S.price : 0);
 }
-const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE, JSON.stringify(S)); };
+let bakAt = 0;
+const save = () => { S.updated = now(); S.cfg = cfg; const t = JSON.stringify(S);
+  if (now() - bakAt > 60e3) { bakAt = now(); try { fs.copyFileSync(STATE_FILE, STATE_FILE + '.bak'); } catch (e) {} } // last good copy, once a minute
+  fs.writeFileSync(STATE_FILE + '.tmp', t); fs.renameSync(STATE_FILE + '.tmp', STATE_FILE); };
+if (loadNote) { S.alert = loadNote; }
+// MB-50: this thread's event-loop delay, busy share and GC time, once a minute (read by the server for memory.json)
+{ const pm = perfMeter(); setInterval(() => { try { PRIO.postMessage({type: 'perf', file: STATE_FILE, ...pm.read()}); } catch (e) {} }, 60e3).unref?.(); }
 
 live = await setupLive().catch(e => { log('LIVE setup refused: ' + e.message); S.lastError = e.message; return null; });
 if (live && S.mode !== 'live') { // first live run: start a clean record so paper results don't mix in

@@ -1,6 +1,6 @@
 // node bot/test/funnel-tests.mjs  - rotation and funnel rules (owner direction Dec 3 9:17 PM CT). No network, no wallet.
 import assert from 'node:assert/strict';
-import {band, discoveryScore, rotate, repeatStats, P} from '../funnel.mjs';
+import {band, discoveryScore, rotate, repeatStats, onePerMint, P} from '../funnel.mjs';
 let n = 0; const ok = (name, f) => { f(); n++; console.log('ok', name); };
 const M = 60e3, T = 1e12;
 const bar = (t, c, sw = 4) => ({t, o: c, h: c * (1 + sw / 200), l: c * (1 - sw / 200), c});
@@ -79,5 +79,17 @@ ok('repeat stats: re-buys within 1 h and campaigns', () => {
   const r = repeatStats([tr(T, 10 * M, 1, 10, 10.5), tr(T + 20 * M, 5 * M, 1.1, 10, 9.6), tr(T + 5 * 3.6e6, 10 * M, 1.2, 10, 10.2)]).X;
   assert.equal(r.positions, 3); assert.equal(r.reentries, 1); assert.equal(r.campaigns, 2); assert.equal(r.winRate, 67);
   assert.equal(r.net, 0.3);
+});
+ok('one bot per coin: owner beats screener beats rotating', () => {
+  const r = onePerMint([{id: 'pqc', mint: 'X'}, {id: 'auto-pqc', mint: 'X'}, {id: 'bounce-pqc', mint: 'X'}, {id: 'bounce-z', mint: 'Z'}]);
+  assert.deepEqual(r.dropped.sort(), ['auto-pqc', 'bounce-pqc']); assert.equal(r.keep.length, 2);
+});
+ok('one bot per coin: the bot HOLDING the trade keeps the coin', () => {
+  const r = onePerMint([{id: 'pqc', mint: 'X'}, {id: 'bounce-pqc', mint: 'X', holding: true}]);
+  assert.deepEqual(r.dropped, ['pqc']);
+});
+ok('one bot per coin: two holders both keep running and are reported', () => {
+  const r = onePerMint([{id: 'pqc', mint: 'X', holding: true}, {id: 'bounce-pqc', mint: 'X', holding: true}]);
+  assert.equal(r.dropped.length, 0); assert.equal(r.conflicts.length, 1);
 });
 console.log(n + ' funnel tests passed');

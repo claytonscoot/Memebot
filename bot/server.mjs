@@ -11,7 +11,9 @@ import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
 import {Worker, BroadcastChannel} from 'node:worker_threads';
 import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
-import {discoveryScore, rotate, band, repeatStats, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
+import * as RES from './resource.mjs';
+import {perfMeter} from './perfmeter.mjs';
+import {discoveryScore, rotate, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -26,7 +28,8 @@ const now = () => Date.now();
 // snapshot, empty-account cleanup, auto-adder, bounce watch) wait, so the sell gets the request budget first.
 const PRIO = new BroadcastChannel('memebot-priority'); PRIO.unref?.();
 const exitsNow = new Map();
-PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); };
+const PERF = new Map(); // bot state file -> its last perf reading (event loop, GC), MB-50
+PRIO.onmessage = e => { const m = e.data || {}; if (m.type === 'exit') exitsNow.set(m.id, m.until); else if (m.type === 'exitDone') exitsNow.delete(m.id); else if (m.type === 'perf' && m.file) PERF.set(m.file, m); };
 const exitBusy = () => { const t = Date.now(); for (const [k, u] of exitsNow) if (u < t) exitsNow.delete(k); return exitsNow.size > 0; };
 const logs = [];
 // Review A (Dec 3): secrets never reach the logs, whatever a library error message contains.
@@ -86,8 +89,20 @@ function coinList() {
     const key = f.replace('-config.json', '');
     out.push({id: 'bounce-' + key, cfg: `${bd}/${f}`, branch: 'bounce-data', file: `${key}.json`});
   }
+  // One purchase path per coin (bot/funnel.mjs onePerMint): a contract named by two configs runs ONE bot.
+  for (const x of out) { try { x.mint = JSON.parse(fs.readFileSync(x.cfg, 'utf8')).contract; } catch (e) {} }
+  const seen = new Map(); for (const x of out) if (x.mint) seen.set(x.mint, (seen.get(x.mint) || 0) + 1);
+  if ([...seen.values()].some(n => n > 1)) {
+    for (const x of out) if (seen.get(x.mint) > 1) { try { x.holding = !!JSON.parse(fs.readFileSync(`${branchDir(x.branch)}/${x.file}`, 'utf8')).pos; } catch (e) {} }
+    const r = onePerMint(out); OWN.dropped = r.dropped; OWN.conflicts = r.conflicts;
+    if (r.dropped.length && now() - (OWN.saidAt || 0) > 30 * 60e3) { OWN.saidAt = now(); say(`[owner] one bot per coin: not running ${r.dropped.join(', ')} (another bot already trades that contract)`); }
+    if (r.conflicts.length) say(`[owner] WARNING two bots hold the same coin: ${JSON.stringify(r.conflicts)}`);
+    return r.keep;
+  }
+  OWN.dropped = []; OWN.conflicts = [];
   return out;
 }
+const OWN = {dropped: [], conflicts: []};
 
 // ---- bounce watch list (owner, Dec 2: "more tickers"). bot/bounce-coins.json holds rug-checked coins. The server watches
 // all of them cheaply (price + chart lines) and only runs a full bot for the ones sitting near a support line, because
@@ -167,7 +182,10 @@ async function bounceWatch() {
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
-  if (MEM.level >= 1 && dec.promote.length) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory load level ${MEM.level}: ${dec.promote.length} promotion(s) held back`); } dec.promote = []; dec.demote = dec.demote.filter(d => !/^swapped/.test(d.why)); }
+  // Resource-aware replacement (ChatGPT 10:33 PM #20-21): at level 1 a promotion may only REPLACE a demoted bot (one out,
+  // one in, memory-neutral); net additions wait. At level 2+ nothing new starts.
+  if (MEM.level === 1 && dec.promote.length) { const out = dec.demote.length; if (dec.promote.length > out) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory level 1: ${dec.promote.length - out} extra promotion(s) held; swaps still allowed`); } dec.promote = dec.promote.slice(0, out); } }
+  if (MEM.level >= 2 && dec.promote.length) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory load level ${MEM.level}: ${dec.promote.length} promotion(s) held back`); } dec.promote = []; dec.demote = dec.demote.filter(d => !/^swapped/.test(d.why)); }
   const logEv = (kind, sym, why) => { FUNNEL.events.unshift({at: now(), kind, coin: sym, why}); FUNNEL.events.length = Math.min(FUNNEL.events.length, 60); };
   for (const {bot, why} of dec.demote) {
     try { fs.unlinkSync(`${dir}/${bot.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + bot.f).catch(() => {}); delete cache['bounce-data/' + bot.f];
@@ -528,12 +546,19 @@ function queueStart(c, rank) {
 // MB-50: every restart climbed to the 2 GB limit within ~90 s while all 32 bots started (OOM 9:28 and 9:30 PM CT).
 // Bots holding a trade and the owner's bots start first, 2.5 s apart. Idle screener/rotating bots start only while the
 // whole process is under MEM.startMax, 6 s apart, so memory can settle between them.
-const MEM = {startMax: 1.3e9, newMax: 1.45e9, relief: 1.7e9, critical: 1.85e9, level: 0, since: Date.now(), peak: 0};
+// v2 (ChatGPT 10:33 PM): MiB of process RSS against the 2,048 MiB container, restrict/resume hysteresis, early escalation
+// when memory climbs fast, gradual one-level-at-a-time resume (bot/resource.mjs).
+const MEM = {...RES.fresh(Date.now()), slope: 0, projected: 0, events: []};
+const rssMiB = () => RES.mib(process.memoryUsage().rss);
+const isIdleKind = id => /^(auto|bounce)-/.test(id);
+const runningIdle = () => [...bots.entries()].filter(([id, b]) => isIdleKind(id) && b.proc).length;
+// Level 0: idle bots start under the start limit. Level 1: only to refill a slot freed by a swap or a sale (never above
+// the number running when level 1 began: MEM.idleCap). Level 2+: no idle bot starts.
 function pumpStart() {
   const c = startQ[0]; if (!c) { startPumping = false; return; }
   startPumping = true;
-  const crit = c._rank === 0 || !/^(auto|bounce)-/.test(c.id), rss = process.memoryUsage().rss;
-  if (!crit && rss > MEM.startMax) { setTimeout(pumpStart, 5000); return; }
+  const crit = c._rank === 0 || !/^(auto|bounce)-/.test(c.id);
+  if (!crit && !(MEM.level === 0 ? rssMiB() <= RES.L.start : MEM.level === 1 && runningIdle() < (MEM.idleCap ?? 0))) { setTimeout(pumpStart, 5000); return; }
   startQ.shift();
   if (!bots.get(c.id)?.proc && !restarting.has(c.id) && coinList().some(x => x.id === c.id)) startBot(c);
   setTimeout(pumpStart, crit ? 2500 : 6000);
@@ -544,27 +569,47 @@ function pumpStart() {
 //   not a cooldown). Sells, stops and open-trade monitoring are never shed. The level is sent to every bot thread.
 const holdingOf = b => { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); return !!o.pos || o.waiting === 'Buying'; } catch (e) { return true; } };
 setInterval(() => {
-  const rss = process.memoryUsage().rss; MEM.peak = Math.max(MEM.peak, rss);
-  const lv = rss >= MEM.critical ? 3 : rss >= MEM.relief ? 2 : rss >= MEM.newMax ? 1 : 0;
-  if (lv !== MEM.level) { say(`[memory] ${(rss / 1e9).toFixed(2)} GB: load level ${MEM.level} -> ${lv}`); MEM.level = lv; MEM.since = Date.now(); }
-  try { PRIO.postMessage({type: 'mem', level: lv, rss}); } catch (e) {}
+  const v = rssMiB(), t = Date.now(), r = RES.step(MEM, v, t), was = MEM.level;
+  Object.assign(MEM, r);
+  if (r.note) { say(`[memory] ${r.note}`); MEM.events.push({at: t, from: was, to: r.level, mib: Math.round(v), note: r.note}); MEM.events = MEM.events.slice(-30); }
+  const lv = MEM.level;
+  if (lv === 0) MEM.idleCap = null; else MEM.idleCap = Math.min(MEM.idleCap ?? runningIdle(), lv >= 2 ? runningIdle() : Infinity);
+  try { PRIO.postMessage({type: 'mem', level: lv, rss: v * 1048576}); } catch (e) {}
   if (lv < 2) return;
   for (const [id, b] of bots) {
     if (!/^(auto|bounce)-/.test(id) || !b.proc || holdingOf(b)) continue;
-    say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: pausing idle bot ${id} (no open trade) to stay under the 2 GB limit`);
-    stopBot(id); return;
+    say(`[memory] ${v.toFixed(0)} MiB in use (level ${lv}): pausing idle bot ${id} (no open trade; its learning is kept)`);
+    MEM.paused = (MEM.paused || 0) + 1; stopBot(id); return;
   }
 }, 5e3);
-// MB-50 measurement: parent heap/external/buffers and each bot thread's own V8 heap, once a minute (audit-data/memory.json)
+// MB-50 measurement, once a minute (audit-data/memory.json). Units: MiB (1,048,576 bytes). rss = the whole server process
+// including every bot thread; Render's container graph reads somewhat higher. Also: CPU, event-loop delay and GC (server
+// and every bot thread), headroom, growth, level changes, restarts and the 24 h peak (both kept across restarts in KV).
+const PM = perfMeter(); let cpuPrev = process.cpuUsage(), cpuAt = Date.now();
+const restartsFile = () => `${branchDir('audit-data')}/restarts.json`;
+let RST = null; // loaded on the first measurement, after the data folders exist (kept in KV across restarts)
+const loadRst = () => { let r = {starts: [], peaks: []}; try { r = JSON.parse(fs.readFileSync(restartsFile(), 'utf8')); } catch (e) {} const t = Date.now(), st = t - process.uptime() * 1000; r.starts = (r.starts || []).filter(x => t - x < 7 * 864e5); if (!r.starts.some(x => Math.abs(x - st) < 120e3)) r.starts.push(st); r.starts = r.starts.slice(-100); r.peaks = (r.peaks || []).filter(p => t - p.at < 864e5); return r; };
 setInterval(async () => {
-  try { const pm = process.memoryUsage(), per = [];
-    for (const [id, b] of bots) { if (!b.proc?.getHeapStatistics) continue; try { const h = await b.proc.getHeapStatistics(); per.push({id, usedMb: +(h.used_heap_size / 1048576).toFixed(1), totalMb: +(h.total_heap_size / 1048576).toFixed(1), externalMb: +((h.external_memory || 0) / 1048576).toFixed(1)}); } catch (e) {} }
+  if (!RST) RST = loadRst();
+  try { const pm = process.memoryUsage(), per = [], t = Date.now(), mb = v => +(v / 1048576).toFixed(1);
+    for (const [id, b] of bots) { if (!b.proc?.getHeapStatistics) continue; try { const h = await b.proc.getHeapStatistics(); let elu = null; try { elu = +b.proc.performance.eventLoopUtilization().utilization.toFixed(3); } catch (e) {} const pf = PERF.get(`${ROOT}/.data/${b.c.branch}/${b.c.file}`) || PERF.get(`${branchDir(b.c.branch)}/${b.c.file}`); per.push({id, usedMb: mb(h.used_heap_size), totalMb: mb(h.total_heap_size), externalMb: mb(h.external_memory || 0), busy: pf?.busy ?? elu, loopP99Ms: pf?.loopP99Ms ?? null, loopMaxMs: pf?.loopMaxMs ?? null, gcMs: pf?.gcMs ?? null, gcMaxMs: pf?.gcMaxMs ?? null, gcCount: pf?.gcCount ?? null}); } catch (e) {} }
     per.sort((a, b) => b.totalMb - a.totalMb);
-    const mb = v => +(v / 1048576).toFixed(1);
-    fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: Date.now(), rssMb: mb(pm.rss), parent: {heapUsedMb: mb(pm.heapUsed), heapTotalMb: mb(pm.heapTotal), externalMb: mb(pm.external), arrayBuffersMb: mb(pm.arrayBuffers)},
-      level: MEM.level, levelSince: MEM.since, peakMb: mb(MEM.peak), limitMb: 2048, startedAt: Date.now() - process.uptime() * 1000, jupQueue: JQ.q.length, holding: [...bots.values()].filter(b => { try { return !!JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')).pos; } catch (e) { return false; } }).length, limits: {startMax: MEM.startMax, newMax: MEM.newMax, relief: MEM.relief, critical: MEM.critical}, bots: bots.size, running: [...bots.values()].filter(b => b.proc).length,
+    const cpu = process.cpuUsage(cpuPrev), cpuSec = (cpu.user + cpu.system) / 1e6, dt = (t - cpuAt) / 1e3; cpuPrev = process.cpuUsage(); cpuAt = t;
+    const rss = mb(pm.rss); RST.peaks.push({at: t, mib: Math.round(MEM.peak)}); RST.peaks = RST.peaks.filter(p => t - p.at < 864e5); if (RST.peaks.length > 1440) RST.peaks = RST.peaks.slice(-1440);
+    try { fs.writeFileSync(restartsFile(), JSON.stringify(RST)); } catch (e) {}
+    const holding = [...bots.values()].filter(b => { try { return !!JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')).pos; } catch (e) { return false; } }).length;
+    const startedAt = t - process.uptime() * 1000, q = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? {p50: v[Math.floor(v.length / 2)], max: v[v.length - 1]} : null; };
+    fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: t, v: RES.RES_VERSION, units: 'MiB (1 MiB = 1,048,576 bytes); rss = whole server process incl. bot threads',
+      rssMb: rss, limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - rss).toFixed(1), pct: +(rss / RES.LIMIT_MIB * 100).toFixed(1),
+      state: RES.stateName({level: MEM.level, rssMiB: rss, recovering: t - startedAt < 10 * 60e3}), level: MEM.level, levelSince: MEM.since, growthMbPerMin: +(MEM.slope || 0).toFixed(1), projected60sMb: +(MEM.projected || rss).toFixed(1),
+      peakMb: +MEM.peak.toFixed(1), peak24hMb: Math.max(MEM.peak, ...RST.peaks.map(p => p.mib)), restarts24h: RST.starts.filter(x => t - x < 864e5).length, restarts7d: RST.starts.length, startedAt,
+      limits: RES.L, levelEvents: MEM.events, idlePaused: MEM.paused || 0, idleRunning: runningIdle(), idleCap: MEM.idleCap ?? null, onePerCoin: OWN,
+      cpu: {coresUsed: +(cpuSec / dt).toFixed(3), note: 'whole process, all threads; 1.0 = one full core'},
+      parent: {heapUsedMb: mb(pm.heapUsed), heapTotalMb: mb(pm.heapTotal), externalMb: mb(pm.external), arrayBuffersMb: mb(pm.arrayBuffers), ...PM.read()},
+      threads: {loopP99Ms: q(per.map(x => x.loopP99Ms)), loopMaxMs: q(per.map(x => x.loopMaxMs)), gcMsPerMin: q(per.map(x => x.gcMs)), gcMaxMs: q(per.map(x => x.gcMaxMs)), busy: q(per.map(x => x.busy))},
+      jupQueue: JQ.q.length, holding, bots: bots.size, running: [...bots.values()].filter(b => b.proc).length,
       threadsHeapTotalMb: +per.reduce((a, x) => a + x.totalMb, 0).toFixed(1), threadsHeapUsedMb: +per.reduce((a, x) => a + x.usedMb, 0).toFixed(1), startQueue: startQ.length, cachedStateFiles: SF.size, candleCoins: Object.keys(CF).length, perThread: per}));
-  } catch (e) {}
+  } catch (e) { say('[memory] measurement failed: ' + String(e.message).slice(0, 120)); }
 }, 60e3);
 function reconcile() {
   const list = coinList(), ids = new Set(list.map(c => c.id));
@@ -576,8 +621,7 @@ function reconcile() {
       // Dec 3 (screener widened to 150 coins): the 2 GB server already uses ~1.5 GB with 32 bots. A NEW screener/bounce
       // bot with no open trade waits while memory is over 1.75 GB; the owner's bots and any bot holding a trade always start.
       let holding = false; try { holding = !!JSON.parse(fs.readFileSync(`${branchDir(c.branch)}/${c.file}`, 'utf8')).pos; } catch (e) {}
-      const rss = process.memoryUsage().rss;
-      if (/^(auto|bounce)-/.test(c.id) && !holding && rss > MEM.newMax) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] ${(rss / 1e9).toFixed(2)} GB in use: new screener bot ${c.id} waits until memory frees up`); } continue; }
+      if (/^(auto|bounce)-/.test(c.id) && !holding && MEM.level >= 1 && !(MEM.level === 1 && runningIdle() + startQ.filter(x => isIdleKind(x.id)).length < (MEM.idleCap ?? 0))) { if (now() - (memSaidAt || 0) > 15 * 60e3) { memSaidAt = now(); say(`[memory] level ${MEM.level} (${rssMiB().toFixed(0)} MiB): idle bot ${c.id} waits until memory resumes`); } continue; }
       queueStart(c, holding ? 0 : /^(auto|bounce)-/.test(c.id) ? 2 : 1);
     }
     else if (b.cfgText !== text) { say(`[${c.id}] rules changed, restarting`); stopBot(c.id); restarting.add(c.id); setTimeout(() => { restarting.delete(c.id); startBot(c); }, 3000); }

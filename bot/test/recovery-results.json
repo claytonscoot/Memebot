@@ -1,0 +1,70 @@
+{
+ "at": "2026-12-04T04:47:46.958Z",
+ "results": [
+  {
+   "name": "Restart with an open trade: recovered, original cost kept, stop works",
+   "ok": true,
+   "notes": "kept cost $10 and buy signature, one sale at the stop (0.89), whole trade -1.10, entry confidence 81 kept"
+  },
+  {
+   "name": "Restart while a SELL is pending that did land: booked from its transaction, not sold twice",
+   "ok": true,
+   "notes": "booked $9.20 from the landed transaction, zero new sends"
+  },
+  {
+   "name": "Restart while a BUY is pending that did land: position booked from the chain, no second buy",
+   "ok": true,
+   "notes": "cost $10.00 and 10 coins from the transaction, no second buy"
+  },
+  {
+   "name": "Outcome unknown: nothing else is sent until it is known (even when the stop is hit)",
+   "ok": true,
+   "notes": "zero sends while the first sell is unresolved; position and pending record kept"
+  },
+  {
+   "name": "Pending BUY expired: cash released, no position invented",
+   "ok": true,
+   "notes": "expired buy cleared, no position created"
+  },
+  {
+   "name": "Restart after a partial sale: remaining coins, cost and sale proceeds kept",
+   "ok": true,
+   "notes": "third sold before restart, rest after (1.09); 10 of 10 coins sold once; floor before restart 1.100; whole trade +1.13"
+  },
+  {
+   "name": "Restart keeps a raised stop (never lowered)",
+   "ok": true,
+   "notes": "sold at 0.965 under the saved 0.97 floor (the default 0.90 stop was not used)"
+  },
+  {
+   "name": "Position on file but no coins on chain: held as unresolved, never booked as a $0 sale",
+   "ok": true,
+   "notes": "marked unresolved (Wallet shows no TST (test)), no sale booked"
+  },
+  {
+   "name": "Coins on chain with no position file: adopted with cost UNKNOWN, not the current value as real cost",
+   "ok": true,
+   "notes": "adopted 10 coins, costUnknown = true (unknown (value when found, used only for sizing))"
+  },
+  {
+   "name": "Damaged state file: the last good copy (.bak) is loaded, the position is not lost",
+   "ok": true,
+   "notes": "position recovered from .bak, alert raised, damaged file kept as .bad"
+  },
+  {
+   "name": "Saves are atomic: no temp file left, state always parses, a .bak exists",
+   "ok": true,
+   "notes": "state and .bak both valid JSON, no temp file"
+  },
+  {
+   "name": "Repeated restarts (5x) while holding: one position, no sends, cost unchanged",
+   "ok": true,
+   "notes": "5 restarts, position identical, zero sends"
+  },
+  {
+   "name": "Memory-critical buy is DEFERRED, not queued: nothing sent, then a fresh check buys at the new price",
+   "ok": true,
+   "notes": "deferred 1x with zero sends and no reservation; after recovery one buy at the NEW price 1.03 (not the old 1.00)"
+  }
+ ]
+}

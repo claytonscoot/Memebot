@@ -407,7 +407,15 @@ async function loadFunnel() {
 async function loadHealth() {
   const M = await fromServer('audit-data/memory.json'), el = $('healthBox'); if (!el) return;
   if (!M || !M.rssMb) { el.innerHTML = '<b>Server health:</b> no reading yet.'; return; }
-  const pct = Math.round(M.rssMb / (M.limitMb || 2048) * 100), up = Math.round((Date.now() - (M.startedAt || M.at)) / 60e3), age = Math.round((Date.now() - M.at) / 60e3);
-  const st = up < 10 ? ['RECOVERING', 'c-y'] : M.level >= 2 ? ['CRITICAL RESOURCE PRESSURE', 'c-r'] : M.level === 1 ? ['REDUCED RESEARCH MODE', 'c-o'] : pct >= 65 ? ['ELEVATED', 'c-y'] : ['NORMAL', 'c-g'];
-  el.innerHTML = `<span class="dotc ${st[1]}"></span><b>Server health: ${st[0]}</b> · memory ${(M.rssMb / 1024).toFixed(2)} of ${((M.limitMb || 2048) / 1024).toFixed(0)} GB (${pct}%) · highest since restart ${(M.peakMb / 1024).toFixed(2)} GB · ${M.running}/${M.bots} bots running · ${M.holding ?? '?'} open trade${M.holding === 1 ? '' : 's'} protected · last restart ${up < 90 ? up + ' min' : Math.round(up / 60) + ' h'} ago${M.startQueue ? ` · ${M.startQueue} idle bot${M.startQueue === 1 ? '' : 's'} waiting for memory` : ''}${age > 5 ? ` <b class="dn">(reading ${age} min old)</b>` : ''}. Sells and stops never pause; new buys wait only at critical memory.`;
+  const lim = M.limitMb || 2048, pct = Math.round(M.rssMb / lim * 100), up = Math.round((Date.now() - (M.startedAt || M.at)) / 60e3), age = Math.round((Date.now() - M.at) / 60e3);
+  const name = M.state || (up < 10 ? 'RECOVERING' : M.level >= 3 ? 'NEW PURCHASES DEFERRED' : M.level === 2 ? 'IDLE WORKLOAD REDUCED' : M.level === 1 ? 'DISCOVERY LIMITED' : pct >= 63 ? 'ELEVATED' : 'NORMAL');
+  const col = {NORMAL: 'c-g', ELEVATED: 'c-y', RECOVERING: 'c-y', 'DISCOVERY LIMITED': 'c-o', 'IDLE WORKLOAD REDUCED': 'c-o', 'NEW PURCHASES DEFERRED': 'c-r', 'PROTECTIVE EXECUTION DEGRADED': 'c-r'}[name] || 'c-y';
+  const n = v => Math.round(v).toLocaleString(), gr = M.growthMbPerMin;
+  el.innerHTML = `<span class="dotc ${col}"></span><b>Server health: ${name}</b> · memory <b>${n(M.rssMb)} of ${n(lim)} MiB</b> (${pct}%) · room left ${n(M.headroomMb ?? lim - M.rssMb)} MiB`
+    + (gr != null ? ` · trend ${gr >= 0 ? '+' : ''}${Math.round(gr)} MiB/min` : '')
+    + ` · highest ${M.peak24hMb != null ? 'in 24 h ' + n(M.peak24hMb) : 'since restart ' + n(M.peakMb)} MiB`
+    + (M.cpu ? ` · CPU ${Math.round(M.cpu.coresUsed * 100)}% of 1 core` : '')
+    + ` · ${M.running}/${M.bots} bots running · ${M.holding ?? '?'} open trade${M.holding === 1 ? '' : 's'} protected`
+    + ` · last restart ${up < 90 ? up + ' min' : Math.round(up / 60) + ' h'} ago${M.restarts24h != null ? ` (${M.restarts24h} in 24 h)` : ''}`
+    + `${M.startQueue ? ` · ${M.startQueue} idle bot${M.startQueue === 1 ? '' : 's'} waiting for memory` : ''}${age > 5 ? ` <b class="dn">(reading ${age} min old)</b>` : ''}. Sells and stops never pause; new buys are deferred (re-checked fresh, never queued) only at the highest level.`;
 }
