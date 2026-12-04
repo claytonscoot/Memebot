@@ -1170,7 +1170,7 @@ const XS_POL = {
 function xsInit(p) {
   const vp = p.vp || {}, base = {entry: p.entry, size: p.cost, stop: p.stopFloor || p.entry * 0.9, arm: vp.arm ?? 8, tp1: vp.tp1 ?? 15, hr: hourSwing()?.pct ?? null, cls: p.thesis?.cls || 'intraday'};
   const pol = {}; for (const k of Object.keys(XS_POL)) pol[k] = {qty: base.size / base.entry, out: 0, costs: 0, peak: base.entry, stop: base.stop, half: false, done: false, sales: 0, why: null};
-  const id = now() + ':' + MINT.slice(0, 6); p.xsId = id; (S.xsOpen ||= []).push({id, v: XS_VERSION, at: now(), mint: MINT, coin: cfg.coinName, real: !!live, ...base, pol, fundedDone: false});
+  const id = now() + ':' + MINT.slice(0, 6); p.xsId = id; (S.xsOpen ||= []).push({id, v: XS_VERSION, at: now(), lateStart: now() - (p.at || now()) > 2 * 60e3, posAt: p.at || null, mint: MINT, coin: cfg.coinName, real: !!live, ...base, pol, fundedDone: false});
 }
 function xsSell(x, frac, px, why) { const q = x.qty * frac, g = q * px, c = g * XS_COST + XS_NET; x.out += g - c; x.costs += c; x.qty -= q; x.sales++; if (frac >= 1 || x.qty <= 1e-12) { x.done = true; x.why = why; x.exitPx = px; x.exitAt = now(); } }
 function xsStep(xs, price, prev) {
@@ -1200,7 +1200,7 @@ function xsTick(price, prev) {
       for (const x of Object.values(xs.pol)) { x.net = x.out + (x.done ? 0 : x.qty * price * (1 - XS_COST) - XS_NET) - xs.size; x.openAtHorizon = !x.done; }
       const j = xs.pol.J.net; xs.diffVsJ = Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, Math.round((x.net - j) * 1000) / 1000]));
       decide('xs_result', {v: xs.v, entryAt: xs.at, entry: xs.entry, size: xs.size, nets: Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, Math.round(x.net * 1000) / 1000])), diffVsJ: xs.diffVsJ, funded: xs.fundedPnl ?? null});
-      S.xsLog = [...(S.xsLog || []), {v: xs.v, coin: xs.coin, mint: xs.mint, at: xs.at, endAt: xs.endAt, entry: xs.entry, size: xs.size, cls: xs.cls, hr: xs.hr, funded: xs.fundedPnl ?? null,
+      S.xsLog = [...(S.xsLog || []), {v: xs.v, lateStart: !!xs.lateStart, coin: xs.coin, mint: xs.mint, at: xs.at, endAt: xs.endAt, entry: xs.entry, size: xs.size, cls: xs.cls, hr: xs.hr, funded: xs.fundedPnl ?? null,
         pol: Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, {net: Math.round(x.net * 1000) / 1000, sales: x.sales, costs: Math.round(x.costs * 1000) / 1000, why: x.why, exitPx: x.exitPx ?? null, open: x.openAtHorizon}])), diffVsJ: xs.diffVsJ}].slice(-100); } }
   S.xsOpen = L.filter(x => !x.closed);
 }
