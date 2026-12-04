@@ -6,14 +6,17 @@
 // per transaction = 2.7% + $0.02 per round trip. A paper entry at a MARKET price pays the buy side (buyCost); an
 // entry at a real fill price (funded exit shadow) already contains it. Before Dec 4 (xs-v1) only 1.5% + $0.002 per
 // sale was charged, so paper entries at market prices were ~1.2% too cheap.
-export const XS_VERSION = 'xs-v1c', XS_COST = 0.0135, XS_NET = 0.01, XS_HORIZON = 24 * 3.6e6, COST_SCHEDULE = 'c1: 1.35%/side + $0.01/tx';
+export const XS_VERSION = 'xs-v1d', XS_COST = 0.0135, XS_NET = 0.01, XS_HORIZON = 24 * 3.6e6, COST_SCHEDULE = 'c1: 1.35%/side + $0.01/tx';
 export const XS_POL = {
   J: {},                                                        // live incumbent: half-gain lock from the arm level, a third at the target, then 12% trail
   W3: {swingK: 1.5, swingMin: 4},                               // lock may give back 1.5x hourly swing (never under break-even) when the swing is 4%+
   X2: {tpFrac: 0.5, trail: 20},                                 // runner: half at the target, rest on a 20% trail (whole position must stay >= break-even)
   CONF1: {confExit: 45, confKeep: 75},                          // after the lock arms: sell all if confidence v2 < 45; keep only 1/3 of the gain if >= 75
   TF1: {byTf: true},                                            // scalp: arm 4%, keep 2/3 of gain; intraday: J; day/swing: arm 10%, keep 1/3, 15% trail
-  HYB1: {swingK: 1.5, swingMin: 4, confExit: 45, runnerMin: 7}, // W3 lock + CONF1 deterioration exit + runner (half) only if the position is $7+
+  HYB1: {swingK: 1.5, swingMin: 4, confExit: 45, runnerMin: 7}, // W3 lock + CONF1 exit (V2 < 45, live only) + at the target: a THIRD if the position is $7+, ALL of it if under $7
+  // xs-v1d (Dec 4, Muse Addendum 6 item 7; research shadows only, see MEMEBOT_HYB1_PREREG_DEC4.json):
+  HYB1R: {swingK: 1.5, swingMin: 4, runnerMin: 7},              // HYB1 exactly as replayed (no confidence exit): the pre-registered test policy
+  ALLTP: {tpFrac: 1},                                           // J but sell ALL at the target (exploratory: found after the replay, not a pre-registered test)
 };
 export function xsNewPol(base) {
   const pol = {}; const bc = base.buyCost ? base.size * base.buyCost + XS_NET : 0;
@@ -51,7 +54,7 @@ export function xsClose(xs, price) {
 // One record per coin every 60 min (not while holding; 60 not 30 to keep the free 25 MiB store safe): every model's score at that SAME moment, then the SAME outcome
 // rules for all of them: price change at fixed horizons, a +10%-before-5% race, and the six frozen exit policies above
 // on a $10 paper position with the live J exit plan (stop/arm/target sized to the coin's swing, stop capped at -10%).
-export const CMP_VERSION = 'cmp-v1c', CMP_EVERY = 60 * 60e3, CMP_SIZE = 10, CMP_H = [15, 30, 60, 240, 360, 720, 1440];
+export const CMP_VERSION = 'cmp-v1d', CMP_EVERY = 60 * 60e3, CMP_SIZE = 10, CMP_H = [15, 30, 60, 240, 360, 720, 1440];
 export function cmpNew({t, price, plan, scores, meta}) {
   const base = {entry: price, size: CMP_SIZE, stop: price * (1 - plan.stopPct / 100), arm: plan.arm, tp1: plan.tp1, hr: plan.hr ?? null, cls: plan.cls || 'intraday', buyCost: plan.effEntry ? 0 : XS_COST}; // market-price entry pays the buy side; a real fill already did
   return {id: t + ':' + (meta.mint || '').slice(0, 6), v: CMP_VERSION, xsv: XS_VERSION, at: t, price, ...meta, scores, plan, ...base, pol: xsNewPol(base), h: {}, max: price, min: price, race: null, done: false};
