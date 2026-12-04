@@ -111,9 +111,26 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
     out.promote.push({...c, why: `discovery score ${c.score} beat ${weakest.name} (${weakest.score}) by ${c.score - weakest.score}`});
     swaps++;
   }
+  // 3. Owner (Dec 4 1:35 PM CT, rot-hot-v1): a coin scoring HOT_SCORE+ gets a bot right away (no waiting checks, no
+  // swap margin; a coin it just dropped waits 10 min). At the limit it replaces the weakest watched bot with no open trade: no reading
+  // (stale) first, then the lowest buy confidence, then the lowest discovery score. Holding/buying bots are never touched,
+  // nor bots at 70+ confidence themselves.
+  const taken = new Set(out.promote.map(c => c.mint));
+  for (const c of cands.filter(c => c.score >= HOT_SCORE && !taken.has(c.mint) && !(mem[c.mint].demotedAt && t - mem[c.mint].demotedAt < 10 * 60e3)).sort((a, b) => b.score - a.score)) {
+    if (free > 0) { out.promote.push({...c, why: `hot: discovery score ${c.score} (${HOT_SCORE}+)`}); free--; continue; }
+    if (swaps >= P.swapsPerMin) break;
+    const gone = new Set(out.demote.map(d => d.bot.mint)), cf = b => b.conf ?? -1;
+    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && !(b.conf >= HOT_SCORE))
+      .sort((a, b) => (b.score == null) - (a.score == null) || cf(a) - cf(b) || (a.score ?? -1) - (b.score ?? -1))[0];
+    if (!weakest) break;
+    out.demote.push({bot: weakest, why: `replaced by hot ${c.symbol} (discovery ${c.score}); it had ${weakest.score == null ? 'no fresh reading' : 'discovery ' + weakest.score}, buy confidence ${weakest.conf ?? '?'}`});
+    out.promote.push({...c, why: `hot: discovery score ${c.score} replaced ${weakest.name}`});
+    swaps++;
+  }
   for (const d of out.demote) mem[d.bot.mint].demotedAt = t;
   return out;
 }
+export const HOT_SCORE = 70;
 
 // Repeat-trading stats per coin from the sell records (history.json trades). A position = one buy and all its sales
 // (sales with the same coin and the same entry price). Re-entry = a new buy within 60 min of the previous position's

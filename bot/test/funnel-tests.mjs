@@ -25,16 +25,16 @@ ok('chasing a spike is not rewarded', () => {
   const chase = discoveryScore({price: 1.02, levels: {sup: {v: 1}, res: {v: 1.3}}, h1: rows(1), ch1h: 9, ch24h: 2, liq: 2e5});
   assert.ok(chase.score < calm.score);
 });
-ok('one good reading is not enough to promote (hysteresis)', () => {
-  const mem = {}; const r = rotate({cands: [{mint: 'A', symbol: 'A', score: 80}], hunt: [], mem, slots: 5, t: T});
+ok('one good reading under the hot score is not enough to promote (hysteresis)', () => {
+  const mem = {}; const r = rotate({cands: [{mint: 'A', symbol: 'A', score: 65}], hunt: [], mem, slots: 5, t: T});
   assert.equal(r.promote.length, 0);
-  const r2 = rotate({cands: [{mint: 'A', symbol: 'A', score: 80}], hunt: [], mem, slots: 5, t: T + M});
+  const r2 = rotate({cands: [{mint: 'A', symbol: 'A', score: 65}], hunt: [], mem, slots: 5, t: T + M});
   assert.equal(r2.promote.length, 1);
 });
 ok('a dip below the bar resets the count', () => {
-  const mem = {}; rotate({cands: [{mint: 'A', symbol: 'A', score: 80}], hunt: [], mem, slots: 5, t: T});
+  const mem = {}; rotate({cands: [{mint: 'A', symbol: 'A', score: 65}], hunt: [], mem, slots: 5, t: T});
   rotate({cands: [{mint: 'A', symbol: 'A', score: 40}], hunt: [], mem, slots: 5, t: T + M});
-  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 80}], hunt: [], mem, slots: 5, t: T + 2 * M}).promote.length, 0);
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 65}], hunt: [], mem, slots: 5, t: T + 2 * M}).promote.length, 0);
 });
 const idleBot = (mint, score, conf = 30, extra = {}) => ({mint, name: mint, key: mint, holding: false, buying: false, conf, startedAt: T - 60 * M, score, ...extra});
 ok('a full list swaps only when the newcomer is 15+ points better', () => {
@@ -47,6 +47,16 @@ ok('a bot holding a trade is never demoted or swapped', () => {
   const mem = {A: {okChecks: 5}, H: {lowSince: T - 120 * M}};
   const r = rotate({cands: [{mint: 'A', symbol: 'A', score: 99}], hunt: [idleBot('H', 0, 0, {holding: true})], mem, slots: 1, t: T});
   assert.equal(r.demote.length, 0); assert.equal(r.promote.length, 0);
+});
+ok('owner Dec 4: a hot coin (70+) gets a bot at once and replaces the weakest idle bot, stale first', () => {
+  const mem = {};
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 72}], hunt: [], mem, slots: 5, t: T}).promote.length, 1);
+  const mem2 = {}; const r = rotate({cands: [{mint: 'A', symbol: 'A', score: 70}], hunt: [idleBot('B', 50, 20), idleBot('S', null, 60), idleBot('H', 0, 0, {holding: true})], mem: mem2, slots: 3, t: T});
+  assert.equal(r.promote.length, 1); assert.equal(r.demote[0].bot.mint, 'S');
+  const mem3 = {}; const r3 = rotate({cands: [{mint: 'A', symbol: 'A', score: 70}], hunt: [idleBot('B', 50, 20), idleBot('C', 50, 45)], mem: mem3, slots: 2, t: T});
+  assert.equal(r3.demote[0].bot.mint, 'B');
+  const mem4 = {}; const r4 = rotate({cands: [{mint: 'A', symbol: 'A', score: 90}], hunt: [idleBot('H', 0, 0, {holding: true}), idleBot('K', 40, 75)], mem: mem4, slots: 2, t: T});
+  assert.equal(r4.promote.length, 0); assert.equal(r4.demote.length, 0);
 });
 ok('a bot that is buying is never demoted', () => {
   const mem = {H: {lowSince: T - 120 * M}}; assert.equal(rotate({cands: [], hunt: [idleBot('H', 0, 0, {buying: true})], mem, slots: 1, t: T}).demote.length, 0);
@@ -65,7 +75,7 @@ ok('a bot near a buy (confidence 60+) is not demoted', () => {
 });
 ok('a demoted coin waits 30 min before coming back, unless it scores 75+', () => {
   const mem = {A: {okChecks: 5, demotedAt: T - 10 * M}};
-  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 70}], hunt: [], mem, slots: 3, t: T}).promote.length, 0);
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 69}], hunt: [], mem, slots: 3, t: T}).promote.length, 0);
   const mem2 = {A: {okChecks: 5, hiChecks: 2, demotedAt: T - 10 * M}};
   assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 80}], hunt: [], mem: mem2, slots: 3, t: T}).promote.length, 1);
 });
@@ -73,7 +83,7 @@ ok('churn fix: the 75+ override needs 10 min since demotion and 3 checks at 75+ 
   const m1 = {A: {okChecks: 5, hiChecks: 9, demotedAt: T - 4 * M}};
   assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 90}], hunt: [], mem: m1, slots: 3, t: T}).promote.length, 0, 'too soon');
   const m2 = {A: {okChecks: 5, hiChecks: 0, demotedAt: T - 12 * M}};
-  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 90}], hunt: [], mem: m2, slots: 3, t: T}).promote.length, 0, 'one-check spike');
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 90}], hunt: [], mem: m2, slots: 3, t: T}).promote.length, 1, 'owner Dec 4: a hot coin comes back at once after the 10-min wait');
   const m3 = {A: {okChecks: 5, hiChecks: 1, demotedAt: T - 12 * M}};
   assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 60}], hunt: [], mem: m3, slots: 3, t: T}).promote.length, 0, 'score fell under 75 resets');
   assert.equal(m3.A.hiChecks, 0);

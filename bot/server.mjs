@@ -16,7 +16,7 @@ import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
 import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
-import {discoveryScore, rotate, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
+import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -212,7 +212,11 @@ async function bounceWatch() {
     if (running.has(c.mint) || hunt.some(h => h.mint === c.mint)) continue;
     const sc = scoreOf(c.mint, c.symbol); FUNNEL.scores[c.mint] = sc;
     // bounce bots only buy a bounce at support, so a coin must be within 3 hourly swings above a support line to get one
-    if (!sc.stale && sc.parts.find(p => p.k === 'support')?.pts > 0) cands.push({mint: c.mint, symbol: c.symbol, score: sc.score, pool: watch[c.mint]?.pool || c.pool || ''});
+    // owner (Dec 4 1:35 PM CT): a coin at the hot score gets a bot even away from support (momentum mode can buy it)
+    // A runner can't reach 70 on the discovery score (it is built for dips at support), so a safe screener coin that is up on
+    // the hour and the day with a volume spike also counts as hot (score raised to 70).
+    const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
+    if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || ''});
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
