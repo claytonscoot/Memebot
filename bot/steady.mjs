@@ -1403,7 +1403,7 @@ function ppSettle(price) { for (const r of S.pp2Log || []) { if (r.done) continu
   if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; decide('pp2_result', r); } } } // Dec 4: copied to the decision log (S.pp2Log keeps 72 h)
 // ---------- Momentum mode (mom-v2, owner Dec 4 1:10 PM CT: trailing stop, no cap). Exact rule: momBreakout() + momStopNow() in bot/xs.mjs. ----------
 // MOM_FUNDED: real-money momentum buys. Off until the owner OKs the exact rule; the paper record below runs either way.
-const MOM_FUNDED = false;
+const MOM_FUNDED = true; // owner Dec 4 1:15 PM CT: "no lets launch it now" (reply to the momentum v2 live-approval post)
 function momCheck(price, info) {
   const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3 && t <= now() - 30e3); if (h.length < 10 || now() - h[0][0] < 45 * 60e3) return {ok: false, why: 'collecting 45+ min of prices'};
   const l15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3).map(x => x[1]);
