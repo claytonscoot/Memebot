@@ -431,7 +431,13 @@ async function setupLive() {
     const tx = VersionedTransaction.deserialize(Buffer.from(b64, 'base64'));
     const m = tx.message, keys = m.staticAccountKeys.map(k => k.toBase58());
     if (keys[0] !== addr) throw new Error('Not signed: the fee payer of the Jupiter ' + kind + ' is not the bot wallet');
-    if (m.header.numRequiredSignatures !== 1) throw new Error('Not signed: the Jupiter ' + kind + ' wants ' + m.header.numRequiredSignatures + ' signers');
+    if (m.header.numRequiredSignatures !== 1) { // record who the other signers are and which programs it calls (facts for the owner's decision); still refused
+      const progs = [...new Set(m.compiledInstructions.map(ix => keys[ix.programIdIndex]))];
+      const pre = tx.signatures.slice(1).map(sg => sg.some(b => b !== 0) ? 'pre-signed' : 'blank');
+      decide('ltp_signers', {kind, n: m.header.numRequiredSignatures, signers: keys.slice(0, m.header.numRequiredSignatures), pre, progs});
+      log('Jupiter ' + kind + ' signers: ' + keys.slice(1, m.header.numRequiredSignatures).map((x, i) => x.slice(0, 8) + '… (' + pre[i] + ')').join(', ') + '; programs ' + progs.map(x => x.slice(0, 8) + '…').join(', '));
+      throw new Error('Not signed: the Jupiter ' + kind + ' wants ' + m.header.numRequiredSignatures + ' signers');
+    }
     let cuPrice = 0, cuLimit = 1400000;
     for (const ix of m.compiledInstructions) {
       const prog = keys[ix.programIdIndex], d = Buffer.from(ix.data);
@@ -761,6 +767,8 @@ function levelsAt(price) {
   const next = res ? L.find(x => x.v > res.v * 1.03) || null : null;
   return {sup, res, next};
 }
+// LBUY: real-money switch for bot-side limit buys (owner's exact OK needed).
+const LBUY = false, LBUY_VERSION = 'lbuy-v1';
 // Bounce buy: price came down to a support line, held it, and is now bouncing up off it.
 function bounceCheck(price) {
   if (!S.levels) return {why: 'Loading the 1h/daily/weekly chart lines'};
@@ -770,10 +778,24 @@ function bounceCheck(price) {
   S.bounceAt = sv * 1.02;
   const mcS = mcapOf(sv, info);
   const tag = 'support ' + (mcS ? k(mcS) + ' MC' : '$' + sv.toPrecision(4)) + ' (' + sup.src + ')';
+  // Owner (Dec 4 1:36 PM CT, lbuy-v1): bot-side limit buy. A buy order rests at 1% above support and fills the moment the
+  // price touches it (no waiting for a 2% bounce). Every other buy check runs again at that moment (they all run before
+  // this rule, every tick). It is cancelled while the price is under 97% of support (setup broken).
+  const lvl = sv * 1.01, mcL = mcapOf(lvl, info);
+  if (LBUY && near > 4) { S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()}; return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (1% over ' + tag + '), now ' + near.toFixed(1) + '% above it'}; }
   if (near > 4) return {why: 'Waiting for a pullback to ' + tag + ', now ' + near.toFixed(1) + '% above it'};
   const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3).map(x => x[1]);
   if (h.length < 3) return {why: 'Collecting recent prices'};
   const low = Math.min(...h, price);
+  if (LBUY && price < sv * 0.97) { S.limitBuy = null; return {why: 'Limit buy cancelled: fell through ' + tag + '. Waiting for it to hold'}; }
+  if (LBUY) {
+    S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()};
+    if (price > lvl) return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (1% over ' + tag + '), now ' + ((price / lvl - 1) * 100).toFixed(1) + '% above it'};
+    if (!res) return {why: 'At the limit buy level on ' + tag + ', but no resistance line above to aim for'};
+    const stopL = sv * 0.96, rrL = (res.v * 0.98 - price) / (price - stopL);
+    if (rrL < 1.5) return {why: 'At the limit buy level on ' + tag + ', but resistance is too close (reward only ' + rrL.toFixed(1) + 'x the risk)'};
+    return {ok: true, limitFill: true, buyAt: lvl * 1.01, sup: sv, res: res.v, stop: stopL, why: 'Limit buy filled at ' + tag + ' (level ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + '), next resistance ' + (mcapOf(res.v, info) ? k(mcapOf(res.v, info)) + ' MC' : '$' + res.v.toPrecision(4)) + ', reward ' + rrL.toFixed(1) + 'x the risk'};
+  }
   if (low < sv * 0.97) return {why: 'Fell through ' + tag + '. Waiting for it to hold'};
   if (low > sv * 1.02) return {why: 'Near ' + tag + ' but hasn\'t tested it yet'};
   if (price < low * 1.02) return {why: 'Testing ' + tag + '. Waiting for a 2% bounce off it'};
