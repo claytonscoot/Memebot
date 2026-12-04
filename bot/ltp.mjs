@@ -10,12 +10,12 @@ export const LTP_USD = 10.30, LTP_MIN_BUY = 10, LTP_TP_PCT = 15, LTP_WHOLE_IF = 
 
 // Pure sizing: what to put in the order. Returns null when the buy is too small (normal exit plan then).
 // qtyRaw = coins bought (raw units, BigInt). entry = $ per coin. cost = $ spent.
-export function ltpPlan({cost, entry, qtyRaw, dec}) {
+export function ltpPlan({cost, entry, qtyRaw, dec, tpPct = LTP_TP_PCT, wholeAlways = false}) {
   if (!(cost >= LTP_MIN_BUY) || !(entry > 0) || !(qtyRaw > 0n) || dec == null) return null;
   const want = BigInt(Math.floor(LTP_USD / entry * 10 ** dec));
-  const whole = want >= qtyRaw || Number(want) / Number(qtyRaw) >= LTP_WHOLE_IF;
+  const whole = wholeAlways || want >= qtyRaw || Number(want) / Number(qtyRaw) >= LTP_WHOLE_IF; // momentum: the whole position
   const raw = whole ? qtyRaw : want;
-  return {raw, whole, trigger: entry * (1 + LTP_TP_PCT / 100), usdAtEntry: Number(raw) / 10 ** dec * entry};
+  return {raw, whole, trigger: entry * (1 + tpPct / 100), usdAtEntry: Number(raw) / 10 ** dec * entry};
 }
 
 const b58 = (() => { const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'; return u8 => { let n = 0n; for (const b of u8) n = n * 256n + BigInt(b); let s = ''; while (n > 0n) { s = A[Number(n % 58n)] + s; n /= 58n; } for (const b of u8) { if (b) break; s = '1' + s; } return s; }; })();

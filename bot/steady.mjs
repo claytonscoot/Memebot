@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig} from './xs.mjs';
+import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, MOM_VERSION, MOM_TP_PCT} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
@@ -1401,6 +1401,27 @@ function ppShadow(price, info, off) {
 function ppSettle(price) { for (const r of S.pp2Log || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
   if (!r.first && price >= r.price * 1.10) r.first = 'up10'; else if (!r.first && price <= r.price * 0.95) r.first = 'down5';
   if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; decide('pp2_result', r); } } } // Dec 4: copied to the decision log (S.pp2Log keeps 72 h)
+// ---------- Momentum mode (mom-v1, owner Dec 4 ~1:03 PM CT). See momSignal() in bot/xs.mjs for the exact rule. ----------
+// MOM_FUNDED: real-money momentum buys. Off until the owner OKs the exact rule; the paper record below runs either way.
+const MOM_FUNDED = false;
+function momCheck(price, info) {
+  const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3); if (h.length < 10 || now() - h[0][0] < 30 * 60e3) return {ok: false, why: 'collecting 30+ min of prices'};
+  let ti = 0; h.forEach((x, i) => { if (x[1] >= h[ti][1]) ti = i; });
+  const top = h[ti][1], lowSinceTop = Math.min(...h.slice(ti).map(x => x[1]), price);
+  const p2 = S.hist.filter(([t]) => t <= now() - 2 * 60e3), prev2m = p2.length ? p2[p2.length - 1][1] : null;
+  return momSignal({price, top, lowSinceTop, prev2m, swing: hourSwing()?.pct, up6: low6h(price).pct, ch1h: info?.ch1h, ch24h: info?.ch24h, buy5m: info?.buy5m, sell5m: info?.sell5m});
+}
+// Paper record of every momentum signal (one per 30 min per coin), settled at the stop, at +50%, or after 24 h.
+function momShadow(price, M) {
+  const L = S.momLog ||= [], last = L[L.length - 1]; if (last && now() - last.at < 30 * 60e3) return;
+  const r = {at: now(), v: MOM_VERSION, price, stop: M.stop, tp: price * (1 + MOM_TP_PCT / 100), why: M.why, funded: MOM_FUNDED && !!live, max: price, min: price};
+  L.push(r); S.momLog = L.filter(x => !x.done || now() - x.at < 72 * 3.6e6).slice(-40); decide('mom_signal', r);
+}
+function momSettle(price) {
+  for (const r of S.momLog || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
+    const how = price <= r.stop ? 'stop' : price >= r.tp ? 'tp' : now() - r.at > 24 * 3.6e6 ? '24h' : null;
+    if (how) { r.done = true; r.how = how; r.endPct = Math.round(((how === 'stop' ? r.stop : how === 'tp' ? r.tp : price) / r.price - 1) * 1000) / 10; r.netPct = Math.round((r.endPct - 2.7) * 10) / 10; decide('mom_result', r); } }
+}
 function canBuyRules(price, info) {
   if (S.pos) return 'Already holding';
   // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
@@ -1427,27 +1448,32 @@ function canBuyRules(price, info) {
     if (ageH < (cfg.minCoinAgeH ?? 24)) return 'Coin is only ' + (ageH < 1 ? Math.round(ageH * 60) + ' min' : ageH.toFixed(1) + 'h') + ' old: real money waits for 1 full day of history';
   }
   if (info.ch24h == null) return 'No 24h reading yet from Jupiter';
+  // Momentum mode: a runner pulling back and turning up skips the dip-buy gates (confidence, down day/hour/market,
+  // post-pump, late buy, chasing, swing fit) but NOT the safety checks above or the rug, loss-limit and buy-limit checks below.
+  S.momBuy = null; let M = null; try { M = momCheck(price, info); } catch (e) { M = {ok: false, why: 'error: ' + String(e.message).slice(0, 60)}; }
+  S.momSig = {at: now(), ok: !!M.ok, why: M.why}; if (M.ok) momShadow(price, M);
+  const momOk = !!(M.ok && MOM_FUNDED);
   // Owner (Dec 3, 1:55 PM CT): "down today" is one weighted factor, not a hard block. A coin down on the day loses the
   // 10 "up on the day" points plus a penalty that grows with the drop (1 point per 3%, max 15, inside confidence()),
   // and then needs confidence 70+ to buy. A recovering coin with strong flow, trend and support can still qualify.
-  if (info.ch24h < -1) { const C = confidence(price, info); if (C.score < 70) return 'Down today (' + info.ch24h.toFixed(1) + '%): confidence ' + C.score + '/100 after the down-day penalty, needs 70+'; }
+  if (!momOk && info.ch24h < -1) { const C = confidence(price, info); if (C.score < 70) return 'Down today (' + info.ch24h.toFixed(1) + '%): confidence ' + C.score + '/100 after the down-day penalty, needs 70+'; }
   // Owner (Dec 3, 5:36 PM CT, "Yes enact all of them"): "up this hour" is a WEIGHTED factor, no longer a hard block.
   // The simulation and the skipped-buy tracker showed the hard block stopped more winners (12) than losers (7). A coin
   // not up on the hour misses the 15 "1h trend up" points inside confidence and needs confidence 70+ to buy.
-  if (info.ch1h == null || !(info.ch1h > 0)) { const C = confidence(price, info); if (C.score < 70) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour): confidence ' + C.score + '/100, needs 70+ when not up on the hour'; }
-  { const g = reviewGate(price); if (g) return g; }
+  if (!momOk && (info.ch1h == null || !(info.ch1h > 0))) { const C = confidence(price, info); if (C.score < 70) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour): confidence ' + C.score + '/100, needs 70+ when not up on the hour'; }
+  if (!momOk) { const g = reviewGate(price); if (g) return g; }
   { // Review strategy fix 2 (Dec 3): post-pump guard. A coin can be "up today" while it is dumping from a spike, so also
     // check how far it sits under its 24h high. Far under the high (35%+), or 20%+ under after a 100%+ day, while the
     // last 15 min is still falling = a fading pump: no buy.
     const hi = high24();
     if (hi) {
       const off = (1 - price / hi) * 100, h15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3), falling = h15.length >= 3 && price < h15[0][1];
-      if (falling && (off >= 35 || (off >= 20 && info.ch24h >= 100)) && !PP_SKIP) { ppShadow(price, info, off); return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)'; }
+      if (!momOk && falling && (off >= 35 || (off >= 20 && info.ch24h >= 100)) && !PP_SKIP) { ppShadow(price, info, off); return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)'; }
     }
   }
-  if (S.tune?.needBuyers && !(info?.buy5m > info?.sell5m)) return 'Lesson from a loss on this coin: needs more buyers than sellers (5 min) first';
-  if (S.tune?.minSwing) { const sw = hourSwing()?.pct; if (!(sw >= S.tune.minSwing)) return 'Lesson from a loss on this coin: needs an hourly swing of ' + S.tune.minSwing + '%+ (now ' + (sw == null ? 'unknown' : sw.toFixed(1) + '%') + ')'; }
-  if (S.tune?.minConf) { const C = confidence(price, info); if (C.score < S.tune.minConf) return 'Tuned for this coin: needs confidence ' + S.tune.minConf + '+ (now ' + C.score + '), from its loss reviews'; }
+  if (!momOk && S.tune?.needBuyers && !(info?.buy5m > info?.sell5m)) return 'Lesson from a loss on this coin: needs more buyers than sellers (5 min) first';
+  if (!momOk && S.tune?.minSwing) { const sw = hourSwing()?.pct; if (!(sw >= S.tune.minSwing)) return 'Lesson from a loss on this coin: needs an hourly swing of ' + S.tune.minSwing + '%+ (now ' + (sw == null ? 'unknown' : sw.toFixed(1) + '%') + ')'; }
+  if (!momOk && S.tune?.minConf) { const C = confidence(price, info); if (C.score < S.tune.minConf) return 'Tuned for this coin: needs confidence ' + S.tune.minConf + '+ (now ' + C.score + '), from its loss reviews'; }
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
     // plus the coin's current safety numbers. After a red flag it pauses 2 min, then buys if everything is clean again.
@@ -1461,6 +1487,7 @@ function canBuyRules(price, info) {
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (dailyBuyLimitHit(S.day.lossBuys, !!S.pos, cfg.maxBuysPerDay)) return 'Max losing buys for today reached (' + (S.day.lossBuys || 0) + ' losing buys on this coin today; profitable buys don\'t count)';
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
+  if (momOk) { S.momBuy = M; S.bounceBuy = null; S.buyAt = price * 1.01; decide('mom_buy_signal', {price, why: M.why, stop: M.stop}); return null; }
   S.downMarket = false;
   if (marketDown()) {
     // Owner (Dec 3, 2:19 PM CT): "the red market should not stop buys if confidence is high". The old down-market block
@@ -1714,6 +1741,11 @@ function exitReason(p, price, prev, info) {
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
   if (red) return ['Rug warning, sold right away: ' + red.join('; '), true];
+  if (p.mom) { // momentum trade: its own stop under the pullback low and one take-profit at +50% (no lock, no trailing, no thirds)
+    if (price <= p.stopFloor) return ['Momentum stop (under the pullback low, ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%)', true];
+    if (!p.ltp && price >= p.mom.tp) return ['Momentum take-profit at +' + MOM_TP_PCT + '%', false];
+    return null;
+  }
   // Owner (Dec 3, 1:32 PM CT, C): sell early when the trade's reason is gone. The trade's own timeframe score has to
   // fall 30+ points from the buy to under 40, while the price is under the buy, for 3 minutes in a row.
   { const cls = p.thesis?.cls, e = cls ? p.thesis.tf?.[cls] : null, n = cls && S.tfConf ? S.tfConf[cls] : null;
@@ -1731,7 +1763,7 @@ function exitReason(p, price, prev, info) {
   //  - once the trade has been up 8%, the stop moves to break-even
   //  - sell a third at +15% (when that's a real amount), the rest trails 12% under its high, never under break-even
   // Open trades switch over only if they're above -10% right now (switching must never force an instant loss-sell).
-  if (p.rules !== 2 && price > p.entry * 0.9) {
+  if (p.rules !== 2 && !p.mom && price > p.entry * 0.9) {
     p.rules = 2; p.peak = price; // count highs from the switch on, so an old high can't trigger an instant break-even sell
     const sup = p.bounce ? p.bounce.sup : levelsAt(p.entry)?.sup?.v;
     const supStop = sup && sup < p.entry ? sup * 0.97 : 0;
@@ -1804,7 +1836,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04g'; // 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04h'; // 04h (Dec 4, owner: "enact this now", "dont cap it to 10"): momentum buys (mom-v1) on runners after a chart-sized pullback and turn up; stop under the pullback low (-4% to -18%), Jupiter limit sell of the whole position at +50%, up to the $20 cap, no adds; paper shadow always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -1890,14 +1922,14 @@ async function ltpPlace(p, info) {
   const dec = bal?.dec ?? info?.decimals ?? cfg.decimals;
   if (dec == null) { log('Limit take-profit not placed (coin decimals unknown): normal exit plan.'); return; }
   let qtyRaw = BigInt(Math.floor(p.qty * 10 ** dec)); if (bal?.raw > 0n && bal.raw < qtyRaw) qtyRaw = bal.raw;
-  const plan = ltpPlan({cost: p.cost, entry: p.entry, qtyRaw, dec});
+  const plan = ltpPlan({cost: p.cost, entry: p.entry, qtyRaw, dec, tpPct: p.mom ? MOM_TP_PCT : undefined, wholeAlways: !!p.mom});
   if (!plan) { decide('ltp_skip', {cost: p.cost, why: 'buy under $10'}); return; }
-  p.ltp = {v: LTP_VERSION, state: 'placing', raw: plan.raw.toString(), dec, trigger: plan.trigger, whole: plan.whole, usdAtEntry: plan.usdAtEntry, at: now(), usedRaw: '0', outRaw: '0'};
+  p.ltp = {v: LTP_VERSION, tpPct: p.mom ? MOM_TP_PCT : 15, state: 'placing', raw: plan.raw.toString(), dec, trigger: plan.trigger, whole: plan.whole, usdAtEntry: plan.usdAtEntry, at: now(), usedRaw: '0', outRaw: '0'};
   save();
   try {
     const r = await live.ltp.place({mint: MINT, raw: plan.raw, triggerUsd: plan.trigger});
     Object.assign(p.ltp, {id: r.id, sig: r.sig, state: 'open'});
-    log('Limit take-profit placed on Jupiter: ' + (plan.whole ? 'the whole position' : usd(plan.usdAtEntry) + ' of ' + usd(p.cost)) + ' sells at ' + plan.trigger.toPrecision(4) + ' (+15%). The rest keeps the normal exit plan.');
+    log('Limit take-profit placed on Jupiter: ' + (plan.whole ? 'the whole position' : usd(plan.usdAtEntry) + ' of ' + usd(p.cost)) + ' sells at ' + plan.trigger.toPrecision(4) + ' (+' + (p.mom ? MOM_TP_PCT : 15) + '%). The rest keeps the normal exit plan.');
     decide('ltp_placed', {id: r.id, sig: r.sig, raw: p.ltp.raw, trigger: plan.trigger, whole: plan.whole, usd: plan.usdAtEntry, v: LTP_VERSION});
   } catch (e) {
     const msg = String(e.message).slice(0, 160);
@@ -1915,7 +1947,7 @@ function ltpBook(p, L, r, px, sig) {
   const soldQty = Number(du) / 10 ** L.dec, out = Number(dout) / 1e9 * (px.sol || 0);
   const full = L.whole && r.filled || soldQty >= p.qty * 0.999;
   decide('ltp_fill', {id: L.id, soldQty, out, full, state: r.state, v: LTP_VERSION});
-  const closed = bookSale(p, out, soldQty, LTP_WHY + (r.filled ? '' : ' (part filled)'), sig || null, px, full) === true;
+  const closed = bookSale(p, out, soldQty, 'Limit take-profit filled at +' + (L.tpPct ?? 15) + '%' + (r.filled ? '' : ' (part filled)'), sig || null, px, full) === true;
   return closed;
 }
 // Wait (up to ~15 s) until the cancelled order's coins show in the wallet again.
@@ -2077,6 +2109,7 @@ async function step() {
   try { S.c2 = confV2(px.coin, info); } catch (e) { S.c2 = {v: 2, error: String(e.message).slice(0, 80), at: now()}; }
   try { if (S.pos && !S.pos.xsId && !S.pos.unresolved) xsInit(S.pos); xsTick(px.coin, prev); } catch (e) { S.xsErr = String(e.message).slice(0, 80); }
   try { if (S.pos && !S.pos.cmpId && !S.pos.unresolved && now() - (S.pos.at || 0) < 2 * 60e3) { cmpRecord(S.pos.entry || px.coin, info, null, true); S.pos.cmpId = S.cmpOpen?.[S.cmpOpen.length - 1]?.id || 'none'; } cmpTick(px.coin, prev); } catch (e) { S.cmpErr = String(e.message).slice(0, 80); }
+  try { momSettle(px.coin); } catch (e) {}
   if (Number.isFinite(S.confidence)) { const ct = S.confTrail ||= []; if (!ct.length || now() - ct[ct.length - 1][0] >= 5 * 60e3) { ct.push([now(), S.confidence]); if (ct.length > 13) ct.shift(); } }
   const T = live || paper;
 
@@ -2236,6 +2269,7 @@ async function step() {
   const capped20 = spend > COIN_CAP_USD; spend = capFirstBuy(spend); // 04e: the $20 per-coin cap covers the first buy too (owner)
   let stage = null;
   if (total >= (cfg.stagedFromUsd ?? 150) && spend * 0.15 >= 3) { stage = {max: spend, next: [0.25, 0.20, 0.15]}; spend = spend * 0.4; }
+  if (S.momBuy) { spend = Math.min(COIN_CAP_USD, bal); stage = null; } // momentum (owner: "dont cap it to 10"): the $20 per-coin cap, one buy, no adds
   if (live) { const f = await fenceProblem('buy'); if (f) { S.waiting = 'Waiting: ' + f; return; } } // fencing before any cash is reserved
   let rsvNote = '';
   if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
@@ -2259,6 +2293,9 @@ async function step() {
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
     if (stage) S.pos.stage = stage;
+    if (S.momBuy) { const M = S.momBuy, stop = Math.min(r.entry * 0.96, Math.max(M.stop, r.entry * 0.82));
+      S.pos.mom = {v: MOM_VERSION, why: M.why, stop, tp: r.entry * (1 + MOM_TP_PCT / 100), pb: M.pb, depth: M.depth}; S.pos.stopFloor = stop; S.pos.ctx.mom = true; S.momBuy = null;
+      log('MOMENTUM BUY: ' + M.why + '. Stop ' + mcOrPx(stop) + ' (' + ((stop / r.entry - 1) * 100).toFixed(1) + '%), take-profit +' + MOM_TP_PCT + '% at ' + mcOrPx(S.pos.mom.tp) + '.'); }
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
     S.pos.exec = execRecord('buy', px.coin, r.cost, r.qty, r);
@@ -2307,6 +2344,7 @@ function trackPullback(p, price) {
   if (price <= p.hi * 0.97) { p.pb = true; p.pbLow = Math.min(p.pbLow ?? price, price); p.pbHi = p.pbHi ?? p.hi; }
 }
 async function maybeAdd(p, px, info, C, T) {
+  if (p.mom) return; // momentum trades: no adds (no averaging down, one buy)
   // Rules 2026-12-04c (checklist #4): an add raises the position's size, so it uses the size score min(score, scoreOld):
   // demand/climax points can never enable an add or make one bigger.
   C = {...C, score: sizeScore(C.score, C.scoreOld)};

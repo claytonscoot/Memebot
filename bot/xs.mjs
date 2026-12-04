@@ -175,3 +175,28 @@ export function dailyBuyLimitHit(lossBuys, hasOpen, max) { return (lossBuys || 0
 export const SWSTOP_VERSION = 'swstop-v1', SWSTOP_CUSHION = 3, SWSTOP_CEIL = 18, SWSTOP_MIN_CUSHION = 2.5;
 export const swingStopFor = sw => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(SWSTOP_CEIL, Math.max(3, sw) + SWSTOP_CUSHION) * 10) / 10;
 export const swingTooBig = sw => sw > SWSTOP_CEIL - SWSTOP_MIN_CUSHION;
+
+// ---------- Momentum mode (owner, Dec 4 ~1:03 PM CT: "those are the winners we need to get in ... wait for a slight
+// pullback depending on what chart says"; "enact this now"; "dont cap it to 10"). mom-v1. Buys runners on a pullback:
+//  strength: 25%+ above the 6-hour low, up on the day and on the hour
+//  pullback: price has come down from its last-60-min high by half the coin's normal hourly swing (at least 4%, at
+//            most 12%), but not more than 2.5x that (a collapse is not a pullback)
+//  turn: price is 1.5%+ off the pullback low and higher than 2 min ago, with more buyers than sellers (5 min)
+//  stop: 3% under the pullback low, never past -18% (and at least 4% under the entry)
+//  take-profit: the whole position at +50% (Jupiter limit order when the key is set; otherwise a market sale at +50%)
+export const MOM_VERSION = 'mom-v1', MOM_TP_PCT = 50, MOM_MIN_UP6 = 25;
+export function momSignal({price, top, lowSinceTop, prev2m, swing, up6, ch1h, ch24h, buy5m, sell5m}) {
+  const no = why => ({ok: false, why});
+  if (!(up6 >= MOM_MIN_UP6)) return no('not a runner (' + (up6 == null ? '?' : up6.toFixed(0)) + '% above the 6-hour low, needs 25%+)');
+  if (!(ch24h > 0)) return no('not up on the day');
+  if (!(ch1h > 0)) return no('not up on the hour');
+  if (!(top > 0) || !(lowSinceTop > 0) || !(swing > 0)) return no('chart not ready');
+  const pb = Math.min(12, Math.max(4, swing / 2)), off = (1 - price / top) * 100, depth = (1 - lowSinceTop / top) * 100;
+  if (depth + 1e-9 < pb) return no('waiting for a ' + pb.toFixed(1) + '% pullback from the recent high (now ' + Math.max(0, off).toFixed(1) + '%)');
+  if (depth > Math.min(30, pb * 2.5)) return no('pulled back ' + depth.toFixed(1) + '%, too deep for a pullback (limit ' + Math.min(30, pb * 2.5).toFixed(1) + '%)');
+  if (!(price >= lowSinceTop * 1.015)) return no('pulled back ' + depth.toFixed(1) + '%, waiting for a 1.5% turn up off the low');
+  if (!(prev2m > 0 && price > prev2m)) return no('turn not holding (price not higher than 2 min ago)');
+  if (!(buy5m > sell5m)) return no('more sellers than buyers (5 min)');
+  const stop = Math.min(price * 0.96, Math.max(lowSinceTop * 0.97, price * 0.82));
+  return {ok: true, why: 'runner ' + up6.toFixed(0) + '% over the 6-hour low, pulled back ' + depth.toFixed(1) + '% (target ' + pb.toFixed(1) + '%), turned up', pb, depth, stop, stopPct: (1 - stop / price) * 100, tp: price * (1 + MOM_TP_PCT / 100)};
+}
