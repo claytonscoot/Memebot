@@ -117,6 +117,7 @@ const OWN = {dropped: [], conflicts: []};
 const OWNERS = new Map(); // mint -> bot id
 function setOwners(list, conflicts) { OWNERS.clear(); for (const x of list) if (x.mint && !OWNERS.has(x.mint)) OWNERS.set(x.mint, x.id); for (const c of conflicts) OWNERS.set(c.mint, c.ids[0]);
   const held = applyClaims(OWNERS, CLAIMS, bots, now()); if (held.length) say(`[owner] ownership change held: a send is in flight for ${held.map(h => h.id).join(', ')}`); }
+const POOL_BOOT = Date.now(); // process start: pool parking needs a full minimum run in THIS process (MB-63)
 const CLAIMS = new Map(); // mint -> {id, gen, until}: a send in flight (bot/fence.mjs claim)
 const fenceCheck = (id, gen, mint) => fenceCheckX(bots, OWNERS, id, gen, mint);
 
@@ -261,14 +262,17 @@ async function bounceWatch() {
     for (const a of active.slice(0, MAX_BOUNCE)) {
       if (!fs.existsSync(`${dir}/${a.f}`) || POOL.parked[a.key] || demotedKeys.has(a.key)) continue;
       let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
-      const fresh = st.updated && t - st.updated < 3 * 60e3, conf = fresh ? st.confidence ?? null : null;
+      // only readings written by THIS process's thread count (MB-63, Dec 4: right after a restart the state file still held the
+      // old process's confidence and the discovery scores were not warm, so Bonk/Fartcoin/PENGU parked 1-3 min after boot on
+      // stale lows with a startup discovery score of 15, then "woke" on a fake +65 score jump)
+      const fresh = st.updated && t - st.updated < 3 * 60e3 && st.updated > POOL_BOOT + 60e3, conf = fresh ? st.confidence ?? null : null;
       POOL.lowSince[a.key] = conf != null && conf < POOLX.P.parkConf ? (POOL.lowSince[a.key] || t) : 0;
       if (conf != null) POOL.confHist[a.key] = (POOL.confHist[a.key] || []).concat([[t, conf]]).filter(x => t - x[0] <= 8 * 60e3);
       for (const r of POOL.probes) if (r.key === a.key) track(r, st, fresh);
       for (const r of POOL.wakes) if (r.key === a.key && t - r.at < 30 * 60e3) track(r, st, fresh);
       ph.push({key: a.key, holding: !!st.pos, buying: st.waiting === 'Buying', pending: !!st.pendingTx || !!st.exitPending, reserved: reserved(a.key),
         owned: OWNERS.size ? OWNERS.get(a.cfg.contract) === 'bounce-' + a.key : true, conf, confHist: POOL.confHist[a.key], lowSince: POOL.lowSince[a.key],
-        startedAt: Math.max(POOL.wokeAt[a.key] || 0, a.cfg._startedAt || 0) || null, probeUntil: POOL.probes.find(p => p.key === a.key && !p.done)?.until || 0, sig: sigOf(a.cfg.contract, a.cfg.coinName)});
+        startedAt: Math.max(POOL.wokeAt[a.key] || 0, a.cfg._startedAt || 0, POOL_BOOT), probeUntil: POOL.probes.find(p => p.key === a.key && !p.done)?.until || 0, sig: sigOf(a.cfg.contract, a.cfg.coinName)});
     }
     for (const pr of POOL.probes) if (!pr.done && t > pr.until) { pr.done = true; logEv('probe done', pr.symbol, `recall probe (${pr.cat || 'v1'}): best buy confidence ${pr.maxConf ?? 'none'}${(pr.maxConf ?? 0) >= 70 ? ' (MISSED by the wake rules: false negative)' : ' (true negative)'}`, {score: 'buy confidence v1', cat: pr.cat, prob: pr.prob}); }
     for (const w of POOL.wakes) if (!w.done && t - w.at >= 30 * 60e3) { w.done = true; w.result = (w.maxConf ?? 0) >= 70 ? 'true positive' : 'false positive'; }
