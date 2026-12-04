@@ -562,7 +562,7 @@ setInterval(async () => {
     per.sort((a, b) => b.totalMb - a.totalMb);
     const mb = v => +(v / 1048576).toFixed(1);
     fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: Date.now(), rssMb: mb(pm.rss), parent: {heapUsedMb: mb(pm.heapUsed), heapTotalMb: mb(pm.heapTotal), externalMb: mb(pm.external), arrayBuffersMb: mb(pm.arrayBuffers)},
-      level: MEM.level, levelSince: MEM.since, peakMb: mb(MEM.peak), limits: {startMax: MEM.startMax, newMax: MEM.newMax, relief: MEM.relief, critical: MEM.critical}, bots: bots.size, running: [...bots.values()].filter(b => b.proc).length,
+      level: MEM.level, levelSince: MEM.since, peakMb: mb(MEM.peak), limitMb: 2048, startedAt: Date.now() - process.uptime() * 1000, jupQueue: JQ.q.length, holding: [...bots.values()].filter(b => { try { return !!JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')).pos; } catch (e) { return false; } }).length, limits: {startMax: MEM.startMax, newMax: MEM.newMax, relief: MEM.relief, critical: MEM.critical}, bots: bots.size, running: [...bots.values()].filter(b => b.proc).length,
       threadsHeapTotalMb: +per.reduce((a, x) => a + x.totalMb, 0).toFixed(1), threadsHeapUsedMb: +per.reduce((a, x) => a + x.usedMb, 0).toFixed(1), startQueue: startQ.length, cachedStateFiles: SF.size, candleCoins: Object.keys(CF).length, perThread: per}));
   } catch (e) {}
 }, 60e3);

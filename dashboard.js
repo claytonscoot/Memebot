@@ -63,7 +63,7 @@ async function load() {
   { const sw = $('switchBox'); if (sw) { sw.hidden = SRV_OK > 0; sw.textContent = 'The bots are switching over to a new version (or the server is not answering). Open trades keep their saved stops; figures below may be a few minutes old. This usually clears within a minute or two.'; } SRV_OK = 0; SRV_FAIL = 0; }
   { const h = await fromServer('audit-data/helius.json'); const el = $('heliusUse'); if (el) { el.hidden = !h; if (h) { const t = h.today || {}, hl = t.helius, pb = t.public; el.textContent = `Helius (free plan), our own count (estimate): ${Number(h.total).toLocaleString()} calls this month, on pace for about ${Number(h.projectedMonth || 0).toLocaleString()} of ${Number(h.freeLimit).toLocaleString()} free. The bots switch to the public servers at ${Number(h.cap).toLocaleString()}, so it never costs money.` + (hl ? ` Today Helius: ${hl.calls} calls, ${hl.limited} refused, avg ${hl.avgMs} ms.` : '') + (pb ? ` Public servers: ${pb.calls} calls, ${pb.limited} refused, avg ${pb.avgMs} ms.` : ''); } } }
   { const b = await fromServer('audit-data/breaker.json'); const el = $('breakerBox'); if (el) { el.hidden = !b; if (b) { const age = Math.round((Date.now() - b.at) / 60e3); el.innerHTML = `<b>60% loss stop:</b> ${esc(b.status)} · wallet ${usd(b.current)} vs today's high ${usd(b.reference)} (down ${b.declinePct.toFixed(1)}%, trips at 60%) · last reading ${age} min ago${b.source && b.source !== 'whole-wallet reading' ? ' (' + esc(b.source) + ')' : ''}${age > 10 ? ' <b class="dn">(stale)</b>' : ''}. It only stops new buys; open trades keep their own stops.`; } } }
-  loadFunnel();
+  loadFunnel(); loadHealth();
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
@@ -401,4 +401,13 @@ async function loadFunnel() {
   const R = F.repeat ? Object.entries(F.repeat).sort((a, b) => b[1].positions - a[1].positions) : [];
   if (R.length) html += `<details class="fold2"><summary><b>Repeat trading by coin</b> <span class="sub">(whole positions, after costs)</span></summary><div class="scroll"><table><thead><tr><th>Coin</th><th>Trades</th><th>In</th><th>Net</th><th>Win</th><th>Avg win</th><th>Avg loss</th><th>Re-buys &lt;1 h</th><th>Campaigns</th></tr></thead><tbody>${R.map(([c, r]) => `<tr><td>${esc(c)}</td><td>${r.positions}</td><td>${usd(r.invested)}</td><td class="${r.net >= 0 ? 'up' : 'dn'}">${sgn(r.net)}</td><td>${r.winRate ?? '–'}%</td><td>${r.avgWin == null ? '–' : sgn(r.avgWin)}</td><td>${r.avgLoss == null ? '–' : sgn(r.avgLoss)}</td><td>${r.reentries}</td><td>${r.campaigns}</td></tr>`).join('')}</tbody></table></div><p class="note">Net already includes trading costs (estimated about 3% of what went in per round trip). Re-buys = a new buy within an hour of the last sale.</p></details>`;
   box.innerHTML = html;
+}
+
+// ---------- Server health (MB-50, Dec 3 9:45 PM CT): memory against the 2 GB limit, load level, bots, restarts ----------
+async function loadHealth() {
+  const M = await fromServer('audit-data/memory.json'), el = $('healthBox'); if (!el) return;
+  if (!M || !M.rssMb) { el.innerHTML = '<b>Server health:</b> no reading yet.'; return; }
+  const pct = Math.round(M.rssMb / (M.limitMb || 2048) * 100), up = Math.round((Date.now() - (M.startedAt || M.at)) / 60e3), age = Math.round((Date.now() - M.at) / 60e3);
+  const st = up < 10 ? ['RECOVERING', 'c-y'] : M.level >= 2 ? ['CRITICAL RESOURCE PRESSURE', 'c-r'] : M.level === 1 ? ['REDUCED RESEARCH MODE', 'c-o'] : pct >= 65 ? ['ELEVATED', 'c-y'] : ['NORMAL', 'c-g'];
+  el.innerHTML = `<span class="dotc ${st[1]}"></span><b>Server health: ${st[0]}</b> · memory ${(M.rssMb / 1024).toFixed(2)} of ${((M.limitMb || 2048) / 1024).toFixed(0)} GB (${pct}%) · highest since restart ${(M.peakMb / 1024).toFixed(2)} GB · ${M.running}/${M.bots} bots running · ${M.holding ?? '?'} open trade${M.holding === 1 ? '' : 's'} protected · last restart ${up < 90 ? up + ' min' : Math.round(up / 60) + ' h'} ago${M.startQueue ? ` · ${M.startQueue} idle bot${M.startQueue === 1 ? '' : 's'} waiting for memory` : ''}${age > 5 ? ` <b class="dn">(reading ${age} min old)</b>` : ''}. Sells and stops never pause; new buys wait only at critical memory.`;
 }

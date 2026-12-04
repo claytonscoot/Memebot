@@ -2172,7 +2172,7 @@ while (now() < end) {
   } catch (e) { S.lastError = e.message; log('Check failed: ' + e.message); }
   S.tick++;
   try { const q = await equity(); if (Number.isFinite(q)) S.equity = q; } catch (e) {}
-  if (Number.isFinite(S.equity)) { S.curve.push([now(), +S.equity.toFixed(4)]); if (S.curve.length > 4000) S.curve = S.curve.filter((_, i) => i % 2 === 0); }
+  if (Number.isFinite(S.equity)) { S.curve.push([now(), +S.equity.toFixed(4)]); if (S.curve.length > 1500) S.curve = S.curve.filter((_, i) => i % 2 === 0); } // MB-50: display-only equity curve, was up to 4000 points per bot
   save();
   const wait = TICK_MS - (now() - t0);
   if (now() + wait >= end) break;
