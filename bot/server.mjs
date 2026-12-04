@@ -12,7 +12,7 @@ import {createClient} from 'redis';
 import {Worker, BroadcastChannel} from 'node:worker_threads';
 import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
 import * as RES from './resource.mjs';
-import {fenceCheck as fenceCheckX} from './fence.mjs';
+import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
 import {discoveryScore, rotate, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
@@ -91,7 +91,8 @@ function coinList() {
     const key = f.replace('-config.json', '');
     if (POOL.parked[key]) { // parked in the shared pool: no thread, unless it somehow holds a trade or has a transaction open
       let st = {}; try { st = JSON.parse(fs.readFileSync(`${bd}/${key}.json`, 'utf8')); } catch (e) {}
-      if (!st.pos && !st.pendingTx && !st.exitPending && st.waiting !== 'Buying') continue;
+      let rv = null; try { rv = JSON.parse(fs.readFileSync(`${ROOT}/.data/cash-reservations.json`, 'utf8'))[`${bd}/${key}.json`]; } catch (e) {}
+      if (!st.pos && !st.pendingTx && !st.exitPending && st.waiting !== 'Buying' && !(rv && rv.until > now())) continue;
       delete POOL.parked[key]; say(`[pool] ${key}: unparked because it holds a trade or has a transaction open`);
     }
     out.push({id: 'bounce-' + key, cfg: `${bd}/${f}`, branch: 'bounce-data', file: `${key}.json`});
@@ -100,7 +101,7 @@ function coinList() {
   for (const x of out) { try { x.mint = JSON.parse(fs.readFileSync(x.cfg, 'utf8')).contract; } catch (e) {} }
   const seen = new Map(); for (const x of out) if (x.mint) seen.set(x.mint, (seen.get(x.mint) || 0) + 1);
   if ([...seen.values()].some(n => n > 1)) {
-    for (const x of out) if (seen.get(x.mint) > 1) { try { x.holding = !!JSON.parse(fs.readFileSync(`${branchDir(x.branch)}/${x.file}`, 'utf8')).pos; } catch (e) {} }
+    for (const x of out) if (seen.get(x.mint) > 1) { try { const s = JSON.parse(fs.readFileSync(`${branchDir(x.branch)}/${x.file}`, 'utf8')); x.holding = !!(s.pos || s.pendingTx || s.exitPending || s.waiting === 'Buying'); } catch (e) {} } // pool v2: a bot with money in motion (open trade, unresolved transaction, sell in progress, buying) keeps ownership
     const r = onePerMint(out); OWN.dropped = r.dropped; OWN.conflicts = r.conflicts; setOwners(r.keep, r.conflicts);
     if (r.dropped.length && now() - (OWN.saidAt || 0) > 30 * 60e3) { OWN.saidAt = now(); say(`[owner] one bot per coin: not running ${r.dropped.join(', ')} (another bot already trades that contract)`); }
     if (r.conflicts.length) say(`[owner] WARNING two bots hold the same coin: ${JSON.stringify(r.conflicts)}`);
@@ -114,7 +115,9 @@ const OWN = {dropped: [], conflicts: []};
 // first in onePerMint order is the ONE seller (it sells the real wallet balance, which covers both records); the other's
 // sends are refused and the conflict is reported. Checked by the bot right before signing (/own) and before a buy reserves cash.
 const OWNERS = new Map(); // mint -> bot id
-function setOwners(list, conflicts) { OWNERS.clear(); for (const x of list) if (x.mint && !OWNERS.has(x.mint)) OWNERS.set(x.mint, x.id); for (const c of conflicts) OWNERS.set(c.mint, c.ids[0]); }
+function setOwners(list, conflicts) { OWNERS.clear(); for (const x of list) if (x.mint && !OWNERS.has(x.mint)) OWNERS.set(x.mint, x.id); for (const c of conflicts) OWNERS.set(c.mint, c.ids[0]);
+  const held = applyClaims(OWNERS, CLAIMS, bots, now()); if (held.length) say(`[owner] ownership change held: a send is in flight for ${held.map(h => h.id).join(', ')}`); }
+const CLAIMS = new Map(); // mint -> {id, gen, until}: a send in flight (bot/fence.mjs claim)
 const fenceCheck = (id, gen, mint) => fenceCheckX(bots, OWNERS, id, gen, mint);
 
 // ---- bounce watch list (owner, Dec 2: "more tickers"). bot/bounce-coins.json holds rug-checked coins. The server watches
@@ -200,7 +203,7 @@ async function bounceWatch() {
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
     const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
-    hunt.push({mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!st.pos, buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score});
+    hunt.push({mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score});
   }
   const cands = [];
   for (const c of list) {
@@ -231,33 +234,59 @@ async function bounceWatch() {
       minLiquidity: 50000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
     changed = true; logEv('promoted', c.symbol, c.why); say(`[funnel] ${c.symbol} promoted to the hunt list: ${c.why}`);
   }
-  // ---- Shared idle-watch pool (pool-v1): park rotating bots that are clearly nowhere near a buy; wake them on any setup sign.
+  // ---- Shared idle-watch pool (pool-v2, bot/pool.mjs): park rotating bots that are clearly nowhere near a buy; wake them on
+  // any developing-setup sign; stratified recall probes; a wake record per wake (trigger, latency, authoritative result, buy).
   try {
     poolLoad(); const t = now(), demotedKeys = new Set(dec.demote.map(d => d.bot.key));
+    POOL.confHist ||= {}; POOL.sigSince ||= {}; POOL.probeIdx ||= 0;
     for (const k of Object.keys(POOL.parked)) if (demotedKeys.has(k) || !fs.existsSync(`${dir}/${k}-config.json`)) delete POOL.parked[k];
-    const sigOf = (mint, sym) => { const sc = FUNNEL.scores[mint] || scoreOf(mint, sym); return {score: sc.stale ? null : sc.score, supportPts: sc.parts?.find(p => p.k === 'support')?.pts ?? 0, ch1h: sc.ch1h ?? null, ch24h: sc.ch24h ?? null}; };
+    let rsv = {}; try { rsv = JSON.parse(fs.readFileSync(`${ROOT}/.data/cash-reservations.json`, 'utf8')); } catch (e) {}
+    const reserved = key => { const v = rsv[`${dir}/${key}.json`]; return !!(v && v.until > t); };
+    const chs = Object.values(FUNNEL.scores).map(x => x.ch1h).filter(Number.isFinite).sort((x, y) => x - y), mktCh1h = chs.length >= 5 ? chs[Math.floor(chs.length / 2)] : null;
+    const sigOf = (mint, sym, parkScore = null) => { const sc = FUNNEL.scores[mint] || scoreOf(mint, sym), bp = bestPrice(mint), price = bp?.usdPrice ?? wp[mint]?.usdPrice ?? null;
+      const sup = watch[mint]?.lines && price ? levelsAt(watch[mint].lines, price).sup?.v ?? null : null, inf = infos[mint] && t - (infoAtMs[mint] || 0) < 5 * 60e3 ? infos[mint] : null;
+      const score = sc.stale ? null : sc.score;
+      return {score, supportPts: sc.parts?.find(p => p.k === 'support')?.pts ?? 0, ch1h: sc.ch1h ?? null, ch24h: sc.ch24h ?? null, price, priceAgeS: bp?.at ? Math.round((t - bp.at) / 1e3) : null,
+        candleAgeMin: CF[mint]?.h1?.at ? Math.round((t - CF[mint].h1.at) / 60e3) : null,
+        f: POOLX.features({h1: CF[mint]?.h1?.rows || [], price, t, info: inf, support: sup, ch1h: sc.ch1h ?? null, ch24h: sc.ch24h ?? null, mktCh1h, score, parkScore})}; };
+    const track = (r, st, fresh) => { // authoritative evaluation by the woken thread (point in time: only state written after the wake)
+      if (!fresh || !(st.updated > r.at) || r.done) return;
+      const conf = st.pos ? null : st.confidence ?? null;
+      if (r.readyAt == null) { r.readyAt = st.updated; r.firstConf = conf; r.firstBlocked = String(st.blocked || st.waiting || '').slice(0, 120); }
+      if (conf != null) r.maxConf = Math.max(r.maxConf ?? 0, conf);
+      if (conf != null && conf >= 70 && r.at70 == null) { r.at70 = st.updated; r.price70 = st.price ?? null; }
+      if (st.pos && (st.pos.at ?? t) >= r.at && !r.bought) { r.bought = true; r.buyAt = st.pos.at ?? t; r.buyPrice = st.pos.entry ?? null; }
+    };
     const ph = [];
     for (const a of active.slice(0, MAX_BOUNCE)) {
       if (!fs.existsSync(`${dir}/${a.f}`) || POOL.parked[a.key] || demotedKeys.has(a.key)) continue;
       let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
       const fresh = st.updated && t - st.updated < 3 * 60e3, conf = fresh ? st.confidence ?? null : null;
       POOL.lowSince[a.key] = conf != null && conf < POOLX.P.parkConf ? (POOL.lowSince[a.key] || t) : 0;
-      for (const pr of POOL.probes) if (pr.key === a.key && !pr.done && fresh && st.updated > pr.at) pr.maxConf = Math.max(pr.maxConf ?? 0, conf ?? 0);
-      for (const w of POOL.wakes) if (w.key === a.key && t - w.at < 30 * 60e3 && fresh && st.updated > w.at) w.maxConf = Math.max(w.maxConf ?? 0, conf ?? 0);
-      ph.push({key: a.key, holding: !!st.pos, buying: st.waiting === 'Buying', pending: !!st.pendingTx || !!st.exitPending, conf, lowSince: POOL.lowSince[a.key],
+      if (conf != null) POOL.confHist[a.key] = (POOL.confHist[a.key] || []).concat([[t, conf]]).filter(x => t - x[0] <= 8 * 60e3);
+      for (const r of POOL.probes) if (r.key === a.key) track(r, st, fresh);
+      for (const r of POOL.wakes) if (r.key === a.key && t - r.at < 30 * 60e3) track(r, st, fresh);
+      ph.push({key: a.key, holding: !!st.pos, buying: st.waiting === 'Buying', pending: !!st.pendingTx || !!st.exitPending, reserved: reserved(a.key),
+        owned: OWNERS.size ? OWNERS.get(a.cfg.contract) === 'bounce-' + a.key : true, conf, confHist: POOL.confHist[a.key], lowSince: POOL.lowSince[a.key],
         startedAt: Math.max(POOL.wokeAt[a.key] || 0, a.cfg._startedAt || 0) || null, probeUntil: POOL.probes.find(p => p.key === a.key && !p.done)?.until || 0, sig: sigOf(a.cfg.contract, a.cfg.coinName)});
     }
-    for (const pr of POOL.probes) if (!pr.done && t > pr.until) { pr.done = true; logEv('probe done', pr.symbol, `recall probe: best buy confidence ${pr.maxConf ?? 'none'}${(pr.maxConf ?? 0) >= 70 ? ' (MISSED by the wake rules)' : ''}`, {score: 'buy confidence v1'}); }
-    for (const k of Object.keys(POOL.parked)) { const p = POOL.parked[k]; p.sig = sigOf(p.mint, p.symbol); }
+    for (const pr of POOL.probes) if (!pr.done && t > pr.until) { pr.done = true; logEv('probe done', pr.symbol, `recall probe (${pr.cat || 'v1'}): best buy confidence ${pr.maxConf ?? 'none'}${(pr.maxConf ?? 0) >= 70 ? ' (MISSED by the wake rules: false negative)' : ' (true negative)'}`, {score: 'buy confidence v1', cat: pr.cat, prob: pr.prob}); }
+    for (const w of POOL.wakes) if (!w.done && t - w.at >= 30 * 60e3) { w.done = true; w.result = (w.maxConf ?? 0) >= 70 ? 'true positive' : 'false positive'; }
+    for (const k of Object.keys(POOL.parked)) { const p = POOL.parked[k]; p.sig = sigOf(p.mint, p.symbol, p.parkScore ?? null);
+      if (POOLX.wakeWhy(p.sig)) POOL.sigSince[k] ||= t; else delete POOL.sigSince[k]; }
     const free = MEM.level === 0 ? Infinity : MEM.level === 1 ? Math.max(0, (MEM.idleCap ?? 0) - runningIdle()) : 0;
-    const pd = POOLX.decide({hunt: ph, parked: POOL.parked, t, level: MEM.level, lastProbeAt: POOL.lastProbeAt, freeSlots: free});
-    for (const x of pd.park) { const a = active.find(y => y.key === x.key); if (!a) continue;
-      POOL.parked[x.key] = {since: t, mint: a.cfg.contract, symbol: a.cfg.coinName, why: x.why, sig: sigOf(a.cfg.contract, a.cfg.coinName)};
-      changed = true; logEv('parked', a.cfg.coinName, x.why + '; thread stopped, still watched by the shared pool, learning kept', {worker: 'terminated', score: 'buy confidence v1'}); }
+    const pd = POOLX.decide({hunt: ph, parked: POOL.parked, t, level: MEM.level, lastProbeAt: POOL.lastProbeAt, freeSlots: free, probeIdx: POOL.probeIdx});
+    for (const x of pd.park) { const a = active.find(y => y.key === x.key); if (!a) continue; const sg = ph.find(h => h.key === x.key)?.sig || sigOf(a.cfg.contract, a.cfg.coinName);
+      POOL.parked[x.key] = {since: t, mint: a.cfg.contract, symbol: a.cfg.coinName, why: x.why, sig: sg, parkScore: sg.score, parkConf: x.conf, promotedAt: a.cfg._startedAt || null};
+      delete POOL.confHist[x.key];
+      changed = true; logEv('parked', a.cfg.coinName, x.why + '; thread stopped, still watched by the shared pool, learning kept', {worker: 'terminated', score: 'buy confidence v1', fast: !!x.fast, mem: MEM.level}); }
     for (const x of pd.wake) { const p = POOL.parked[x.key]; if (!p) continue; delete POOL.parked[x.key]; POOL.wokeAt[x.key] = t; POOL.lowSince[x.key] = 0;
-      if (x.probe) { POOL.lastProbeAt = t; POOL.probes.push({key: x.key, symbol: p.symbol, at: t, until: t + POOLX.P.probeRunMin * 60e3}); POOL.probes = POOL.probes.filter(q => t - q.at < 7 * 864e5).slice(-200); }
-      else { POOL.wakes.push({key: x.key, symbol: p.symbol, at: t, why: x.why}); POOL.wakes = POOL.wakes.filter(q => t - q.at < 7 * 864e5).slice(-300); }
-      changed = true; logEv(x.probe ? 'probe' : 'woke', p.symbol, x.why + '; thread started with its saved state (learning restored)', {worker: 'created', score: 'discovery v1'}); }
+      const rec = {key: x.key, mint: p.mint, symbol: p.symbol, at: t, why: x.why, prevScore: p.parkScore ?? null, score: p.sig?.score ?? null, price: p.sig?.price ?? null, priceAgeS: p.sig?.priceAgeS ?? null,
+        candleAgeMin: p.sig?.candleAgeMin ?? null, f: p.sig?.f || {}, parkedMin: Math.round((t - p.since) / 60e3), mem: MEM.level, rssMiB: Math.round(rssMiB())};
+      if (x.probe) { POOL.lastProbeAt = t; POOL.probeIdx = x.nextIdx ?? 0; POOL.probes.push({...rec, until: t + POOLX.P.probeRunMin * 60e3, cat: x.cat, prob: x.prob, n: x.n, method: x.method}); POOL.probes = POOL.probes.filter(q => t - q.at < 7 * 864e5).slice(-300); }
+      else { POOL.wakes.push({...rec, triggers: x.triggers, cls: x.cls, detectedAt: POOL.sigSince[x.key] || t}); POOL.wakes = POOL.wakes.filter(q => t - q.at < 7 * 864e5).slice(-400); }
+      delete POOL.sigSince[x.key];
+      changed = true; logEv(x.probe ? 'probe' : 'woke', p.symbol, x.why + '; thread started with its saved state (learning restored)', {worker: 'created', score: 'discovery v1', cls: x.cls, triggers: x.triggers, cat: x.cat, mem: MEM.level}); }
     poolSave();
   } catch (e) { say('[pool] ' + String(e.message).slice(0, 160)); }
   try { fs.writeFileSync(memFile, JSON.stringify(Object.fromEntries(Object.entries(fmem).filter(([, v]) => now() - (v.demotedAt || 0) < 864e5 || v.okChecks || v.lowSince)))); } catch (e) {}
@@ -284,6 +313,10 @@ function funnelSnap() {
   }
   const sec = h => h.holding ? 'OPEN POSITIONS' : h.band === 'PRIME' ? 'PRIME' : h.band === 'STRONG' ? 'IN THE HUNT' : h.band === 'DEVELOPING' ? 'DEVELOPING' : 'BROADER WATCHLIST';
   for (const h of hunt) h.section = sec(h);
+  // ticker status, separate from worker status (ChatGPT 11:20 PM #17): Funded / Execution-ready / Developing / Hunt for coins
+  // with a thread; parked coins are listed in pool.parked as Parked or Developing (parked). A thread gives no ticker preference.
+  for (const h of hunt) { const k = h.id.replace(/^bounce-/, ''), tr = POOLX.confTrend(POOL.confHist?.[k], t);
+    h.status = h.holding ? 'Funded' : h.stale ? 'Data loading' : h.conf >= 70 ? 'Execution-ready' : (tr != null && tr >= POOLX.P.risingPts) || h.conf >= 50 ? 'Developing' : 'Hunt'; }
   const order = {'OPEN POSITIONS': 0, PRIME: 1, 'IN THE HUNT': 2, DEVELOPING: 3, 'BROADER WATCHLIST': 4};
   hunt.sort((a, b) => order[a.section] - order[b.section] || (b.conf ?? -1) - (a.conf ?? -1));
   const inHunt = new Set(hunt.map(h => h.mint));
@@ -295,8 +328,8 @@ function funnelSnap() {
     levels: {broad: tiers.broad ?? null, liquidityOk: tiers.liquidityOk ?? null, screened: tiers.listed ?? null, qualified: FUNNEL.qualified, detailed: Object.values(FUNNEL.scores).filter(s => !s.stale).length,
       hunt: hunt.filter(h => !h.holding).length, funded: hunt.filter(h => h.holding).length, rotatingSlots: MAX_BOUNCE, screenerAt: SCR?.updated || null},
     noneAttractive: attractive === 0, attractive, hunt, watchlist, events: FUNNEL.events.slice(0, 40), repeat: rs,
-    pool: {v: POOLX.POOL_VERSION, params: POOLX.P, parked: Object.values(POOL.parked).map(p => ({coin: p.symbol, mint: p.mint, since: p.since, why: p.why, discovery: p.sig?.score ?? null, ch1h: p.sig?.ch1h ?? null})),
-      recall: POOLX.recall(POOL.probes), probes: POOL.probes.slice(-10), wakes24h: POOL.wakes.filter(w => t - w.at < 864e5).length, wakesReached70: POOL.wakes.filter(w => t - w.at < 864e5 && (w.maxConf ?? 0) >= 70).length, threadsRunning: runningIdle()},
+    pool: {v: POOLX.POOL_VERSION, params: POOLX.P, parked: Object.values(POOL.parked).map(p => { const w = POOLX.wakeWhy(p.sig || {}); return {coin: p.symbol, mint: p.mint, since: p.since, why: p.why, discovery: p.sig?.score ?? null, parkScore: p.parkScore ?? null, ch1h: p.sig?.ch1h ?? null, status: w ? 'Developing (parked, waiting for a slot)' : 'Parked', signal: w?.why || null}; }),
+      recall: POOLX.recall(POOL.probes, POOL.wakes), probes: POOL.probes.slice(-10), wakes: POOL.wakes.slice(-15), wakes24h: POOL.wakes.filter(w => t - w.at < 864e5).length, wakesReached70: POOL.wakes.filter(w => t - w.at < 864e5 && (w.maxConf ?? 0) >= 70).length, threadsRunning: runningIdle()},
     note: 'Ticker colors use the real buy confidence (needs 70+ to buy). Discovery score only ranks coins without a bot; it never buys.'};
   try { fs.writeFileSync(`${branchDir('audit-data')}/funnel.json`, JSON.stringify(out)); } catch (e) {}
 }
@@ -674,6 +707,11 @@ setInterval(async () => {
       if (t - (st.updated || 0) > 90e3) prot.push(`${nm}: bot has not checked in for ${Math.round((t - (st.updated || 0)) / 1e3)} s`);
       if (st.priceAt && t - st.priceAt > 90e3) prot.push(`${nm}: price is ${Math.round((t - st.priceAt) / 1e3)} s old`);
       if (st.pendingTx && t - (st.pendingTx.sentAt || t) > 120e3) prot.push(`${nm}: waiting on a ${st.pendingTx.kind} whose outcome is unknown (${Math.round((t - st.pendingTx.sentAt) / 60e3)} min)`);
+      { const rl = (st.readyLog || []).filter(r => r.kind === 'sell' && t - r.at < 30 * 60e3).slice(0, 2); // pool v2 (#23): the 10-min sell dry runs
+        if (rl.length === 2 && rl.every(r => !r.ok)) prot.push(`${nm}: last 2 sell dry runs failed (${rl[0].stage}: ${String(rl[0].why || '').slice(0, 50)})`);
+        if (rl[0] && !rl[0].ok && /none of this coin|unreadable/.test(rl[0].why || '')) prot.push(`${nm}: wallet reconciliation failed (${rl[0].why})`); }
+      if (st.cfg?.contract && !bestPrice(st.cfg.contract)) prot.push(`${nm}: no fresh price from Jupiter or the DexScreener backup`);
+      if (st.cfg?.contract && OWNERS.size && OWNERS.get(st.cfg.contract) && OWNERS.get(st.cfg.contract) !== b.c.id && !(OWN.conflicts || []).some(c => c.mint === st.cfg.contract)) prot.push(`${nm}: this holding bot is not the coin's sell owner (${OWNERS.get(st.cfg.contract)})`);
       if (st.exitPending && (st.exitPending.fails || 0) >= 2) prot.push(`${nm}: protective sell failed ${st.exitPending.fails} times (${String(st.exitPending.why || '').slice(0, 60)})`);
     }
     for (const c of OWN.conflicts || []) prot.push(`two bots claim the same coin (${c.ids.join(', ')}): only ${c.ids[0]} may sell`);
@@ -929,7 +967,7 @@ function handle(req, res) {
     const c = setPause('you pressed Pause on the dashboard', 'owner');
     res.writeHead(200, hdr); return res.end(JSON.stringify(c));
   }
-  if (u.pathname === '/own') { const why = fenceCheck(u.searchParams.get('id'), u.searchParams.get('gen'), u.searchParams.get('mint')); res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify({ok: !why, why})); }
+  if (u.pathname === '/own') { const id = u.searchParams.get('id'), gen = u.searchParams.get('gen'), mint = u.searchParams.get('mint'), why = fenceCheck(id, gen, mint); if (!why) claim(CLAIMS, mint, id, gen, now()); res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify({ok: !why, why})); }
   if (u.pathname === '/jupq') { // bot threads' Jupiter calls (MB-48 queue)
     const path = u.searchParams.get('path') || '', prio = Math.max(1, Math.min(9, +u.searchParams.get('p') || 8));
     if (!/^\/(swap\/v1\/(quote|swap)|ultra\/v1\/balances\/|tokens\/v2\/|price\/v3)/.test(path)) { res.writeHead(400); return res.end('{}'); }

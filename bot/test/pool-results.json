@@ -1,10 +1,10 @@
 {
- "at": "2026-12-04T05:15:04.649Z",
+ "at": "2026-12-04T05:44:45.354Z",
  "results": [
   {
    "name": "weak idle bot is parked",
    "ok": true,
-   "notes": "buy confidence 30 (under 50 for 20 min) and no setup sign"
+   "notes": "buy confidence 30 (under 50 for 20 min), not rising, no setup sign"
   },
   {
    "name": "never parks a bot holding, buying or with a transaction open",
@@ -37,9 +37,14 @@
    "notes": ""
   },
   {
-   "name": "recall probe: oldest parked coin is woken every 30 min with no signal",
+   "name": "recall probe every 20 min, stratified (category + selection probability recorded)",
    "ok": true,
    "notes": ""
+  },
+  {
+   "name": "probe round robin skips empty categories and covers all 7 over time",
+   "ok": true,
+   "notes": "categories: nearly, improving, weak, new, noData, volatile, random"
   },
   {
    "name": "a probing bot is not parked again before its probe ends",
@@ -48,6 +53,41 @@
   },
   {
    "name": "recall counts probes that reached 70+ as misses",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "never parks a coin with a live cash reservation or whose ownership is elsewhere",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "confidence rising 5+ points in 5 min = developing: keeps the thread",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "replacement pressure: weak falling coin parks early (5 min) when a stronger parked coin waits for a slot",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "movement triggers are POSITIVE only; a big drop wakes only as a recovery check with a higher low or easing selling",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "features from closed candles: higher low, breakout, squeeze, volume, support recovery (forming candle ignored)",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "features from coin stats: buyers picking up, liquidity, easing sells, relative strength",
+   "ok": true,
+   "notes": "buyers picking up (buy share 70%)"
+  },
+  {
+   "name": "recall: TP/FP from wakes, FN/TN from probes, random-probe miss rate with a 95% interval, per trigger",
    "ok": true,
    "notes": ""
   }

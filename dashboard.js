@@ -117,11 +117,14 @@ async function load() {
       if (/Needs up on the hour/.test(w)) return 'Hourly trend not up (OLD hard rule, weighted since 5:38 PM)';
       if (/^Daily trend down/.test(w)) return 'Daily trend down (OLD hard rule, weighted since 1:55 PM)';
       if (/^Market is down.*Waiting/.test(w)) return 'Market down (OLD hard rule, weighted since 2:21 PM)';
+      // owner reads this on a phone (Dec 4): one row per rule, not one per score or per coin age
+      if (/^Market is down\. Confidence \d+/.test(w)) return 'Market is down: confidence under 70 after the market penalty';
+      if (/^Coin is only /.test(w)) return 'Coin under 1 day old (needs 1 full day of data)';
       return w.replace(/\s*\(.*?\)/g, '').replace(/[-+]?\d[\d.,]*%/g, 'X%').replace(/\$[\d.,]+[KM]?/g, '$X').replace(/\. (Bounce rule|Needs|Waiting).*$/, '').replace(/:.*$/, '').replace(/\s+/g, ' ').trim().slice(0, 90) || r.cat; };
     const by = {}; let pending = 0;
     for (const b of live) for (const r of b.S.rejects || []) { if (!r.done) { pending++; continue; }
       const k = label(r), o = by[k] ||= {n: 0, win: 0, skip: 0, sum: 0, coins: new Set(), last: 0};
-      o.n++; o.coins.add(b.name); o.last = Math.max(o.last, r.at);
+      o.n++; o.coins.add(b.name); o.last = Math.max(o.last, r.at); { const m = String(r.why || '').match(/^Market is down\. Confidence (\d+)|^Coin is only ([\d.]+) ?h old/); if (m) { const v = +(m[1] ?? m[2]); o.lo = Math.min(o.lo ?? v, v); o.hi = Math.max(o.hi ?? v, v); o.unit = m[1] ? 'confidence' : 'h old'; } }
       const mv = r.result === 'missed winner' ? 10 : r.result === 'good skip' ? -5 : Math.max(-5, Math.min(10, r.endPct ?? 0));
       o.sum += mv; r.result === 'missed winner' ? o.win++ : r.result === 'good skip' && o.skip++; }
     const rows = Object.entries(by).map(([k, o]) => ({k, ...o, gross: o.sum / o.n, net: o.sum / o.n - 3})).sort((a, b) => b.n - a.n);
@@ -130,7 +133,7 @@ async function load() {
     const best = [...big].sort((a, b) => a.net - b.net)[0], worst = big.filter(r => !safety.test(r.k)).sort((a, b) => b.net - a.net)[0]; // safety rules are mandatory, never "questionable"
     const pc = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 90 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
     if ($('rejSum')) $('rejSum').innerHTML = N ? `${N} settled, ${pending} pending · ${Sk} fell 5% first, ${W} hit +10% first · skipped buys average <b class="${netAll > 0 ? 'up' : 'dn'}">${pc(netAll)}</b> after costs` + (best ? `<br>Saving the most: ${esc(best.k)} (${pc(best.net)})` : '') + (worst && worst !== best ? `<br>Most questionable: ${esc(worst.k)} (${pc(worst.net)})` : '') : 'Tracking started, first results within a few hours.';
-    $('rejects').innerHTML = rows.map(r => `<tr><td>${esc(r.k)}</td><td>${r.n}</td><td>${r.coins.size}</td><td>${Math.round(r.win / r.n * 100)}%</td><td>${pc(r.gross)}</td><td class="${r.net > 0 ? 'up' : 'dn'}">${pc(r.net)}</td><td>${ago(r.last)}</td></tr>`).join('');
+    $('rejects').innerHTML = rows.map(r => `<tr><td>${esc(r.k)}${r.lo != null ? ` <small>(${r.unit === 'confidence' ? 'scores ' + r.lo + '–' + r.hi : r.lo + '–' + r.hi + ' h old'})</small>` : ''}</td><td>${r.n}</td><td>${r.coins.size}</td><td>${Math.round(r.win / r.n * 100)}%</td><td>${pc(r.gross)}</td><td class="${r.net > 0 ? 'up' : 'dn'}">${pc(r.net)}</td><td>${ago(r.last)}</td></tr>`).join('');
   }
   { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
   $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
@@ -401,8 +404,9 @@ async function loadFunnel() {
   html += `<details class="fold2"><summary><b>Ticker changes, last 24 h</b> <span class="sub">(${E.length ? E.length + ', last ' + ago(E[0].at) : 'none yet'})</span></summary>${E.map(e => `<div class="hrow"><b class="${up(e.kind) ? 'up' : 'dn'}">${lbl[e.kind] || esc(e.kind)} ${esc(e.coin)}</b> <span class="sub">${esc(ago(e.at))}</span><div class="sub">${esc(e.why)}</div></div>`).join('') || '<p class="note">No changes in the last 24 h.</p>'}</details>`;
   const PL = F.pool;
   if (PL) html += `<details class="fold2"><summary><b>Shared watch pool</b> <span class="sub">(${PL.parked.length} coins watched without a bot thread · ${PL.threadsRunning} rotating threads running)</span></summary>`
-    + `<p class="note">Parked coins stay on the list and are watched centrally. They wake on any setup sign (score, support, momentum, daily strength). A test wake every 30 min checks whether the pool misses buys: ${PL.recall.probes} test${PL.recall.probes === 1 ? '' : 's'}, ${PL.recall.missed} missed.</p>`
-    + PL.parked.map(p => `<div class="hrow"><span class="dotc c-n"></span><b>${esc(p.coin)}</b> <span class="sub">score ${p.discovery ?? '–'} · parked ${esc(ago(p.since))}</span><div class="sub">${esc(p.why)}</div></div>`).join('') + '</details>';
+    + `<p class="note">Parked coins stay on the list and are watched centrally. They wake on an early setup sign (rising lows, breakout, support recovery, buyers or volume picking up, stronger than the market, score jump), not only after a pump. A wake only asks the coin's own bot to look; the normal buy rules decide.</p>`
+    + `<p class="note"><b>Is the pool missing buys?</b> Test wakes every 20 min, picked across 7 groups. ${PL.recall.probes} test${PL.recall.probes === 1 ? '' : 's'}, ${PL.recall.missed} reached 70+ (missed). Normal wakes that reached 70+: ${PL.recall.TP ?? 0} of ${(PL.recall.TP ?? 0) + (PL.recall.FP ?? 0)}.${PL.recall.latency ? ' Wake to first check: about ' + Math.round(PL.recall.latency.p50Ms / 1e3) + ' s.' : ''}</p>`
+    + PL.parked.map(p => `<div class="hrow"><span class="dotc ${p.signal ? 'c-y' : 'c-n'}"></span><b>${esc(p.coin)}</b> <span class="sub">${esc(p.status || 'Parked')} · score ${p.discovery ?? '–'} · parked ${esc(ago(p.since))}</span><div class="sub">${esc(p.signal || p.why)}</div></div>`).join('') + '</details>';
   const R = F.repeat ? Object.entries(F.repeat).sort((a, b) => b[1].positions - a[1].positions) : [];
   if (R.length) html += `<details class="fold2"><summary><b>Repeat trading by coin</b> <span class="sub">(whole positions, after costs)</span></summary><div class="scroll"><table><thead><tr><th>Coin</th><th>Trades</th><th>In</th><th>Net</th><th>Win</th><th>Avg win</th><th>Avg loss</th><th>Re-buys &lt;1 h</th><th>Campaigns</th></tr></thead><tbody>${R.map(([c, r]) => `<tr><td>${esc(c)}</td><td>${r.positions}</td><td>${usd(r.invested)}</td><td class="${r.net >= 0 ? 'up' : 'dn'}">${sgn(r.net)}</td><td>${r.winRate ?? '–'}%</td><td>${r.avgWin == null ? '–' : sgn(r.avgWin)}</td><td>${r.avgLoss == null ? '–' : sgn(r.avgLoss)}</td><td>${r.reentries}</td><td>${r.campaigns}</td></tr>`).join('')}</tbody></table></div><p class="note">Net already includes trading costs (estimated about 3% of what went in per round trip). Re-buys = a new buy within an hour of the last sale.</p></details>`;
   box.innerHTML = html;

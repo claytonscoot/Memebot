@@ -1,5 +1,5 @@
 {
- "at": "2026-12-04T05:15:04.707Z",
+ "at": "2026-12-04T05:45:25.979Z",
  "results": [
   {
    "name": "current generation of the owner may trade",
@@ -40,6 +40,31 @@
    "name": "bot: server unreachable: BUY waits (fail closed), SELL goes ahead (fail open, protection first)",
    "ok": true,
    "notes": ""
+  },
+  {
+   "name": "ownership moves during quote or swap build: caught by the check after signing, nothing sent",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "ownership change right after a positive check (signed, not yet submitted): held by the claim",
+   "ok": true,
+   "notes": "b is refused until a's send is resolved"
+  },
+  {
+   "name": "unresolved confirmation: the bot with pendingTx counts as holding, so it keeps ownership after the claim expires",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "claim from a stale generation or a stopped bot is ignored (cannot pin ownership)",
+   "ok": true,
+   "notes": ""
+  },
+  {
+   "name": "restart during a transfer: the new copy has a new generation; the old copy is refused; claims expire",
+   "ok": true,
+   "notes": "the new copy resolves any saved pendingTx by its signature before sending anything"
   }
  ]
 }

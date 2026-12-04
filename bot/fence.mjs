@@ -16,3 +16,16 @@ export async function fenceProblem(kind, {url, id, gen, mint, timeoutMs = 1500})
     const j = await r.json(); return j.ok ? null : 'ownership check: ' + j.why; }
   catch (e) { return kind === 'sell' ? null : 'ownership could not be confirmed (server did not answer); the buy waits'; }
 }
+// Send claims (pool v2, ChatGPT 11:20 PM #19): a positive ownership answer is a CLAIM on the coin for `ttlMs`, covering the
+// gap between the check and the send, and the bot's own pendingTx covers the time until the outcome is known. While a
+// claim is live and its bot copy still runs with the same generation, the coin's ownership is NOT moved to another bot.
+export function claim(claims, mint, id, gen, t, ttlMs = 90e3) { claims.set(mint, {id, gen, until: t + ttlMs}); }
+export function applyClaims(owners, claims, bots, t) {
+  const kept = [];
+  for (const [mint, c] of claims) {
+    const b = bots.get(c.id);
+    if (c.until < t || !b || !b.proc || b.gen !== c.gen) { claims.delete(mint); continue; }
+    if (owners.get(mint) !== c.id) { owners.set(mint, c.id); kept.push({mint, id: c.id}); }
+  }
+  return kept; // ownership transfers held back because a send is in flight
+}

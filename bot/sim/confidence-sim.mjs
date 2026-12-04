@@ -9,7 +9,8 @@ const [IN = 'candles.json', OUT = 'sim-out'] = process.argv.slice(2);
 fs.mkdirSync(OUT, {recursive: true});
 const data = JSON.parse(fs.readFileSync(IN, 'utf8'));
 const NON_MEME = /^(SPYx|GLDx|NVDAx|CRCLx|SPCXx|SPCX|MU|JUP|JupUSD|JupSOL|RAY|wNEAR|ZEC|HYPE|STRK|CASH|MET|PUMP|TRUMP)$/;
-const coins = data.coins.filter(c => c.bars.length >= 400);
+const EXCL = new Set((process.env.EXCLUDE || '').split(',').filter(Boolean)); // e.g. EXCLUDE=QTC,CLAUDIA: re-run without outlier coins
+const coins = data.coins.filter(c => c.bars.length >= 400 && !EXCL.has(c.symbol));
 const COST = 3; // % typical round trip at $10 (fees + slippage), from the exit simulation
 
 // market breadth at each 5-min time: median 1-h change of all coins (for relative strength)
