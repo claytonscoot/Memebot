@@ -244,7 +244,7 @@ function jqPump() {
       } else if (r.ok) { JQ.backoffMs = 0; ks.ok++; } else ks.errors++;
       st.n++; if (r.ok) st.ok++; st.waitMsSum += waited; st.waitMsMax = Math.max(st.waitMsMax, waited); st.upMsSum += Date.now() - t1;
       ks.waitMsSum += waited; ks.waitMsMax = Math.max(ks.waitMsMax, waited);
-      jqAll(head, x => x.resolve({status: r.status, text, waitedMs: waited}));
+      jqAll(head, x => x.resolve({status: r.status, text, waitedMs: waited, upMs: Date.now() - t1, tries: head.tries, backoffMs: JQ.backoffMs}));
     })
     .catch(e => { JQ.stats.errors++; st.n++; ks.errors++; jqAll(head, x => x.reject(e)); })
     .finally(() => { JQ.active--; jqPump(); });
@@ -743,7 +743,7 @@ function handle(req, res) {
     // old copy for up to 60 s and still sent it: dead requests piled up (90 waiting) and kept Jupiter refusing us.
     // Now a bot's request expires after 13 s, before the bot stops waiting for it.
     const go = body => jupQueued(path, {method: req.method, body: body || null, prio, maxWaitMs: 13000, label: (u.searchParams.get('l') || '') + 'bot ' + path.split('?')[0].slice(0, 22)})
-      .then(r => { res.writeHead(r.status, {'content-type': 'application/json', 'x-queue-wait-ms': String(r.waitedMs)}); res.end(r.text); })
+      .then(r => { res.writeHead(r.status, {'content-type': 'application/json', 'x-queue-wait-ms': String(r.waitedMs), 'x-upstream-ms': String(r.upMs ?? ''), 'x-tries': String(r.tries ?? ''), 'x-backoff-ms': String(r.backoffMs ?? '')}); res.end(r.text); })
       .catch(e => { res.writeHead(e.status || 502, {'content-type': 'application/json'}); res.end(JSON.stringify({error: e.message})); });
     if (req.method === 'POST') { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => go(b)); return; }
     return go(null);

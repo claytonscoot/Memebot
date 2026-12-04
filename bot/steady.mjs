@@ -83,6 +83,9 @@ async function getJSON(url, opts = {}) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
   try {
     const r = await fetch(url, {...opts, signal: ctl.signal, headers: {accept: 'application/json', ...(opts.body ? {'content-type': 'application/json'} : {})}});
+    // Dec 3 9:20 PM (MB-58): the server's Jupiter queue reports its own timing in headers: time waiting in line, time Jupiter took,
+    // and how many tries (refusals are retried inside the queue). Kept for the sell-timing breakdown.
+    if (r.headers?.get?.('x-queue-wait-ms') != null) globalThis.__jq = {wait: +r.headers.get('x-queue-wait-ms') || 0, up: +r.headers.get('x-upstream-ms') || 0, tries: +r.headers.get('x-tries') || 1, backoff: +r.headers.get('x-backoff-ms') || 0, status: r.status};
     if (!r.ok) { if (r.status === 429 && S?.exitTiming) S.exitTiming.limited = (S.exitTiming.limited || 0) + 1; throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120)); }
     return await r.json();
   } finally { clearTimeout(t); }
@@ -293,8 +296,9 @@ async function setupLive() {
     T.stage = 'jupiter_quote'; T.provider = globalThis.__rpcName;
     // Protective sells retry a rate-limited quote quickly (3 tries) instead of waiting for the next check.
     const getQ = () => jup(`/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountRaw}&slippageBps=${Math.round(slipPct * 100)}&restrictIntermediateTokens=true`, swapKind === 'sell' ? (swapUrgent ? 1 : 2) : swapKind === 'add' ? 6 : 7);
+    T.quoteAsk = now(); globalThis.__jq = null; // time from the trigger to asking for the quote (bot-side scheduling)
     let q; for (let i = 0; ; i++) { try { q = await getQ(); break; } catch (e) { if (swapKind !== 'sell' || i >= 2 || !/HTTP 429/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 400 * (i + 1))); } }
-    T.quote = now(); T.quoteOut = q.outAmount; T.quoteIn = q.inAmount; T.impactPct = Number(q.priceImpactPct) || 0;
+    T.quote = now(); T.quoteQ = globalThis.__jq ? {...globalThis.__jq} : null; T.quoteOut = q.outAmount; T.quoteIn = q.inAmount; T.impactPct = Number(q.priceImpactPct) || 0;
     T.stage = 'price_check';
     check(q); // throws if the price is too far off what we expect
     T.stage = 'jupiter_swap';
@@ -302,8 +306,9 @@ async function setupLive() {
     // so a protective sale no longer waits for the next 5-s check. The quote age check below still applies.
     const buildSwap = () => jup('/swap/v1/swap', swapKind === 'sell' ? (swapUrgent ? 1 : 3) : swapKind === 'add' ? 6 : 7, {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
+    T.buildAsk = now(); globalThis.__jq = null;
     let s; for (let i = 0; ; i++) { try { s = await buildSwap(); break; } catch (e) { if (swapKind !== 'sell' || i >= 2 || !/HTTP 429/.test(e.message)) throw e; T.buildRetries = (T.buildRetries || 0) + 1; await new Promise(r => setTimeout(r, 400 * (i + 1))); } }
-    T.built = now();
+    T.built = now(); T.buildQ = globalThis.__jq ? {...globalThis.__jq} : null;
     // MB-48: a quote that went stale while waiting in the queue is never signed. A buy/add is simply skipped (the next
     // check re-quotes); a sell starts over with a fresh quote (at most twice).
     if (T.built - T.quote > 25e3) {
@@ -360,7 +365,7 @@ async function setupLive() {
       log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
     }
     T.confirmed = now();
-    S.lastSwapTiming = {kind: T.kind, at: T.trigger, sim: T.sim || null, sentVia: T.sentVia || null, quoteIn: T.quoteIn, decisionPrice: T.decisionPrice ?? null, priceSrc: T.priceSrc ?? null, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
+    S.lastSwapTiming = {breakdown: {schedMs: T.quoteAsk ? T.quoteAsk - T.trigger : null, quoteQueueMs: T.quoteQ?.wait ?? null, quoteJupMs: T.quoteQ?.up ?? null, quoteTries: T.quoteQ?.tries ?? null, quoteBackoffMs: T.quoteQ?.backoff ?? null, quoteTotalMs: T.quoteAsk ? T.quote - T.quoteAsk : null, checkMs: T.buildAsk ? T.buildAsk - T.quote : null, buildQueueMs: T.buildQ?.wait ?? null, buildJupMs: T.buildQ?.up ?? null, buildTries: T.buildQ?.tries ?? null, buildRetries: T.buildRetries || 0, buildTotalMs: T.buildAsk ? T.built - T.buildAsk : null}, kind: T.kind, at: T.trigger, sim: T.sim || null, sentVia: T.sentVia || null, quoteIn: T.quoteIn, decisionPrice: T.decisionPrice ?? null, priceSrc: T.priceSrc ?? null, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
     if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
     return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
   }
@@ -1104,6 +1109,101 @@ function classifyOpp(price, info) {
   if (sw != null && Math.abs(ext4) < 1.5 && (hi4 / lo4 - 1) * 100 < 3 * sw) return T('range', 'moving sideways inside its normal swing');
   return T('unclassified', 'no clear setup');
 }
+// Opportunity classifier v2 (Dec 3 9:25 PM, ChatGPT 9:05 PM #22-33). RECORD ONLY, separate from opp-v1 and the frozen V3.
+// Several labels can apply at once (primary + supporting + conflicting), each with its reason, measured in units of the
+// coin's own normal hourly swing ("vol") so a 2% move means more on a calm coin than on a wild one. Uses only data
+// available now (no future candles). Classification is not confidence and gives no points.
+const OPP2_VERSION = 'opp-v2';
+function classifyOpp2(price, info) {
+  const H = S.hist.filter(([t]) => t >= now() - 4 * 3.6e6); const span = H.length ? (now() - H[0][0]) / 3.6e6 : 0;
+  if (H.length < 60 || span < 2) return {v: OPP2_VERSION, primary: 'insufficient evidence', labels: [], conflicts: [], why: 'only ' + span.toFixed(1) + ' h of price history (needs 2 h)', at: now()};
+  const vol = Math.max(0.5, hourSwing()?.pct ?? 3), at = m => { const x = H.filter(([t]) => t <= now() - m * 60e3); return x.length ? x[x.length - 1][1] : H[0][1]; };
+  const blocks = []; for (let k = 7; k >= 0; k--) { const xs = H.filter(([t]) => t > now() - (k + 1) * 30 * 60e3 && t <= now() - k * 30 * 60e3).map(x => x[1]); if (xs.length >= 5) blocks.push({hi: Math.max(...xs), lo: Math.min(...xs)}); }
+  let HH = 0, HL = 0, LH = 0, LL = 0; for (let i = Math.max(1, blocks.length - 4); i < blocks.length; i++) { const a = blocks[i - 1], b = blocks[i]; if (b.hi > a.hi) HH++; else LH++; if (b.lo > a.lo) HL++; else LL++; }
+  const ps = H.map(x => x[1]), hi4 = Math.max(...ps), lo4 = Math.min(...ps), older = H.filter(([t]) => t <= now() - 15 * 60e3).map(x => x[1]), hiOld = older.length ? Math.max(...older) : hi4;
+  const pct = (a, b) => (a / b - 1) * 100, inVol = v => v / vol;
+  const sup = S.levels?.support, res = S.levels?.resistance;
+  const dSup = sup ? inVol(pct(price, sup)) : null, dRes = res && res > price ? inVol(pct(res, price)) : null, rangePos = hi4 > lo4 ? (price - lo4) / (hi4 - lo4) : 0.5;
+  const ch1h = pct(price, at(60)), ch15 = pct(price, at(15)), ch4h = pct(price, H[0][1]);
+  const lastH = H.filter(([t]) => t > now() - 3.6e6).map(x => x[1]), rng1h = pct(Math.max(...lastH), Math.min(...lastH)), compression = rng1h / vol;
+  let path = 0; { let prev = null; for (let m = 60; m >= 0; m -= 2) { const v = at(m); if (prev) path += Math.abs(pct(v, prev)); prev = v; } } const eff = path > 0 ? ch1h / path : 0;
+  const b5 = info?.buy5m != null && info?.sell5m ? info.buy5m / info.sell5m : null, b1 = info?.buy1h != null && info?.sell1h ? info.buy1h / info.sell1h : null;
+  const rel = S.market && !S.market.unknown && Number.isFinite(S.market.med1h) && info?.ch1h != null ? inVol(info.ch1h - S.market.med1h) : null;
+  const turning = at(2) <= price && at(5) <= at(2) * 1.001 && ch15 > -0.2 * vol, ch24 = info?.ch24h ?? null;
+  const L = [], C = [], add = (arr, label, why) => arr.push({label, why});
+  if (price > hiOld * 1.003 && (b1 ?? 1) >= 1) add(L, 'breakout', 'above the earlier 4-h high (' + pct(price, hiOld).toFixed(1) + '%) with buyers >= sellers');
+  if (price <= hiOld * 1.003 && price >= hiOld * (1 - 0.5 * vol / 100) && Math.max(...lastH) > hiOld * (1 + 0.5 * vol / 100)) add(L, 'breakout retest', 'broke the 4-h high this hour and came back to it');
+  if (HH >= 2 && HL >= 2 && eff > 0.3) add(L, 'trend continuation', HH + ' higher highs and ' + HL + ' higher lows in 2 h; steady path (efficiency ' + eff.toFixed(2) + ')');
+  if (HL >= 2 && inVol(pct(Math.max(...lastH), price)) >= 0.4 && inVol(pct(Math.max(...lastH), price)) <= 1.5 && turning) add(L, 'pullback continuation', 'higher lows; ' + inVol(pct(Math.max(...lastH), price)).toFixed(1) + ' swings under the 1-h high and turning up');
+  if (dSup != null && dSup >= 0 && dSup <= 1 && turning) add(L, 'support recovery', dSup.toFixed(1) + ' swings above support and turning up');
+  if (ch24 != null && ch24 <= -10 && HL >= 1 && turning) add(L, 'reversal', 'down ' + ch24.toFixed(0) + '% on the day, a higher low and turning up');
+  if (Math.abs(inVol(ch4h)) < 1 && rangePos > 0.15 && rangePos < 0.85 && compression >= 0.6) add(L, 'range', 'sideways for 4 h, at ' + Math.round(rangePos * 100) + '% of the range');
+  if (b1 != null && b1 >= 1.5 && Math.abs(inVol(ch1h)) < 0.5) add(L, 'accumulation', 'buying ' + b1.toFixed(1) + 'x selling (1 h) while price is flat');
+  if (rel != null && rel >= 1) add(L, 'relative strength', rel.toFixed(1) + ' swings better than the typical coin this hour');
+  if (compression < 0.6) add(L, 'compression', 'last hour moved only ' + rng1h.toFixed(1) + '% (' + Math.round(compression * 100) + '% of its normal swing)');
+  if (inVol(ch1h) > 2 && b5 != null && b5 < 1) add(C, 'exhausted movement', 'up ' + ch1h.toFixed(1) + '% in 1 h but sellers lead now');
+  if ((LH >= 2 && LL >= 2) || (dSup != null && dSup < -0.3) || (b1 != null && b1 < 0.7)) add(C, 'deterioration', [LH >= 2 && LL >= 2 ? LH + ' lower highs, ' + LL + ' lower lows' : null, dSup != null && dSup < -0.3 ? 'below support' : null, b1 != null && b1 < 0.7 ? 'sellers ' + (1 / b1).toFixed(1) + 'x buyers' : null].filter(Boolean).join('; '));
+  const order = ['breakout', 'breakout retest', 'trend continuation', 'pullback continuation', 'support recovery', 'reversal', 'accumulation', 'relative strength', 'compression', 'range'];
+  L.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+  const missing = [b1 == null ? 'no buy/sell counts' : null, sup == null ? 'no support level' : null, rel == null ? 'no market reading' : null].filter(Boolean);
+  const primary = L.length ? L[0].label : C.length ? C[0].label : 'no opportunity';
+  const why = L.length ? L[0].why : C.length ? C[0].why : 'enough data, but no structure, location or participation pattern stands out' + (missing.length ? ' (missing: ' + missing.join(', ') + ')' : '');
+  return {v: OPP2_VERSION, primary, why, labels: L, conflicts: C, reliability: missing.length ? (missing.length >= 2 ? 'low' : 'medium') : 'high', missing,
+    f: {vol: +vol.toFixed(2), HH, HL, LH, LL, dSup: dSup == null ? null : +dSup.toFixed(2), dRes: dRes == null ? null : +dRes.toFixed(2), rangePos: +rangePos.toFixed(2), ch1hVol: +inVol(ch1h).toFixed(2), compression: +compression.toFixed(2), eff: +eff.toFixed(2), b5: b5 == null ? null : +b5.toFixed(2), b1: b1 == null ? null : +b1.toFixed(2), relVol: rel == null ? null : +rel.toFixed(2)}, at: now()};
+}
+// ---- Forward exit shadow xs-v1 (Dec 3 9:15 PM, ChatGPT 9:05 PM #16-21). NO MONEY. ----
+// At every funded buy, six frozen exit policies each get their own paper copy of the SAME position (same entry price, same
+// size). Each one runs on the same live prices from then on, with its own high, lock, partial sale, stop and costs, and keeps
+// running after the funded trade closes (up to 24 h, then marked "open at horizon"). Only information available at each
+// moment is used. Costs are MODELED (not quoted, so Jupiter isn't asked for extra quotes): 1.5% per sale + $0.002 network,
+// calibrated to the ~3% round trip measured on funded trades. The result per entry: each policy's net minus J's net.
+// Frozen: changing a policy means a new version (xs-v2), never editing these.
+const XS_VERSION = 'xs-v1', XS_COST = 0.015, XS_NET = 0.002, XS_HORIZON = 24 * 3.6e6;
+const XS_POL = {
+  J: {},                                                        // live incumbent: half-gain lock from the arm level, a third at the target, then 12% trail
+  W3: {swingK: 1.5, swingMin: 4},                               // lock may give back 1.5x hourly swing (never under break-even) when the swing is 4%+
+  X2: {tpFrac: 0.5, trail: 20},                                 // runner: half at the target, rest on a 20% trail (whole position must stay >= break-even)
+  CONF1: {confExit: 45, confKeep: 75},                          // after the lock arms: sell all if confidence v2 < 45; keep only 1/3 of the gain if >= 75
+  TF1: {byTf: true},                                            // scalp: arm 4%, keep 2/3 of gain; intraday: J; day/swing: arm 10%, keep 1/3, 15% trail
+  HYB1: {swingK: 1.5, swingMin: 4, confExit: 45, runnerMin: 7}, // W3 lock + CONF1 deterioration exit + runner (half) only if the position is $7+
+};
+function xsInit(p) {
+  const vp = p.vp || {}, base = {entry: p.entry, size: p.cost, stop: p.stopFloor || p.entry * 0.9, arm: vp.arm ?? 8, tp1: vp.tp1 ?? 15, hr: hourSwing()?.pct ?? null, cls: p.thesis?.cls || 'intraday'};
+  const pol = {}; for (const k of Object.keys(XS_POL)) pol[k] = {qty: base.size / base.entry, out: 0, costs: 0, peak: base.entry, stop: base.stop, half: false, done: false, sales: 0, why: null};
+  const id = now() + ':' + MINT.slice(0, 6); p.xsId = id; (S.xsOpen ||= []).push({id, v: XS_VERSION, at: now(), mint: MINT, coin: cfg.coinName, real: !!live, ...base, pol, fundedDone: false});
+}
+function xsSell(x, frac, px, why) { const q = x.qty * frac, g = q * px, c = g * XS_COST + XS_NET; x.out += g - c; x.costs += c; x.qty -= q; x.sales++; if (frac >= 1 || x.qty <= 1e-12) { x.done = true; x.why = why; x.exitPx = px; x.exitAt = now(); } }
+function xsStep(xs, price, prev) {
+  const conf = S.c2?.score ?? null, e = xs.entry;
+  for (const [k, x] of Object.entries(xs.pol)) { if (x.done) continue; const P = XS_POL[k];
+    let arm = xs.arm, keep = 0.5, trail = P.trail ?? 12;
+    if (P.byTf) { if (xs.cls === 'scalp') { arm = 4; keep = 2 / 3; } else if (xs.cls === 'day' || xs.cls === 'swing') { arm = 10; keep = 1 / 3; trail = 15; } }
+    const cap = 1 + Math.max(1.5, Math.min(4, xs.hr || 4)) / 100; x.peak = Math.max(x.peak, prev ? Math.min(price, prev * cap) : price);
+    if (P.confKeep && conf != null && conf >= P.confKeep) keep = Math.min(keep, 1 / 3);
+    let lvl = x.stop;
+    if (x.peak >= e * (1 + arm / 100)) { lvl = Math.max(lvl, e * 1.015); let lock = e * (1 + (x.peak / e - 1) * keep);
+      if (P.swingK && xs.hr >= P.swingMin) lock = Math.min(lock, Math.max(e * 1.015, x.peak * (1 - P.swingK * xs.hr / 100)));
+      lvl = Math.max(lvl, lock);
+      if (P.confExit && conf != null && conf < P.confExit && price > e * 1.015) { xsSell(x, 1, price, 'confidence fell under ' + P.confExit); continue; } }
+    if (x.half) lvl = Math.max(lvl, e * 1.015, x.peak * (1 - trail / 100));
+    x.stop = Math.max(x.stop, lvl); // never lowered
+    if (price <= x.stop) { xsSell(x, 1, price, x.stop >= e ? 'lock/trail' : 'stop'); continue; }
+    if (!x.half && price >= e * (1 + xs.tp1 / 100)) { const frac = P.runnerMin && xs.size < P.runnerMin ? 1 : (P.tpFrac ?? 1 / 3);
+      const gain = x.qty * price - xs.size; if (frac >= 1 || gain >= Math.max(1, xs.size * 0.1)) { xsSell(x, frac, price, frac >= 1 ? 'target (too small to split)' : null); x.half = true; } }
+  }
+}
+function xsTick(price, prev) {
+  const L = S.xsOpen ||= [];
+  for (const xs of L) { if (xs.closed) continue; xsStep(xs, price, prev);
+    const all = Object.values(xs.pol).every(x => x.done);
+    if ((all && (xs.fundedDone || S.pos?.xsId !== xs.id)) || now() - xs.at > XS_HORIZON) { xs.closed = true; xs.endAt = now();
+      for (const x of Object.values(xs.pol)) { x.net = x.out + (x.done ? 0 : x.qty * price * (1 - XS_COST) - XS_NET) - xs.size; x.openAtHorizon = !x.done; }
+      const j = xs.pol.J.net; xs.diffVsJ = Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, Math.round((x.net - j) * 1000) / 1000]));
+      decide('xs_result', {v: xs.v, entryAt: xs.at, entry: xs.entry, size: xs.size, nets: Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, Math.round(x.net * 1000) / 1000])), diffVsJ: xs.diffVsJ, funded: xs.fundedPnl ?? null});
+      S.xsLog = [...(S.xsLog || []), {v: xs.v, coin: xs.coin, mint: xs.mint, at: xs.at, endAt: xs.endAt, entry: xs.entry, size: xs.size, cls: xs.cls, hr: xs.hr, funded: xs.fundedPnl ?? null,
+        pol: Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, {net: Math.round(x.net * 1000) / 1000, sales: x.sales, costs: Math.round(x.costs * 1000) / 1000, why: x.why, exitPx: x.exitPx ?? null, open: x.openAtHorizon}])), diffVsJ: xs.diffVsJ}].slice(-100); } }
+  S.xsOpen = L.filter(x => !x.closed);
+}
 function v3Shadow(price, info) {
   const V = S.v3Log ||= [];
   for (const r of V) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
@@ -1111,7 +1211,7 @@ function v3Shadow(price, info) {
     if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.result = r.first === 'up10' ? 'win' : r.first === 'down5' ? 'loss' : 'flat'; decide('v3_shadow_result', {at: r.at, score: r.score, type: r.type, result: r.result, endPct: r.endPct}); } }
   const v = S.v3, safe = info && !rugFlags(info, 0) && !chartFlags(price);
   if (v?.score >= 70 && safe && !S.pos) { const last = V[V.length - 1];
-    if (!last || now() - last.at >= 30 * 60e3) { V.push({at: now(), price, score: v.score, type: v.type, opp: S.opp?.type ?? null, parts: v.parts, funded: S.confidence, fundedNoRug: S.confNoRug, max: price, min: price, done: false}); decide('v3_shadow_buy', {score: v.score, type: v.type, price}); } }
+    if (!last || now() - last.at >= 30 * 60e3) { V.push({at: now(), price, score: v.score, type: v.type, opp: S.opp?.type ?? null, opp2: S.opp2?.primary ?? null, opp2labels: (S.opp2?.labels || []).map(x => x.label), opp2conf: (S.opp2?.conflicts || []).map(x => x.label), parts: v.parts, funded: S.confidence, fundedNoRug: S.confNoRug, max: price, min: price, done: false}); decide('v3_shadow_buy', {score: v.score, type: v.type, price}); } }
   S.v3Log = V.filter(r => !r.done || now() - r.at < 72 * 3.6e6).slice(-60);
 }
 // Rejected-buy tracker (ChatGPT follow-up, Dec 3 1:55 PM CT; record only). Every 30 min while a coin is blocked from
@@ -1226,6 +1326,8 @@ function canBuy(price, info) {
       if (falling && (off >= 35 || (off >= 20 && info.ch24h >= 100))) return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)';
     }
   }
+  if (S.tune?.needBuyers && !(info?.buy5m > info?.sell5m)) return 'Lesson from a loss on this coin: needs more buyers than sellers (5 min) first';
+  if (S.tune?.minSwing) { const sw = hourSwing()?.pct; if (!(sw >= S.tune.minSwing)) return 'Lesson from a loss on this coin: needs an hourly swing of ' + S.tune.minSwing + '%+ (now ' + (sw == null ? 'unknown' : sw.toFixed(1) + '%') + ')'; }
   if (S.tune?.minConf) { const C = confidence(price, info); if (C.score < S.tune.minConf) return 'Tuned for this coin: needs confidence ' + S.tune.minConf + '+ (now ' + C.score + '), from its loss reviews'; }
   if (cfg.rugGuard) {
     // Looks back over the last 20 minutes of the price chart (loaded from 5-min candles at startup, so no waiting),
@@ -1332,6 +1434,12 @@ function startReview(t, p, why) {
     const m = Math.min(75, Math.max(T.minConf || 0, c.conf + 10));
     if (m > (T.minConf || 0)) { S.reviews[S.reviews.length - 1].prevMinConf = T.minConf || 0; tuneLog('minConf', T.minConf, m, 'quick review right after a loss bought at confidence ' + c.conf, t.at); T.minConf = m; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: right after the loss: needs confidence ' + m + '+ (bought at ' + c.conf + ')'); T.notes = T.notes.slice(0, 8); }
   }
+  // Targeted lessons (Dec 3 9:30 PM, ChatGPT 9:05 PM #36; CATE): a higher overall bar can still be reached with unrelated
+  // points, so the weak PART of the buy is also checked directly next time. Each is logged in the tuning log.
+  //  - bought while sellers outnumbered buyers -> the next buy of this coin needs more buyers than sellers (5 min)
+  //  - bought a calm coin (per-bar swing under 1.2%) -> the next buy needs an hourly swing of 3.5%+ (room to beat ~3% costs)
+  if (/more sellers than buyers/.test(c.confWhy || '') && !T.needBuyers) { tuneLog('needBuyers', false, true, 'lost after buying while sellers outnumbered buyers', t.at); T.needBuyers = true; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: next buy needs more buyers than sellers (this loss was bought with sellers ahead)'); }
+  if (c.noise != null && c.noise < 1.2 && !(T.minSwing >= 3.5)) { tuneLog('minSwing', T.minSwing ?? null, 3.5, 'lost on a calm coin (' + c.noise.toFixed(2) + '% per bar)', t.at); T.minSwing = 3.5; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: next buy needs an hourly swing of 3.5%+ (this loss was a calm coin)'); }
   log('Quick loss review: a re-buy in the next ' + REVIEW_H + 'h needs the price back above ' + mcOrPx(t.exit) + (T.minConf ? ' and confidence ' + T.minConf + '+' : '') + '.');
 }
 // Review (Dec 3): every automatic tuning change is logged with old value, new value, reason, and later how the next
@@ -1574,7 +1682,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03l'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03m'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1652,6 +1760,7 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
   if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
   { const whole = p.costUnknown ? null : (p.outSoFar || 0) + out - (p.capIn ?? p.cost); // whole position incl. earlier partial sales
+    { const xs = (S.xsOpen || []).find(x => x.id === p.xsId); if (xs) { xs.fundedDone = true; xs.fundedPnl = whole; xs.fundedWhy = why; } }
     S.lastWinExit = whole != null && whole > 0 ? {mint: MINT, price: px.coin, at: now(), why, conf: S.confidence ?? null, floor: p.stopFloor ?? null, pnl: whole} : null; }
   S.lastExitRug = /^Rug/.test(why); if (S.lastExitRug) S.rugBlockedAt = now();
   if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
@@ -1716,6 +1825,7 @@ async function step() {
   S.price = px.coin; S.solPrice = px.sol; S.mcap = mcapOf(px.coin, info);
   try { S.tfConf = tfConfidence(px.coin, info); } catch (e) { S.tfConf = null; }
   try { S.c2 = confV2(px.coin, info); } catch (e) { S.c2 = {v: 2, error: String(e.message).slice(0, 80), at: now()}; }
+  try { if (S.pos && !S.pos.xsId && !S.pos.unresolved) xsInit(S.pos); xsTick(px.coin, prev); } catch (e) { S.xsErr = String(e.message).slice(0, 80); }
   if (Number.isFinite(S.confidence)) { const ct = S.confTrail ||= []; if (!ct.length || now() - ct[ct.length - 1][0] >= 5 * 60e3) { ct.push([now(), S.confidence]); if (ct.length > 13) ct.shift(); } }
   const T = live || paper;
 
@@ -1822,7 +1932,7 @@ async function step() {
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   // Confidence V3 (shadow only, no money): scored every tick while not holding, logs "would buy" moments and how they turned out.
-  try { S.opp = classifyOpp(px.coin, info); S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
+  try { S.opp = classifyOpp(px.coin, info); try { S.opp2 = classifyOpp2(px.coin, info); } catch (e) { S.opp2 = {v: 'opp-v2', primary: 'error', why: String(e.message).slice(0, 80)}; } S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
   trackRejects(px.coin, why);
@@ -1900,7 +2010,7 @@ function makeThesis(p, C, pct, total) {
   const res = S.levels?.resistance, sup = S.levels?.support;
   const stopGuess = p.bounce?.stop || p.entry * 0.9, down = Math.min(10, Math.max(0, (1 - stopGuess / p.entry) * 100));
   const up = res && res > p.entry ? (res / p.entry - 1) * 100 : 15;
-  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, entryV3: S.v3?.score ?? null, opportunity: S.opp ? {type: S.opp.type, why: S.opp.why, v: S.opp.v} : null, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
+  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, entryV3: S.v3?.score ?? null, opportunity: S.opp ? {type: S.opp.type, why: S.opp.why, v: S.opp.v} : null, opportunity2: S.opp2 ? {primary: S.opp2.primary, why: S.opp2.why, labels: S.opp2.labels, conflicts: S.opp2.conflicts, reliability: S.opp2.reliability, f: S.opp2.f, v: S.opp2.v} : null, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
     reason: S.bounceBuy ? 'Bounce at support: ' + S.bounceBuy.why : 'Buy rule passed', indicators: C.why, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) + '% of top coins rising this hour' + (S.downMarket ? ' (down market)' : '') : 'no market reading',
     // ChatGPT #3: a target is not an expected return. Win rates per timeframe aren't measured yet, so no expected return is claimed.
     targetPct: Math.round(up * 10) / 10, targetBasis: res && res > p.entry ? 'next resistance' : 'first sale at +15%', stopDistancePct: Math.round(down * 10) / 10,
