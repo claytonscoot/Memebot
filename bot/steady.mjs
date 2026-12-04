@@ -244,7 +244,7 @@ async function setupLive() {
   const wsolAta = PublicKey.findProgramAddressSync([kp.publicKey.toBuffer(), new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA').toBuffer(), new PublicKey(SOL).toBuffer()], ATA_PROG)[0].toBase58();
   const tokBalAta = async () => {
     let raw = 0n, dec = null;
-    for (const a of atas) {
+    await Promise.all(atas.map(async a => { // both token programs at once (was one after the other)
       for (let i = 0; ; i++) {
         // Dec 3: alternate between the two connections so one busy server ("too many requests") can't stall a sell
         try { const v = (await (i % 2 ? connIdx : conn).getTokenAccountBalance(a)).value; raw += BigInt(v.amount); dec = v.decimals; break; }
@@ -254,7 +254,7 @@ async function setupLive() {
           await sleep(500 * (i + 1) + Math.random() * 500);
         }
       }
-    }
+    }));
     if (dec == null) dec = cfg.decimals ?? 6;
     return {raw, dec, ui: Number(raw) / 10 ** dec};
   };
@@ -380,7 +380,7 @@ async function setupLive() {
       log('Swap ' + sig.slice(0, 8) + ' landed after a slow confirmation');
     }
     T.confirmed = now();
-    S.lastSwapTiming = {breakdown: {schedMs: T.quoteAsk ? T.quoteAsk - T.trigger : null, quoteQueueMs: T.quoteQ?.wait ?? null, quoteJupMs: T.quoteQ?.up ?? null, quoteTries: T.quoteQ?.tries ?? null, quoteBackoffMs: T.quoteQ?.backoff ?? null, quoteTotalMs: T.quoteAsk ? T.quote - T.quoteAsk : null, checkMs: T.buildAsk ? T.buildAsk - T.quote : null, buildQueueMs: T.buildQ?.wait ?? null, buildJupMs: T.buildQ?.up ?? null, buildTries: T.buildQ?.tries ?? null, buildRetries: T.buildRetries || 0, buildTotalMs: T.buildAsk ? T.built - T.buildAsk : null}, kind: T.kind, at: T.trigger, sim: T.sim || null, sentVia: T.sentVia || null, quoteIn: T.quoteIn, decisionPrice: T.decisionPrice ?? null, priceSrc: T.priceSrc ?? null, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
+    S.lastSwapTiming = {breakdown: {schedMs: T.quoteAsk ? T.quoteAsk - T.trigger : null, quoteQueueMs: T.quoteQ?.wait ?? null, quoteJupMs: T.quoteQ?.up ?? null, quoteTries: T.quoteQ?.tries ?? null, quoteBackoffMs: T.quoteQ?.backoff ?? null, quoteTotalMs: T.quoteAsk ? T.quote - T.quoteAsk : null, checkMs: T.buildAsk ? T.buildAsk - T.quote : null, buildQueueMs: T.buildQ?.wait ?? null, buildJupMs: T.buildQ?.up ?? null, buildTries: T.buildQ?.tries ?? null, buildRetries: T.buildRetries || 0, buildTotalMs: T.buildAsk ? T.built - T.buildAsk : null}, kind: T.kind, at: T.trigger, sim: T.sim || null, sentVia: T.sentVia || null, quoteIn: T.quoteIn, decisionPrice: T.decisionPrice ?? null, priceSrc: T.priceSrc ?? null, triggerToQuoteMs: T.quote - T.trigger, quoteToSendMs: T.sent - T.quote, sendToConfirmMs: T.confirmed - T.sent, totalMs: T.confirmed - T.trigger, rpc: globalThis.__rpcName, rateLimited: S.exitTiming?.limited || 0, balSrc: T.balSrc || null, quotedOut: q.outAmount, minOut: q.otherAmountThreshold, priceImpactPct: Number(q.priceImpactPct) || null};
     if (c.value.err) { S.pendingTx = null; const err = new Error('Swap failed on chain (no money moved except the network fee): ' + JSON.stringify(c.value.err)); err.onchain = true; throw err; }
     return sig; // success: S.pendingTx is cleared by the caller once the trade is booked from the transaction
   }
@@ -459,8 +459,13 @@ async function setupLive() {
       // A busy Solana server must never block a sell: fall back to the amount recorded at the buy.
       // MB-58 (Dec 3 10:05 PM FLOAT stop: 2.1 s from trigger to quote): a SOL balance was read here and never used. Removed:
       // a protective sell now goes straight to the coin balance and the quote.
-      let tok;
-      try { tok = await tokBal(pos.qty > 0); }
+      // MB-58 part 2 (Dec 4, POPCAT stop 11:57 PM: still 2.0 s from trigger to quote). The time was the coin-balance read
+      // itself (two coin accounts read one after the other on the public RPC). Now the shared wallet feed is used first
+      // (under 75 s old and taken after this bot's last trade settled, so only this bot's own trades could have changed
+      // it); the RPC read is the fallback. A too-high amount is refused by the chain and the existing step-down handles it.
+      let tok = await tokFromFeed().catch(() => null); if (tok && !(tok.raw > 0n)) tok = null;
+      if (tok && swapTiming) swapTiming.balSrc = 'wallet feed';
+      if (!tok) try { tok = await tokBal(pos.qty > 0); if (swapTiming) swapTiming.balSrc = 'rpc'; }
       catch (e) {
         // Dec 3: STANK's stop-loss sell failed for minutes: Solana servers wouldn't give the balance, and the recorded
         // amount was 0.08% more than the wallet really held (coin-side fee), so every sell was refused "insufficient funds".
