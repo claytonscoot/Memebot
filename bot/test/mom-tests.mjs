@@ -2,6 +2,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {momBreakout, momStopNow} from '../xs.mjs';
+import {momLostToday} from '../xs.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), BOT = path.join(HERE, '..', 'steady.mjs');
 const results = []; const test = (name, fn) => { try { results.push({name, ok: true, notes: fn()}); } catch (e) { results.push({name, ok: false, notes: e.message}); } };
 const ok = (c, m) => { if (!c) throw new Error(m); };
@@ -23,6 +24,14 @@ const baseCfg = {coinName: 'TST', contract: 'TestMint111111111111111111111111111
 const pos = (extra = {}) => ({cost: 20, qty: 20, entry: 1, peak: 1, low: 1, last: 1, at: T0 - 60e3, sig: 'BuySig', capIn: 20, outSoFar: 0, parts: [], addLog: [], adds: 0, rulesVersion: 'test', stopFloor: 0.88,
   mom: {v: 'mom-v2', stop: 0.88}, ctx: {conf: 30, rules: 'test', mom: true}, thesis: {cls: 'intraday', entryConf: 30, tf: {scalp: 60, intraday: 60, day: 60, swing: 60}, stopDistancePct: 12}, ...extra});
 const state = p => ({mode: 'live', coin: 'TST', mint: baseCfg.contract, cash: 100, pos: p, closed: [], positions: [], hist: [], curve: [], day: {key: '2026-12-03', pnl: 0, buys: 0}, totalPnl: 0, fees: 0, slip: 0, lastLossAt: 0, log: [], started: T0, runs: 0, tick: 0, adoptAt: T0 + 864e5 * 30, readyNext: T0 + 864e5 * 30});
+const DK = t => new Date(t).toLocaleDateString('en-CA', {timeZone: 'America/Chicago'}), T = Date.parse('2026-12-04T22:30:00Z');
+test('No re-buy: losing momentum sale today blocks; a win, a non-momentum loss, or yesterday does not', () => {
+  ok(momLostToday([{mom: true, pnl: -3.92, at: T - 12 * 60e3}], DK, T), 'PQC case not blocked');
+  ok(!momLostToday([{mom: true, pnl: 0.17, at: T - 60e3}], DK, T), 'win blocked');
+  ok(!momLostToday([{mom: false, pnl: -1, at: T - 60e3}], DK, T), 'normal loss blocked');
+  ok(!momLostToday([{mom: true, pnl: -2, at: T - 864e5}], DK, T), 'yesterday blocked');
+  ok(!momLostToday(undefined, DK, T), 'empty'); return 'ok';
+});
 function run(name, st, prices) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbmom-' + name + '-'));
   fs.writeFileSync(path.join(dir, 'cfg.json'), JSON.stringify(baseCfg)); fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(st));

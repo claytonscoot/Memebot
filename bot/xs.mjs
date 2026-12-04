@@ -227,3 +227,6 @@ export function momStopNow({entry, stop, peak}) {
   if (peak >= entry * (1 + MOM_TRAIL_AT / 100)) s = Math.max(s, peak * (1 - MOM_TRAIL_PCT / 100));
   return s;
 }
+
+// mom-norebuy-v1 (Dec 4): true when this coin had a losing momentum sale on the same day (dayKey = the bot's own day).
+export function momLostToday(closed, dayKey, t) { const d = dayKey(t); return (closed || []).some(c => c && c.mom && c.pnl != null && c.pnl < 0 && dayKey(c.at) === d); }

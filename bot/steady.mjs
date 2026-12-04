@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT} from './xs.mjs';
+import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT, momLostToday} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
@@ -938,6 +938,7 @@ function othersHolding() {
 }
 // Owner (Dec 4 1:28 PM CT): momentum-only daily loss stop. Realized momentum losses today across ALL bots (their result
 // files sit together) of $10 or more pause new momentum buys until tomorrow. Open trades keep their own stops.
+const MOM_NO_REBUY = true; // mom-norebuy-v1
 const MOM_DAY_LOSS_USD = 10, MOM_MAX_RT_PCT = 2, MOM_FEE_USD = 0.02; // fees: network + priority, both sides (about $0.01 a swap)
 function momDayPnl() {
   const root = process.env.STATE_ROOT, today = dayKey(now()); let sum = 0;
@@ -1544,6 +1545,9 @@ function canBuyRules(price, info) {
   if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
   if (dailyBuyLimitHit(S.day.lossBuys, !!S.pos, cfg.maxBuysPerDay)) return 'Max losing buys for today reached (' + (S.day.lossBuys || 0) + ' losing buys on this coin today; profitable buys don\'t count)';
   if (!S.lastExitRug && now() - (S.lastExitAt || 0) < cfg.waitAfterSellMin * 60e3) return 'Waiting ' + cfg.waitAfterSellMin + ' min after the last sell';
+  // Dec 4 (PQC: momentum stop -$3.92, re-bought 5 min later, -$1.97): after a losing momentum sale, no momentum re-buy
+  // of the same coin until tomorrow (mom-norebuy-v1). Only the momentum path; this coin's normal buy rules are unchanged.
+  if (momOk && MOM_NO_REBUY && momLostToday(S.closed, dayKey, now())) { decide('mom_norebuy', {}); return 'Momentum: lost on this coin today, no momentum re-buy until tomorrow'; }
   if (momOk) { const md = momDayPnl(); if (md == null || md <= -MOM_DAY_LOSS_USD) { decide('mom_day_stop', {pnl: md}); return md == null ? 'Momentum buys paused: could not read today\'s momentum results' : 'Momentum daily loss stop: ' + usd(md) + ' today (limit -$' + MOM_DAY_LOSS_USD + '), no new momentum buys until tomorrow'; } }
   if (momOk) { S.momBuy = {...M, price}; S.momCost = null; S.bounceBuy = null; S.buyAt = price * 1.01; decide('mom_buy_signal', {price, why: M.why, stop: M.stop}); return null; }
   S.downMarket = false;
@@ -1896,7 +1900,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04h'; // 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04j'; // 04j (Dec 4 ~5:45 PM CT, owner): no momentum re-buy of a coin after a losing momentum sale that day (mom-norebuy-v1). 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
