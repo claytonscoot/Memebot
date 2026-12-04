@@ -768,7 +768,7 @@ function levelsAt(price) {
   return {sup, res, next};
 }
 // LBUY: real-money switch for bot-side limit buys (owner's exact OK needed).
-const LBUY = true, LBUY_VERSION = 'lbuy-v1'; // owner Dec 4 2:36 PM CT: "Yes" to "Yes, limit buys at the planned entry"
+const LBUY = true, LBUY_VERSION = 'lbuy-v1', LBUY_CONFIRM = false; // owner Dec 4 2:36 PM CT: "Yes" to "Yes, limit buys at the planned entry"
 // Bounce buy: price came down to a support line, held it, and is now bouncing up off it.
 function bounceCheck(price) {
   if (!S.levels) return {why: 'Loading the 1h/daily/weekly chart lines'};
@@ -791,7 +791,20 @@ function bounceCheck(price) {
   if (LBUY && price < sv * 0.97) { S.limitBuy = null; return {why: 'Limit buy cancelled: fell through ' + tag + '. Waiting for it to hold'}; }
   if (LBUY) {
     S.buyAt = lvl; S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()};
-    if (price > lvl) return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (the plan\'s entry, 2% over ' + tag + '), now ' + ((price / lvl - 1) * 100).toFixed(1) + '% above it'};
+    // lbuy-v2 (owner Dec 4 2:38 PM CT, ChatGPT hybrid): light confirmation. After the first touch of the level, buy only once
+    // the price has stayed at or above 99% of support for 60 s and lifted 0.5%+ off its low since the touch (a higher low).
+    // The order stays valid up to 2% over the level for 10 min after the touch, so the small lift can still fill.
+    const TT = LBUY_CONFIRM && S.limitTouch?.sup === sv && now() - S.limitTouch.at < 10 * 60e3 ? S.limitTouch : null;
+    if (LBUY_CONFIRM && price <= lvl && !TT) S.limitTouch = {sup: sv, at: now(), low: price};
+    const touch = LBUY_CONFIRM ? (S.limitTouch?.sup === sv && now() - S.limitTouch.at < 10 * 60e3 ? S.limitTouch : null) : null;
+    if (touch) {
+      touch.low = Math.min(touch.low, price);
+      if (touch.low < sv * 0.99) { S.limitTouch = null; return {why: 'Limit buy reset: dipped under ' + tag + ' after touching. Waiting for it to hold'}; }
+      if (price > lvl * 1.02) { S.limitTouch = null; return {why: 'Bounced away from the limit level before confirming. Order stays at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4))}; }
+      const secs = Math.round((now() - touch.at) / 1000);
+      if (secs < 60) return {why: 'Touched the limit level on ' + tag + ', checking it holds (' + secs + ' of 60 s)'};
+      if (price < touch.low * 1.005) return {why: 'Holding ' + tag + ' for ' + secs + ' s, waiting for a small lift (0.5%) off the low'};
+    } else if (price > lvl) return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (the plan\'s entry, 2% over ' + tag + '), now ' + ((price / lvl - 1) * 100).toFixed(1) + '% above it'};
     if (!res) return {why: 'At the limit buy level on ' + tag + ', but no resistance line above to aim for'};
     const stopL = sv * 0.96, rrL = (res.v * 0.98 - price) / (price - stopL);
     if (rrL < 1.5) return {why: 'At the limit buy level on ' + tag + ', but resistance is too close (reward only ' + rrL.toFixed(1) + 'x the risk)'};
