@@ -6,10 +6,10 @@ const H = await j(S + 'audit-data/history.json');
 const day0 = Date.parse('2026-12-04T06:00:00Z');
 const tr = H.trades.filter(t => t.at >= day0 && t.pnl < 0);
 const out = [];
-const mints = {}, cand = {};
+const mints = {}, cand = {}, sup = {}, livePx = {};
 for (const t of tr) {
   try {
-    if (!mints[t.file]) { const st = await j(S + t.file); mints[t.file] = st.mint || st.cfg?.contract; }
+    if (!mints[t.file]) { const st = await j(S + t.file); mints[t.file] = st.mint || st.cfg?.contract; sup[t.file] = st.info?.supply ?? null; livePx[t.file] = st.price ?? null; }
     const mint = mints[t.file]; await sleep(2200);
     if (!cand[mint]) { const pools = await j(`${GT}/tokens/${mint}/pools?page=1`); const pool = pools.data[0].attributes.address; await sleep(4000);
       cand[mint] = await j(`${GT}/pools/${pool}/ohlcv/minute?aggregate=5&limit=400&currency=usd&token=base`); await sleep(4000); }
@@ -18,7 +18,7 @@ for (const t of tr) {
     const exit = t.exit, entry = t.entry, after = c.filter(x => x.t >= t.at), w = ms => after.filter(x => x.t < t.at + ms);
     const hi = a => a.length ? Math.max(...a.map(x => x.h)) : null, lo = a => a.length ? Math.min(...a.map(x => x.l)) : null;
     const before = c.filter(x => x.t >= t.at - t.held && x.t < t.at);
-    out.push({coin: t.coin, at: new Date(t.at).toISOString().slice(11, 16), pnl: +t.pnl.toFixed(2), why: t.why, cost: +t.cost.toFixed(2), held: Math.round(t.held / 60e3), entry, exit, mint, supply: null,
+    out.push({coin: t.coin, at: new Date(t.at).toISOString().slice(11, 16), pnl: +t.pnl.toFixed(2), why: t.why, cost: +t.cost.toFixed(2), held: Math.round(t.held / 60e3), entry, exit, mint, supply: sup[t.file], botPrice: livePx[t.file],
       lowDuring: lo(before), highDuring: hi(before),
       hi1h: hi(w(3.6e6)), lo1h: lo(w(3.6e6)), hi3h: hi(w(3 * 3.6e6)), lo3h: lo(w(3 * 3.6e6)), now: c.length ? c[c.length - 1].c : null, nowAt: c.length ? new Date(c[c.length - 1].t).toISOString().slice(11, 16) : null});
   } catch (e) { out.push({coin: t.coin, at: t.at, err: e.message}); await sleep(3000); }
