@@ -1,0 +1,23 @@
+name: Research archive (read-only)
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: research-archive
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: |
+          set -e
+          git clone -q --depth 1 --branch research-archive https://github.com/${{ github.repository }}.git a 2>/dev/null || (mkdir a && cd a && git init -q && git checkout -q -b research-archive)
+          node bot/research/archive.mjs a
+          cd a && git add -A && (git -c user.name=archive -c user.email=archive@users.noreply.github.com commit -qm "archive $(date -u +%FT%TZ)" || exit 0)
+          git push -q https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:research-archive

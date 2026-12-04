@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
+import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
@@ -1179,40 +1180,13 @@ function classifyOpp2(price, info) {
 // moment is used. Costs are MODELED (not quoted, so Jupiter isn't asked for extra quotes): 1.5% per sale + $0.002 network,
 // calibrated to the ~3% round trip measured on funded trades. The result per entry: each policy's net minus J's net.
 // Frozen: changing a policy means a new version (xs-v2), never editing these.
-const XS_VERSION = 'xs-v1', XS_COST = 0.015, XS_NET = 0.002, XS_HORIZON = 24 * 3.6e6;
-const XS_POL = {
-  J: {},                                                        // live incumbent: half-gain lock from the arm level, a third at the target, then 12% trail
-  W3: {swingK: 1.5, swingMin: 4},                               // lock may give back 1.5x hourly swing (never under break-even) when the swing is 4%+
-  X2: {tpFrac: 0.5, trail: 20},                                 // runner: half at the target, rest on a 20% trail (whole position must stay >= break-even)
-  CONF1: {confExit: 45, confKeep: 75},                          // after the lock arms: sell all if confidence v2 < 45; keep only 1/3 of the gain if >= 75
-  TF1: {byTf: true},                                            // scalp: arm 4%, keep 2/3 of gain; intraday: J; day/swing: arm 10%, keep 1/3, 15% trail
-  HYB1: {swingK: 1.5, swingMin: 4, confExit: 45, runnerMin: 7}, // W3 lock + CONF1 deterioration exit + runner (half) only if the position is $7+
-};
+// policies, costs and the step function now live in bot/xs.mjs (moved unchanged, Dec 4)
 function xsInit(p) {
   const vp = p.vp || {}, base = {entry: p.entry, size: p.cost, stop: p.stopFloor || p.entry * 0.9, arm: vp.arm ?? 8, tp1: vp.tp1 ?? 15, hr: hourSwing()?.pct ?? null, cls: p.thesis?.cls || 'intraday'};
-  const pol = {}; for (const k of Object.keys(XS_POL)) pol[k] = {qty: base.size / base.entry, out: 0, costs: 0, peak: base.entry, stop: base.stop, half: false, done: false, sales: 0, why: null};
+  const pol = xsNewPol(base);
   const id = now() + ':' + MINT.slice(0, 6); p.xsId = id; (S.xsOpen ||= []).push({id, v: XS_VERSION, at: now(), lateStart: now() - (p.at || now()) > 2 * 60e3, posAt: p.at || null, mint: MINT, coin: cfg.coinName, real: !!live, ...base, pol, fundedDone: false});
 }
-function xsSell(x, frac, px, why) { const q = x.qty * frac, g = q * px, c = g * XS_COST + XS_NET; x.out += g - c; x.costs += c; x.qty -= q; x.sales++; if (frac >= 1 || x.qty <= 1e-12) { x.done = true; x.why = why; x.exitPx = px; x.exitAt = now(); } }
-function xsStep(xs, price, prev) {
-  const conf = S.c2?.score ?? null, e = xs.entry;
-  for (const [k, x] of Object.entries(xs.pol)) { if (x.done) continue; const P = XS_POL[k];
-    let arm = xs.arm, keep = 0.5, trail = P.trail ?? 12;
-    if (P.byTf) { if (xs.cls === 'scalp') { arm = 4; keep = 2 / 3; } else if (xs.cls === 'day' || xs.cls === 'swing') { arm = 10; keep = 1 / 3; trail = 15; } }
-    const cap = 1 + Math.max(1.5, Math.min(4, xs.hr || 4)) / 100; x.peak = Math.max(x.peak, prev ? Math.min(price, prev * cap) : price);
-    if (P.confKeep && conf != null && conf >= P.confKeep) keep = Math.min(keep, 1 / 3);
-    let lvl = x.stop;
-    if (x.peak >= e * (1 + arm / 100)) { lvl = Math.max(lvl, e * 1.015); let lock = e * (1 + (x.peak / e - 1) * keep);
-      if (P.swingK && xs.hr >= P.swingMin) lock = Math.min(lock, Math.max(e * 1.015, x.peak * (1 - P.swingK * xs.hr / 100)));
-      lvl = Math.max(lvl, lock);
-      if (P.confExit && conf != null && conf < P.confExit && price > e * 1.015) { xsSell(x, 1, price, 'confidence fell under ' + P.confExit); continue; } }
-    if (x.half) lvl = Math.max(lvl, e * 1.015, x.peak * (1 - trail / 100));
-    x.stop = Math.max(x.stop, lvl); // never lowered
-    if (price <= x.stop) { xsSell(x, 1, price, x.stop >= e ? 'lock/trail' : 'stop'); continue; }
-    if (!x.half && price >= e * (1 + xs.tp1 / 100)) { const frac = P.runnerMin && xs.size < P.runnerMin ? 1 : (P.tpFrac ?? 1 / 3);
-      const gain = x.qty * price - xs.size; if (frac >= 1 || gain >= Math.max(1, xs.size * 0.1)) { xsSell(x, frac, price, frac >= 1 ? 'target (too small to split)' : null); x.half = true; } }
-  }
-}
+function xsStep(xs, price, prev) { xsStepPure(xs, price, prev, S.c2?.score ?? null, now()); }
 function xsTick(price, prev) {
   const L = S.xsOpen ||= [];
   for (const xs of L) { if (xs.closed) continue; xsStep(xs, price, prev);
@@ -1224,6 +1198,31 @@ function xsTick(price, prev) {
       S.xsLog = [...(S.xsLog || []), {v: xs.v, lateStart: !!xs.lateStart, coin: xs.coin, mint: xs.mint, at: xs.at, endAt: xs.endAt, entry: xs.entry, size: xs.size, cls: xs.cls, hr: xs.hr, funded: xs.fundedPnl ?? null,
         pol: Object.fromEntries(Object.entries(xs.pol).map(([k, x]) => [k, {net: Math.round(x.net * 1000) / 1000, sales: x.sales, costs: Math.round(x.costs * 1000) / 1000, why: x.why, exitPx: x.exitPx ?? null, open: x.openAtHorizon}])), diffVsJ: xs.diffVsJ}].slice(-100); } }
   S.xsOpen = L.filter(x => !x.closed);
+}
+// Comparison log (cmp-v1, owner-approved Dec 4): one record per coin every 60 min while not holding, with V1, V1 without
+// rug points, V2, V3, timeframe confidence and the setup label at the SAME moment, plus whether the funded rules allowed a
+// buy. Every record is then scored the same way (bot/xs.mjs): horizons 15 min-24 h, +10/-5 race, and the six frozen exit
+// policies (J = the live exit plan). Funded buys get a record too (funded: true). Record only: never buys or sells.
+function cmpPlan(price) {
+  const cls = S.tfConf?.best || 'intraday', rg = barRange(cls) ?? barRange('intraday'); if (!rg) return null; const m = VP[cls] || VP.intraday;
+  return {cls, range: Math.round(rg * 100) / 100, stopPct: Math.min(10, Math.max(3, m.stop * rg)), arm: Math.min(8, Math.max(4, m.arm * rg)), tp1: Math.min(15, Math.max(8, m.tp * rg)), hr: hourSwing()?.pct ?? null};
+}
+function cmpRecord(price, info, why, funded = false) {
+  const O = S.cmpOpen ||= [], last = S.cmpLastAt || 0;
+  if (!funded && now() - last < CMP_EVERY) return;
+  const plan = cmpPlan(price); if (!plan || !(price > 0)) return;
+  const c2 = S.c2 || {}, tf = S.tfConf || {};
+  const scores = {v1: S.confidence ?? null, v1NoRug: S.confNoRug ?? null, v2: c2.score ?? null, v2best: c2.best ?? null, v3: S.v3?.score ?? null, v3type: S.v3?.type ?? null,
+    tfBest: tf.best ?? null, tf: tf.best ? tf[tf.best] ?? null : null, opp2: S.opp2?.primary ?? null, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null};
+  const r = cmpNew({t: now(), price, plan, scores, meta: {coin: cfg.coinName, mint: MINT, src: 'bot'}});
+  r.blocked = funded ? null : why ? why.split(/[(:0-9$]/)[0].trim().slice(0, 60) : 'none (all buy checks passed)'; r.funded = funded;
+  O.push(r); S.cmpLastAt = now();
+}
+function cmpTick(price, prev) {
+  const O = S.cmpOpen ||= [], conf = S.c2?.score ?? null;
+  for (const r of O) if (cmpStep(r, price, prev, conf, now())) { const c = cmpCompact(r); (S.cmpLog ||= []).push(c); decide('cmp_result', c); }
+  S.cmpOpen = O.filter(r => !r.done);
+  if (S.cmpLog) S.cmpLog = S.cmpLog.filter(r => now() - r.at < 2 * 864e5).slice(-24); // archived hourly to GitHub (research-archive), so nothing is lost
 }
 function v3Shadow(price, info) {
   const V = S.v3Log ||= [];
@@ -1884,6 +1883,7 @@ async function step() {
   try { S.tfConf = tfConfidence(px.coin, info); } catch (e) { S.tfConf = null; }
   try { S.c2 = confV2(px.coin, info); } catch (e) { S.c2 = {v: 2, error: String(e.message).slice(0, 80), at: now()}; }
   try { if (S.pos && !S.pos.xsId && !S.pos.unresolved) xsInit(S.pos); xsTick(px.coin, prev); } catch (e) { S.xsErr = String(e.message).slice(0, 80); }
+  try { if (S.pos && !S.pos.cmpId && !S.pos.unresolved && now() - (S.pos.at || 0) < 2 * 60e3) { cmpRecord(S.pos.entry || px.coin, info, null, true); S.pos.cmpId = S.cmpOpen?.[S.cmpOpen.length - 1]?.id || 'none'; } cmpTick(px.coin, prev); } catch (e) { S.cmpErr = String(e.message).slice(0, 80); }
   if (Number.isFinite(S.confidence)) { const ct = S.confTrail ||= []; if (!ct.length || now() - ct[ct.length - 1][0] >= 5 * 60e3) { ct.push([now(), S.confidence]); if (ct.length > 13) ct.shift(); } }
   const T = live || paper;
 
@@ -1993,7 +1993,7 @@ async function step() {
   try { S.opp = classifyOpp(px.coin, info); try { S.opp2 = classifyOpp2(px.coin, info); } catch (e) { S.opp2 = {v: 'opp-v2', primary: 'error', why: String(e.message).slice(0, 80)}; } S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
-  trackRejects(px.coin, why); ppSettle(px.coin);
+  trackRejects(px.coin, why); ppSettle(px.coin); try { cmpRecord(px.coin, info, why); } catch (e) { S.cmpErr = String(e.message).slice(0, 80); }
   { const cat = (why || 'buy').split(/[(:0-9$]/)[0].trim().slice(0, 60); if (cat !== S.lastSkipCat) { S.lastSkipCat = cat; decide('reason', {why: why || 'all checks passed', price: px.coin, conf: S.confidence ?? null}); } }
   if (why) return;
   // Owner (Dec 2): no fixed dollar buys. Every buy is a share of the TOTAL balance (SOL + coins held in the bot wallet):

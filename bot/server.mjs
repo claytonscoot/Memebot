@@ -15,6 +15,7 @@ import * as RES from './resource.mjs';
 import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
+import {CMP_EVERY, cmpNew, cmpStep, cmpCompact} from './xs.mjs';
 import {discoveryScore, rotate, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -278,6 +279,21 @@ async function bounceWatch() {
     for (const w of POOL.wakes) if (!w.done && t - w.at >= 30 * 60e3) { w.done = true; w.result = (w.maxConf ?? 0) >= 70 ? 'true positive' : 'false positive'; }
     for (const k of Object.keys(POOL.parked)) { const p = POOL.parked[k]; p.sig = sigOf(p.mint, p.symbol, p.parkScore ?? null);
       if (POOLX.wakeWhy(p.sig)) POOL.sigSince[k] ||= t; else delete POOL.sigSince[k]; }
+    // Parked-coin coverage for the comparison log (cmp-v1, Dec 4): parked coins have no bot thread, so no V1/V2/V3 exist
+    // for them. The server records the SAME outcome rules (horizons, race, the six exit policies on a $10 paper position)
+    // every 60 min per parked coin on the shared 1-min prices, with the discovery score and the confidence it was parked at.
+    try { POOL.cmpOpen ||= []; POOL.cmpLog ||= []; POOL.cmpLast ||= {};
+      for (const r of POOL.cmpOpen) { const bp = bestPrice(r.mint), px = bp?.usdPrice; if (!(px > 0)) continue;
+        if (cmpStep(r, px, r.lastPx || null, null, t)) POOL.cmpLog.push(cmpCompact(r)); r.lastPx = px; }
+      POOL.cmpOpen = POOL.cmpOpen.filter(r => !r.done); POOL.cmpLog = POOL.cmpLog.filter(r => t - r.at < 2 * 864e5).slice(-60);
+      for (const [k, p] of Object.entries(POOL.parked)) { if (t - (POOL.cmpLast[p.mint] || 0) < CMP_EVERY) continue;
+        const px = bestPrice(p.mint)?.usdPrice, rows = (CF[p.mint]?.h1?.rows || []).slice(-20).filter(x => x.l > 0).map(x => (x.h / x.l - 1) * 100).sort((a, b) => a - b);
+        if (!(px > 0) || rows.length < 6) continue; const rg = rows[rows.length >> 1];
+        const plan = {cls: 'intraday', range: +rg.toFixed(2), stopPct: Math.min(10, Math.max(3, 1.5 * rg)), arm: Math.min(8, Math.max(4, rg)), tp1: Math.min(15, Math.max(8, 2 * rg)), hr: +rg.toFixed(2)};
+        const r = cmpNew({t, price: px, plan, scores: {v1: null, v1NoRug: null, v2: null, v3: null, discovery: p.sig?.score ?? null, parkedConf: p.parkConf ?? null}, meta: {coin: p.symbol, mint: p.mint, src: 'parked'}});
+        r.blocked = 'parked (no bot thread)'; r.lastPx = px; POOL.cmpOpen.push(r); POOL.cmpLast[p.mint] = t; }
+      for (const m of Object.keys(POOL.cmpLast)) if (t - POOL.cmpLast[m] > 864e5) delete POOL.cmpLast[m];
+    } catch (e) { say('[pool cmp] ' + String(e.message).slice(0, 120)); }
     const free = MEM.level === 0 ? Infinity : MEM.level === 1 ? Math.max(0, (MEM.idleCap ?? 0) - runningIdle()) : 0;
     const pd = POOLX.decide({hunt: ph, parked: POOL.parked, t, level: MEM.level, lastProbeAt: POOL.lastProbeAt, freeSlots: free, probeIdx: POOL.probeIdx});
     for (const x of pd.park) { const a = active.find(y => y.key === x.key); if (!a) continue; const sg = ph.find(h => h.key === x.key)?.sig || sigOf(a.cfg.contract, a.cfg.coinName);
@@ -724,7 +740,7 @@ setInterval(async () => {
     const holding = holdIds.length;
     const startedAt = t - process.uptime() * 1000, q = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? {p50: v[Math.floor(v.length / 2)], max: v[v.length - 1]} : null; };
     fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: t, v: RES.RES_VERSION, units: 'MiB (1 MiB = 1,048,576 bytes); rss = whole server process incl. bot threads',
-      rssMb: rss, container: MEM.container || null, containerNote: MEM.container ? 'cgroup v' + MEM.container.v + '; workingSet = usage minus inactive file cache; levels use the higher of RSS and workingSet' : 'cgroup files not readable: levels use RSS only', limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - Math.max(rss, MEM.container?.workingSetMiB ?? 0)).toFixed(1), pct: +(Math.max(rss, MEM.container?.workingSetMiB ?? 0) / RES.LIMIT_MIB * 100).toFixed(1), protective: MEM.protective, kvStore: {usedMiB: KVS.used != null ? +(KVS.used / 1048576).toFixed(2) : null, maxMiB: +(KVS.max / 1048576).toFixed(2), pct: KVS.pct, decisionLogsCopied: !KVS.skipDecisions, diskMiBByFolder: KVS.dirs, files: KVS.files, note: KVS.note}, 
+      rssMb: rss, container: MEM.container || null, containerNote: MEM.container ? 'cgroup v' + MEM.container.v + '; workingSet = usage minus inactive file cache; levels use the higher of RSS and workingSet' : 'cgroup files not readable: levels use RSS only', limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - Math.max(rss, MEM.container?.workingSetMiB ?? 0)).toFixed(1), pct: +(Math.max(rss, MEM.container?.workingSetMiB ?? 0) / RES.LIMIT_MIB * 100).toFixed(1), protective: MEM.protective, kvStore: {usedMiB: KVS.used != null ? +(KVS.used / 1048576).toFixed(2) : null, rssMiB: KVS.rss != null ? +(KVS.rss / 1048576).toFixed(2) : null, staleCachesCleared: KVS.slimmed || 0, maxMiB: +(KVS.max / 1048576).toFixed(2), pct: KVS.pct, decisionLogsCopied: !KVS.skipDecisions, diskMiBByFolder: KVS.dirs, files: KVS.files, note: KVS.note}, 
       state: RES.stateName({level: MEM.level, rssMiB: rss, recovering: t - startedAt < 10 * 60e3, protectiveDegraded: prot.length > 0}), level: MEM.level, levelSince: MEM.since, growthMbPerMin: +(MEM.slope || 0).toFixed(1), projected60sMb: +(MEM.projected || rss).toFixed(1),
       peakMb: +MEM.peak.toFixed(1), peak24hMb: Math.max(MEM.peak, ...RST.peaks.map(p => p.mib)), restarts24h: RST.starts.filter(x => t - x < 864e5).length, afterRestart: (RST.marks || []).slice(-14), restarts7d: RST.starts.length, startedAt,
       limits: RES.L, levelEvents: MEM.events, idlePaused: MEM.paused || 0, idleRunning: runningIdle(), idleCap: MEM.idleCap ?? null, onePerCoin: OWN,
@@ -1072,10 +1088,19 @@ const KVS = {at: 0, used: null, max: 26214400, pct: null, skipDecisions: false, 
 async function kvStats() {
   if (!kv || Date.now() - KVS.at < 5 * 60e3) return; KVS.at = Date.now();
   try { const info = await kv.sendCommand(['INFO', 'memory']); const g = k => { const m = String(info).match(new RegExp(k + ':(\\d+)')); return m ? +m[1] : null; };
-    KVS.used = g('used_memory'); const mx = g('maxmemory'); if (mx) KVS.max = mx; KVS.pct = KVS.used && KVS.max ? +(KVS.used / KVS.max * 100).toFixed(1) : null; } catch (e) { KVS.note = 'INFO failed: ' + String(e.message).slice(0, 80); }
+    KVS.used = g('used_memory'); KVS.rss = g('used_memory_rss'); const mx = g('maxmemory'); if (mx) KVS.max = mx; KVS.pct = KVS.used && KVS.max ? +(KVS.used / KVS.max * 100).toFixed(1) : null; } catch (e) { KVS.note = 'INFO failed: ' + String(e.message).slice(0, 80); }
   const dirs = {}; let n = 0; for (const [k, p] of stateList()) { try { const z = fs.statSync(p).size, d = k.split('/')[0]; dirs[d] = (dirs[d] || 0) + z; n++; } catch (e) {} }
   KVS.dirs = Object.fromEntries(Object.entries(dirs).sort((a, b) => b[1] - a[1]).map(([d, z]) => [d, +(z / 1048576).toFixed(2)])); KVS.files = n;
-  const was = KVS.skipDecisions; KVS.skipDecisions = KVS.pct != null ? (was ? KVS.pct > 80 : KVS.pct > 85) : was;
+  // Stale price caches (Dec 4): a stopped bot's 4-hour price history is useless once it is 4 h old (a bot drops it on
+  // start anyway), but it was being kept in the store for every coin ever rotated in. Clear it in files of bots that
+  // are not running and have not been written for 4 h+. Learning, reviews, logs and trades in the file are untouched.
+  try { const running = new Set([...bots.values()].filter(b => b.proc).map(b => `${b.c.branch}/${b.c.file}`)); let slim = 0;
+    for (const [k, p] of stateList()) { if (!/^(bounce|auto)-data\//.test(k) || /-config\.json$|^bounce-data\/(pool|funnel-mem|active)\.json$/.test(k) || running.has(k)) continue;
+      let st; try { st = fs.statSync(p); } catch (e) { continue; } if (Date.now() - st.mtimeMs < 4 * 3.6e6 || st.size < 20e3) continue;
+      let v; try { v = JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { continue; } if (!Array.isArray(v.hist) || !v.hist.length || v.pos || v.pendingTx) continue;
+      v.hist = []; v.histClearedAt = Date.now(); fs.writeFileSync(p + '.tmp', JSON.stringify(v)); fs.renameSync(p + '.tmp', p); slim++; }
+    KVS.slimmed = (KVS.slimmed || 0) + slim; if (slim) say(`[kv] cleared stale 4-hour price caches in ${slim} stopped coin files (learning kept)`); } catch (e) { KVS.note = 'slim failed: ' + String(e.message).slice(0, 80); }
+  const was = KVS.skipDecisions; KVS.skipDecisions = KVS.pct != null ? (was ? KVS.pct > 65 : KVS.pct > 70) : was; // Render's container for the store ran ~7 MiB above used_memory (22.1 vs 15.2), so act at 70%
   if (KVS.skipDecisions !== was) say(`[kv] store at ${KVS.pct}% of ${Math.round(KVS.max / 1048576)} MiB: decision logs ${KVS.skipDecisions ? 'no longer copied to the store (kept on local disk)' : 'copied again'}`);
 }
 async function saveKV() {
