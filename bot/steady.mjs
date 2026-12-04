@@ -778,19 +778,20 @@ function bounceCheck(price) {
   S.bounceAt = sv * 1.02;
   const mcS = mcapOf(sv, info);
   const tag = 'support ' + (mcS ? k(mcS) + ' MC' : '$' + sv.toPrecision(4)) + ' (' + sup.src + ')';
-  // Owner (Dec 4 1:36 PM CT, lbuy-v1): bot-side limit buy. A buy order rests at 1% above support and fills the moment the
+  // Owner (Dec 4 1:36 PM CT, lbuy-v1; 2:34 PM CT: "where the analysis sets it"): bot-side limit buy. A buy order rests at the
+  // bounce plan's entry (2% above support, the same level the plan already uses) and fills the moment the
   // price touches it (no waiting for a 2% bounce). Every other buy check runs again at that moment (they all run before
   // this rule, every tick). It is cancelled while the price is under 97% of support (setup broken).
-  const lvl = sv * 1.01, mcL = mcapOf(lvl, info);
-  if (LBUY && near > 4) { S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()}; return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (1% over ' + tag + '), now ' + near.toFixed(1) + '% above it'}; }
+  const lvl = S.bounceAt, mcL = mcapOf(lvl, info); // the bounce analysis's own planned entry (2% over support, set above)
+  if (LBUY && near > 4) { S.buyAt = lvl; S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()}; return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (the plan\'s entry, 2% over ' + tag + '), now ' + near.toFixed(1) + '% above it'}; }
   if (near > 4) return {why: 'Waiting for a pullback to ' + tag + ', now ' + near.toFixed(1) + '% above it'};
   const h = S.hist.filter(([t]) => t >= now() - 60 * 60e3).map(x => x[1]);
   if (h.length < 3) return {why: 'Collecting recent prices'};
   const low = Math.min(...h, price);
   if (LBUY && price < sv * 0.97) { S.limitBuy = null; return {why: 'Limit buy cancelled: fell through ' + tag + '. Waiting for it to hold'}; }
   if (LBUY) {
-    S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()};
-    if (price > lvl) return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (1% over ' + tag + '), now ' + ((price / lvl - 1) * 100).toFixed(1) + '% above it'};
+    S.buyAt = lvl; S.limitBuy = {v: LBUY_VERSION, level: lvl, sup: sv, at: S.limitBuy?.level === lvl ? S.limitBuy.at : now()};
+    if (price > lvl) return {why: 'Limit buy set at ' + (mcL ? k(mcL) + ' MC' : '$' + lvl.toPrecision(4)) + ' (the plan\'s entry, 2% over ' + tag + '), now ' + ((price / lvl - 1) * 100).toFixed(1) + '% above it'};
     if (!res) return {why: 'At the limit buy level on ' + tag + ', but no resistance line above to aim for'};
     const stopL = sv * 0.96, rrL = (res.v * 0.98 - price) / (price - stopL);
     if (rrL < 1.5) return {why: 'At the limit buy level on ' + tag + ', but resistance is too close (reward only ' + rrL.toFixed(1) + 'x the risk)'};
