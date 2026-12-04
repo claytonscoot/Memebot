@@ -28,7 +28,7 @@ const QUOTES = {
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB': 'USDT',
 };
 async function txRec(sig, t) {
-  const tx = await rpc('getTransaction', [sig, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}], 14, false);
+  const tx = await rpc('getTransaction', [sig, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed'}], 14, false);
   if (!tx || !tx.meta) return null;
   const keys = tx.transaction.message.accountKeys.map(k => k.pubkey || k);
   const signers = tx.transaction.message.accountKeys.filter(k => k.signer).map(k => k.pubkey);
@@ -74,7 +74,7 @@ if (phase === 'all' || phase === 'swaps') {
   await Promise.all(Array.from({length: N}, async () => {
     while (work.length) {
       const s = work.shift();
-      let tx; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed'}], 6, false); } catch (e) { swaps.push({sig: s.signature, t: s.blockTime, fail: String(e).slice(0, 100)}); continue; }
+      let tx; try { tx = await rpc('getTransaction', [s.signature, {encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed'}], 6, false); } catch (e) { swaps.push({sig: s.signature, t: s.blockTime, fail: String(e).slice(0, 100)}); continue; }
       done++; if (done % 50 === 0) { console.log('tx', done, '/', sigs.length, JSON.stringify(stats)); fs.writeFileSync('out/swaps.json', JSON.stringify(swaps)); }
       if (!tx || !tx.meta) continue;
       const keys = tx.transaction.message.accountKeys.map(k => k.pubkey || k);
