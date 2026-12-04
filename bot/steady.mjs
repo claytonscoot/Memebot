@@ -877,7 +877,10 @@ function confidence(price, info) {
   const lossMin = S.lastLossAt && !S.pos ? (now() - S.lastLossAt) / 60e3 : 99;
   if (lossMin < 30) { const pen = Math.round(25 * (1 - lossMin / 30)); n -= pen; no.push(`just lost on this coin (−${pen}, fades in ${Math.ceil(30 - lossMin)} min)`); }
   n = Math.max(0, n);
-  return {score: n, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
+  // Owner (Dec 3 6:13 PM CT, "Yes to all"): the +20 for a clean rug check should not count as opportunity (rug safety is
+  // already a hard gate). SHADOW first: scoreNoRug is recorded beside the funded score; it goes live after ~20 buys compared.
+  const noRug = Math.max(0, n - (red ? 0 : 20));
+  return {score: n, scoreNoRug: noRug, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
 }
 // Owner (Dec 3, 1:24 PM CT): the "break-even" stop sits 1.5% above the buy price (was 0.5%), so a break-even exit
 // covers the swap fees and slippage instead of losing them (5 such exits lost $2.48 before this).
@@ -1686,7 +1689,7 @@ async function step() {
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
     if (S.pos && !S.exitPending) { // Dec 3 review fix: never add to a trade while its sell is failing
-      const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why; S.lowConfSince = 0;
+      const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
       if (!exitBusy()) await maybeAdd(S.pos, px, info, C, T);
     }
@@ -1718,7 +1721,7 @@ async function step() {
     } catch (e) { S.adoptAt = now() - 8 * 60e3; log('Couldn\'t check the wallet for leftover ' + cfg.coinName + ' (' + String(e.message).slice(0, 80) + '). Trying again in 2 min.'); }
   }
   await refreshMarket();
-  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confWhy = C0.why; S.strongBuy = null;
+  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confNoRug = C0.scoreNoRug; S.confWhy = C0.why; S.strongBuy = null;
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
@@ -1734,7 +1737,7 @@ async function step() {
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
-  const C = confidence(px.coin, info); S.confidence = C.score; S.confWhy = C.why;
+  const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
   let pct = C.score >= 75 ? 25 : C.score >= 50 ? 15 : (cfg.buyPct ?? 10);
   if (cfg.kind === 'new') pct = Math.min(pct, 15);
   const halve = S.downMarket && C.score < 75;
@@ -1797,7 +1800,7 @@ function makeThesis(p, C, pct, total) {
   const res = S.levels?.resistance, sup = S.levels?.support;
   const stopGuess = p.bounce?.stop || p.entry * 0.9, down = Math.min(10, Math.max(0, (1 - stopGuess / p.entry) * 100));
   const up = res && res > p.entry ? (res / p.entry - 1) * 100 : 15;
-  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
+  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
     reason: S.bounceBuy ? 'Bounce at support: ' + S.bounceBuy.why : 'Buy rule passed', indicators: C.why, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) + '% of top coins rising this hour' + (S.downMarket ? ' (down market)' : '') : 'no market reading',
     // ChatGPT #3: a target is not an expected return. Win rates per timeframe aren't measured yet, so no expected return is claimed.
     targetPct: Math.round(up * 10) / 10, targetBasis: res && res > p.entry ? 'next resistance' : 'first sale at +15%', stopDistancePct: Math.round(down * 10) / 10,
