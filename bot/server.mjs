@@ -11,6 +11,7 @@ import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
 import {Worker, BroadcastChannel} from 'node:worker_threads';
 import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
+import {discoveryScore, rotate, band, repeatStats, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -93,11 +94,19 @@ function coinList() {
 // each running bot takes memory. A bot is retired again once it holds nothing and the price has moved well away. ----
 const MAX_BOUNCE = +(process.env.MAX_BOUNCE ?? 0); // memory: 9 bots + 2 bounce bots ran out of the 512MB plan (crashed 23:30, 23:40)
 const watch = {}; // mint -> {lines, at, pool, farSince}
+const NEVER_MINTS = new Set(['3L2oWkSGAiA7pG52cHw1aFfuGSxoiHRRfuSsEr1Vpump']); // known copycat: never traded
+let SCR = null; // latest screener list (read every 5 min in marketHistory)
+const FUNNEL = {at: 0, scores: {}, events: [], qualified: 0, scored: 0};
 let watchLoaded = false;
 
 async function bounceWatch() {
   if (!started) return;
   let list; try { list = JSON.parse(fs.readFileSync(`${ROOT}/bot/bounce-coins.json`, 'utf8')); } catch (e) { return; }
+  // Funnel L2 (owner, Dec 3): the rug-checked bounce list PLUS every screener coin that passes every safety check
+  // (never loosened to fill a quota). Known copycats never.
+  const scrRow = {}; for (const r of SCR?.coins || []) scrRow[r.mint] = r;
+  { const have = new Set(list.map(c => c.mint)); for (const r of SCR?.coins || []) if (r.safe && !have.has(r.mint) && !NEVER_MINTS.has(r.mint)) { list.push({mint: r.mint, symbol: r.symbol, src: 'screener'}); have.add(r.mint); } }
+  list = list.filter(c => !NEVER_MINTS.has(c.mint));
   const dir = branchDir('bounce-data'), running = new Set([...bots.values()].map(b => { try { return JSON.parse(b.cfgText).contract; } catch (e) { return null; } }));
   let fetches = 0, changed = false;
   const wp = {}; // watch-list prices, once a minute (kept out of the 3-second feed to avoid rate limits)
@@ -121,64 +130,98 @@ async function bounceWatch() {
       const out = {}; for (const [m, v] of Object.entries(watch)) if (v.lines) out[m] = {pool: v.pool, at: v.at, lines: v.lines}; fs.writeFileSync(linesFile, JSON.stringify(out));
     }
   }
+  // ---- Discovery funnel + rotation (owner, Dec 3 9:17 PM CT; bot/funnel.mjs). Replaces "start a bot when 0-5% above
+  // support / retire when far from support / swap under 40 confidence". Every qualified coin gets a centralized discovery
+  // score (no bot needed); the best ones get a bot, with hysteresis so 1-2 point changes never cause churn. A bot holding a
+  // trade (or buying) is never stopped, and a stopped bot's state file is KEPT, so its per-coin learning (loss reviews,
+  // tuned bars, re-entry memory) is back the moment the coin is promoted again.
+  const memFile = `${dir}/funnel-mem.json`; let fmem = {}; try { fmem = JSON.parse(fs.readFileSync(memFile, 'utf8')); } catch (e) {}
+  const scoreOf = (mint, sym) => {
+    const w = watch[mint], cf = CF[mint], p = (prices[mint] || wp[mint])?.usdPrice, sr = scrRow[mint];
+    const h1 = cf?.h1?.rows || [], t = now();
+    const closeAt = ms => { let r = null; for (const x of h1) if (x.t + 3.6e6 <= t - ms) r = x; return r?.c; };
+    const c1 = closeAt(45 * 60e3), c24 = closeAt(23.5 * 3.6e6); // closes about 1 h and 24 h ago
+    const ch1h = p && c1 ? (p / c1 - 1) * 100 : sr?.ch1h ?? null, ch24h = p && c24 ? (p / c24 - 1) * 100 : sr?.ch24h ?? null;
+    const d = discoveryScore({price: p, levels: w?.lines && p ? levelsAt(w.lines, p) : null, h1, ch1h, ch24h, liq: sr?.liq ?? null});
+    return {mint, symbol: sym, ...d, stale: !p || !w?.lines, ch1h, ch24h};
+  };
   const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
-  for (const a of active) { // retire: holding nothing and price 10%+ above support (or under it) for 30 min
-    let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
-    const w = watch[a.cfg.contract], p = (prices[a.cfg.contract] || wp[a.cfg.contract])?.usdPrice;
-    if (st.pos || !w?.lines || !p) continue;
-    const {sup} = levelsAt(w.lines, p), off = sup ? (p / sup.v - 1) * 100 : -1;
-    if (off >= 0 && off <= 10) { w.farSince = 0; continue; }
-    w.farSince ||= now();
-    if (now() - w.farSince > 30 * 60e3) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true; say(`[bounce] ${a.cfg.coinName} moved away from support, stopped watching it closely`); }
-  }
   for (const a of active.slice(MAX_BOUNCE)) {
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
-    if (!st.pos && fs.existsSync(`${dir}/${a.f}`)) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true; say(`[bounce] ${a.cfg.coinName}: over the limit of ${MAX_BOUNCE} running bounce bots, stopped`); }
+    if (!st.pos && fs.existsSync(`${dir}/${a.f}`)) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true; say(`[funnel] ${a.cfg.coinName}: over the limit of ${MAX_BOUNCE} rotating bots, stopped (its learning is kept)`); }
   }
-  let slots = MAX_BOUNCE - fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).length;
-  const near = [];
+  const hunt = [];
+  for (const a of active.slice(0, MAX_BOUNCE)) {
+    if (!fs.existsSync(`${dir}/${a.f}`)) continue;
+    let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
+    let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
+    const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
+    hunt.push({mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!st.pos, buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score});
+  }
+  const cands = [];
   for (const c of list) {
-    const w = watch[c.mint], p = wp[c.mint]?.usdPrice;
-    if (!w?.lines || !p || running.has(c.mint)) continue;
-    const {sup, res} = levelsAt(w.lines, p);
-    if (!sup || !res) continue;
-    const off = (p / sup.v - 1) * 100;
-    if (off >= 0 && off <= 5) near.push({c, off, w});
+    if (running.has(c.mint) || hunt.some(h => h.mint === c.mint)) continue;
+    const sc = scoreOf(c.mint, c.symbol); FUNNEL.scores[c.mint] = sc;
+    // bounce bots only buy a bounce at support, so a coin must be within 3 hourly swings above a support line to get one
+    if (!sc.stale && sc.parts.find(p => p.k === 'support')?.pts > 0) cands.push({mint: c.mint, symbol: c.symbol, score: sc.score, pool: watch[c.mint]?.pool || c.pool || ''});
   }
-  near.sort((a, b) => a.off - b.off);
-  // Owner (Dec 3): swap, never sell. When every bounce slot is full and a coin is waiting near support, a running bounce
-  // bot that holds NO trade and has sat under 40 confidence for 30+ min gives up its slot (lowest confidence first).
-  // Bots holding a trade are never touched, and the user's own bots and the screener coins are not part of this.
-  if (slots <= 0 && near.length) {
-    const weak = [];
-    for (const f of fs.readdirSync(dir).filter(f => f.endsWith('-config.json'))) {
-      const key = f.replace('-config.json', ''); let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) { continue; }
-      if (st.pos || st.waiting === 'Buying' || !(st.confidence < 40) || !st.lowConfSince || now() - st.lowConfSince < 30 * 60e3) continue;
-      let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); } catch (e) {}
-      weak.push({f, key, conf: st.confidence, name: cfg.coinName || key});
-    }
-    weak.sort((a, b) => a.conf - b.conf);
-    for (const w of weak.slice(0, Math.min(near.length, 3))) { // at most 3 swaps a minute
-      fs.unlinkSync(`${dir}/${w.f}`); if (kv) kv.del('f:bounce-data/' + w.f).catch(() => {}); delete cache['bounce-data/' + w.f];
-      slots++; changed = true; say(`[bounce] ${w.name}: confidence ${w.conf}/100 for 30+ min with no trade, giving its slot to a coin at support`);
-    }
+  for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
+  const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
+  const logEv = (kind, sym, why) => { FUNNEL.events.unshift({at: now(), kind, coin: sym, why}); FUNNEL.events.length = Math.min(FUNNEL.events.length, 60); };
+  for (const {bot, why} of dec.demote) {
+    try { fs.unlinkSync(`${dir}/${bot.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + bot.f).catch(() => {}); delete cache['bounce-data/' + bot.f];
+    changed = true; logEv('demoted', bot.name, why); say(`[funnel] ${bot.name} demoted: ${why} (its learning is kept)`);
   }
-  for (const {c, off, w} of near) {
-    if (slots-- <= 0) break;
+  for (const c of dec.promote) {
     const key = c.mint.slice(0, 8);
     fs.writeFileSync(`${dir}/${key}-config.json`, JSON.stringify({
-      _note: `BOUNCE WATCH (owner, Dec 2): rug-checked coin from the scan, bounce rule only. Started ${new Date().toISOString().slice(0, 16)} UTC, ${off.toFixed(1)}% above support. Real money, sized as a % of the balance.`,
-      coinName: c.symbol, contract: c.mint, pool: w.pool || '', auto: true, bounceOnly: true,
+      _note: `HUNT LIST (owner, Dec 3 rotation): promoted ${new Date().toISOString().slice(0, 16)} UTC, ${c.why}. Rug-checked, bounce rule only, every normal buy rule applies. Real money, sized as a % of the balance.`,
+      _startedAt: now(), _promotedWhy: c.why,
+      coinName: c.symbol, contract: c.mint, pool: c.pool || '', auto: true, bounceOnly: true,
       budget: 25, buySize: 25, takeProfitPct: 30, stopLossPct: 15, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
       maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5, dailyLossLimit: 8, totalLossLimit: 25, maxBuysPerDay: 4,
       minLiquidity: 50000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
-    changed = true; say(`[bounce] ${c.symbol} is ${off.toFixed(1)}% above a support line: starting its bot`);
+    changed = true; logEv('promoted', c.symbol, c.why); say(`[funnel] ${c.symbol} promoted to the hunt list: ${c.why}`);
   }
+  try { fs.writeFileSync(memFile, JSON.stringify(Object.fromEntries(Object.entries(fmem).filter(([, v]) => now() - (v.demotedAt || 0) < 864e5 || v.okChecks || v.lowSince)))); } catch (e) {}
+  const near = cands; FUNNEL.at = now(); FUNNEL.qualified = list.length; FUNNEL.scored = cands.length;
   fs.writeFileSync(`${dir}/active.json`, JSON.stringify(fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => { const c = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); return {key: f.replace('-config.json', ''), mint: c.contract, symbol: c.coinName}; })));
   if (now() - (bounceSaidAt || 0) > 10 * 60e3) { bounceSaidAt = now(); say(`[bounce] watching ${list.length} coins, chart lines loaded for ${list.filter(c => watch[c.mint]?.lines).length}, ${near.length} near support, ${fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).length}/${MAX_BOUNCE} bounce bots running`); }
   if (changed) reconcile();
 }
 let bounceSaidAt = 0;
+// Funnel snapshot for the dashboard (owner, Dec 3): counts per level, the hunt list with the REAL buy confidence and its
+// color band, the ranked broader watchlist (discovery score, which is not buy confidence), promotions/demotions with
+// reasons, and repeat-trading stats per coin. Written once a minute; read-only.
+function funnelSnap() {
+  if (!started) return;
+  const t = now(), tiers = SCR?.tiers || {}, hunt = [];
+  for (const b of bots.values()) {
+    let cfg = {}, st = {}; try { cfg = JSON.parse(b.cfgText); } catch (e) {} try { st = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); } catch (e) {}
+    if (st.mode !== 'live') continue;
+    const stale = !st.updated || t - st.updated > 3 * 60e3, conf = st.pos ? null : st.confidence ?? null, bd = band(conf, stale);
+    hunt.push({id: b.c.id, coin: cfg.coinName, mint: cfg.contract, kind: /^bounce-/.test(b.c.id) ? 'rotating' : /^auto-/.test(b.c.id) ? 'screener' : 'owner',
+      holding: !!st.pos, pnlPct: st.pos && st.price && st.pos.entry ? +((st.price / st.pos.entry - 1) * 100).toFixed(1) : null, conf, ...bd, stale,
+      blocked: st.pos ? null : String(st.blocked || st.waiting || '').slice(0, 140), discovery: FUNNEL.scores[cfg.contract]?.score ?? null,
+      setup: st.opp2?.primary || null, promotedWhy: cfg._promotedWhy || null, since: cfg._startedAt || null});
+  }
+  const sec = h => h.holding ? 'OPEN POSITIONS' : h.band === 'PRIME' ? 'PRIME' : h.band === 'STRONG' ? 'IN THE HUNT' : h.band === 'DEVELOPING' ? 'DEVELOPING' : 'BROADER WATCHLIST';
+  for (const h of hunt) h.section = sec(h);
+  const order = {'OPEN POSITIONS': 0, PRIME: 1, 'IN THE HUNT': 2, DEVELOPING: 3, 'BROADER WATCHLIST': 4};
+  hunt.sort((a, b) => order[a.section] - order[b.section] || (b.conf ?? -1) - (a.conf ?? -1));
+  const inHunt = new Set(hunt.map(h => h.mint));
+  const watchlist = Object.values(FUNNEL.scores).filter(s => !inHunt.has(s.mint)).sort((a, b) => (b.stale ? -1 : b.score) - (a.stale ? -1 : a.score)).slice(0, 40)
+    .map(s => ({coin: s.symbol, mint: s.mint, discovery: s.stale ? null : s.score, stale: s.stale, missing: s.missing, why: s.parts.filter(p => p.pts < p.max).map(p => p.why).slice(0, 3)}));
+  let rs = null; try { const h = JSON.parse(fs.readFileSync(`${branchDir('audit-data')}/history.json`, 'utf8')); rs = repeatStats(h.trades || [], h.positions || []); } catch (e) {}
+  const attractive = hunt.filter(h => !h.holding && !h.stale && h.conf >= 70).length;
+  const out = {at: t, v: FUNNEL_VERSION, params: FUNNEL_P,
+    levels: {broad: tiers.broad ?? null, liquidityOk: tiers.liquidityOk ?? null, screened: tiers.listed ?? null, qualified: FUNNEL.qualified, detailed: Object.values(FUNNEL.scores).filter(s => !s.stale).length,
+      hunt: hunt.filter(h => !h.holding).length, funded: hunt.filter(h => h.holding).length, rotatingSlots: MAX_BOUNCE, screenerAt: SCR?.updated || null},
+    noneAttractive: attractive === 0, attractive, hunt, watchlist, events: FUNNEL.events.slice(0, 30), repeat: rs,
+    note: 'Ticker colors use the real buy confidence (needs 70+ to buy). Discovery score only ranks coins without a bot; it never buys.'};
+  try { fs.writeFileSync(`${branchDir('audit-data')}/funnel.json`, JSON.stringify(out)); } catch (e) {}
+}
+setInterval(() => { try { funnelSnap(); } catch (e) { say('[funnel] snapshot: ' + e.message); } }, 60e3);
 
 // ---- MB-48 (Dec 3, master assignment #6): ONE Jupiter request queue for the whole server ----
 // Every Jupiter call from every bot thread (quotes, swap builds, balance reads) and the server's own feeds goes through
@@ -646,7 +689,7 @@ async function marketHistory() {
   if (!started) return;
   try {
     const r = await fetch('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now(), {signal: AbortSignal.timeout(15000)});
-    const j = await r.json(), cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h) && c.breadth !== false), v = cs.map(c => c.ch1h).sort((a, b) => a - b);
+    const j = await r.json(); if (j?.coins) SCR = j; const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h) && c.breadth !== false), v = cs.map(c => c.ch1h).sort((a, b) => a - b);
     const f = `${branchDir('audit-data')}/market-history.json`; let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
     h.push({at: now(), readingAt: j.updated || null, n: cs.length, up1h: cs.length ? +(cs.filter(c => c.ch1h > 0).length / cs.length).toFixed(3) : null, med1h: v.length ? +v[v.length >> 1].toFixed(2) : null, sol: Number(prices[SOL]?.usdPrice) || null});
     fs.writeFileSync(f, JSON.stringify(h.filter(x => x.at >= now() - 30 * 864e5)));

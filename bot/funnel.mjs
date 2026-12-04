@@ -1,0 +1,141 @@
+// Discovery funnel and ticker rotation (owner direction, Dec 3 9:17 PM CT). Pure functions, no network, no wallet:
+// the server feeds them data it already has (screener list, shared prices, shared candles, bot state files).
+//
+// Levels
+//   L1 broad      every coin the screener's Jupiter lists returned (thousands; centralized, no bot per coin)
+//   L2 qualified  passes EVERY safety check (screener `safe`, or the rug-checked bounce list) - never loosened to fill a quota
+//   L3 detailed   qualified AND has chart lines + a fresh price, so it gets a discovery score
+//   L4 hunt       has a running bot (live buy confidence); this is what the ticker shows
+//   L5 funded     holds a trade: always kept, never demoted, highest priority
+//
+// The DISCOVERY score ranks coins that have no bot yet. It is NOT buy confidence and never buys anything: a promoted
+// coin's own bot still has to reach 70+ buy confidence through every normal rule. It is conservative by design:
+// 100 needs every part ideal, and missing data scores 0 for that part (never a guess).
+export const FUNNEL_VERSION = 'funnel-v1';
+export const P = {
+  promoteMin: 55,        // discovery score a coin must hold to get a bot
+  promoteChecks: 2,      // ... on this many minute checks in a row
+  swapMargin: 15,        // a full hunt list only swaps when the newcomer beats the weakest idle bot by 15+ points
+  minStayMin: 30,        // a promoted bot keeps its slot at least 30 min (time to learn the coin)
+  demoteBelow: 35,       // an idle bot whose discovery score stays under 35 ...
+  demoteForMin: 30,      // ... for 30 min, and whose buy confidence is under 60, gives its slot back
+  demoteConfMax: 60,
+  reentryMin: 30,        // a demoted coin needs 30 min (or a score of 75+) before it can be promoted again (rotation only, not trading)
+  reentryScore: 75,
+  swapsPerMin: 3,
+};
+
+// Ticker bands (owner): PRIME 95+, STRONG 85-94, DEVELOPING 70-84, WEAK 50-69, POOR <50, gray when stale
+export function band(conf, stale) {
+  if (stale || conf == null || !Number.isFinite(conf)) return {band: 'STALE', color: 'gray'};
+  if (conf >= 95) return {band: 'PRIME', color: 'brightgreen'};
+  if (conf >= 85) return {band: 'STRONG', color: 'green'};
+  if (conf >= 70) return {band: 'DEVELOPING', color: 'yellow'};
+  if (conf >= 50) return {band: 'WEAK', color: 'orange'};
+  return {band: 'POOR', color: 'red'};
+}
+
+const pct = (a, b) => (a / b - 1) * 100;
+// Hourly rows {t,o,h,l,c}: normal hourly swing = median (high-low)/low over the last 48 bars
+export function hourlySwing(h1) {
+  const r = (h1 || []).slice(-48).filter(x => x.l > 0).map(x => (x.h - x.l) / x.l * 100).sort((a, b) => a - b);
+  return r.length >= 12 ? r[Math.floor(r.length / 2)] : null;
+}
+
+// Discovery score 0-100 with a reason per part. levels = {sup, res} from levels.mjs levelsAt.
+export function discoveryScore({price, levels, h1, ch1h, ch24h, liq}) {
+  const parts = [], missing = [];
+  const add = (k, pts, max, why) => parts.push({k, pts: Math.round(pts), max, why});
+  const sw = hourlySwing(h1);
+  if (!price) missing.push('price');
+  if (!levels) missing.push('chart lines');
+  if (sw == null) missing.push('hourly candles');
+  // support location (35): within 1 hourly swing above support is best; below support (broken) scores 0
+  if (price && levels?.sup && sw) {
+    const off = pct(price, levels.sup.v), inSw = off / sw;
+    const pts = off < 0 ? 0 : inSw <= 1 ? 35 : inSw <= 3 ? 35 - (inSw - 1) * 12.5 : 0;
+    add('support', pts, 35, off < 0 ? `under support (${off.toFixed(1)}%)` : `${off.toFixed(1)}% above support (${inSw.toFixed(1)} swings)`);
+  } else add('support', 0, 35, 'no support line or swing yet');
+  // room to resistance (15): 3+ swings of room is full marks
+  if (price && levels?.res && sw) {
+    const room = pct(levels.res.v, price) / sw; add('room', Math.min(15, room * 5), 15, `${room.toFixed(1)} swings to resistance`);
+  } else if (price && levels && !levels.res) add('room', 10, 15, 'no resistance line overhead');
+  else add('room', 0, 15, 'no resistance data');
+  // this hour (20): up but not chasing is best (same idea as the bots' "no chasing" rule)
+  if (ch1h != null && sw) {
+    const pts = ch1h > 1.5 * sw ? 5 : ch1h > 0 ? 20 : ch1h > -sw ? 10 : 0;
+    add('hour', pts, 20, ch1h > 1.5 * sw ? `up ${ch1h.toFixed(1)}% this hour: chasing` : `${ch1h >= 0 ? 'up' : 'down'} ${Math.abs(ch1h).toFixed(1)}% this hour`);
+  } else add('hour', 0, 20, 'no 1-hour change');
+  // the day (15)
+  if (ch24h != null) add('day', ch24h >= 0 ? 15 : ch24h >= -5 ? 10 : ch24h >= -15 ? 4 : 0, 15, `${ch24h >= 0 ? 'up' : 'down'} ${Math.abs(ch24h).toFixed(1)}% today`);
+  else add('day', 0, 15, 'no 24-hour change');
+  // tradability (15): the bots' swing rule (normal hourly swing 3%+, x1.5 no more than 10%) and liquidity depth
+  if (sw != null) add('swing', sw >= 3 && sw * 1.5 <= 10 ? 10 : 0, 10, `normal hourly swing ${sw.toFixed(1)}%${sw < 3 ? ' (too calm)' : sw * 1.5 > 10 ? ' (too wild)' : ''}`);
+  else add('swing', 0, 10, 'no swing yet');
+  add('liquidity', liq >= 100000 ? 5 : 0, 5, liq ? `$${Math.round(liq / 1000)}K liquidity` : 'liquidity unknown');
+  const score = parts.reduce((a, p) => a + p.pts, 0);
+  return {score: Math.max(0, Math.min(100, score)), parts, missing, swing: sw, v: FUNNEL_VERSION};
+}
+
+// Rotation decision for one minute. Inputs:
+//   cands: [{mint, symbol, score}]                      scored qualified coins with no bot (L3)
+//   hunt:  [{mint, name, key, holding, buying, conf, startedAt, score, lowSince}]   running rotating bots
+//   mem:   persistent memory {mint: {okChecks, lowSince, demotedAt}} (mutated)
+//   slots: how many rotating bots may run
+// Returns {promote: [cand], demote: [{bot, why}]}. Holding or buying bots are never demoted.
+export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
+  const out = {promote: [], demote: []};
+  for (const c of cands) { const m = mem[c.mint] ||= {}; m.okChecks = c.score >= P.promoteMin ? (m.okChecks || 0) + 1 : 0; m.lastScore = c.score; }
+  for (const b of hunt) { const m = mem[b.mint] ||= {}; if (b.score != null && b.score < P.demoteBelow) m.lowSince ||= t; else m.lowSince = 0; m.lastScore = b.score; }
+  const idle = b => !b.holding && !b.buying && t - (b.startedAt || 0) >= P.minStayMin * 60e3;
+  // 1. demote: stays weak for 30 min on discovery score AND buy confidence is under 60
+  for (const b of hunt) {
+    const m = mem[b.mint];
+    if (idle(b) && m.lowSince && t - m.lowSince >= P.demoteForMin * 60e3 && !(b.conf >= P.demoteConfMax))
+      out.demote.push({bot: b, why: `discovery score ${b.score} under ${P.demoteBelow} for ${Math.round((t - m.lowSince) / 6e4)} min, buy confidence ${b.conf ?? '?'}`});
+  }
+  let free = slots - hunt.length + out.demote.length;
+  const ready = cands.filter(c => { const m = mem[c.mint]; return m.okChecks >= P.promoteChecks && (!m.demotedAt || t - m.demotedAt >= P.reentryMin * 60e3 || c.score >= P.reentryScore); })
+    .sort((a, b) => b.score - a.score);
+  let swaps = 0;
+  for (const c of ready) {
+    if (free > 0) { out.promote.push({...c, why: `discovery score ${c.score} (held ${mem[c.mint].okChecks} checks)`}); free--; continue; }
+    if (swaps >= P.swapsPerMin) break;
+    // 2. swap: replace the weakest idle bot only when the newcomer is clearly better (no churn on small differences)
+    const gone = new Set(out.demote.map(d => d.bot.mint));
+    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && !(b.conf >= P.demoteConfMax) && b.score != null).sort((a, b) => a.score - b.score)[0];
+    if (!weakest || c.score < weakest.score + P.swapMargin) break;
+    out.demote.push({bot: weakest, why: `swapped for ${c.symbol} (discovery ${c.score} vs ${weakest.score}, buy confidence ${weakest.conf ?? '?'})`});
+    out.promote.push({...c, why: `discovery score ${c.score} beat ${weakest.name} (${weakest.score}) by ${c.score - weakest.score}`});
+    swaps++;
+  }
+  for (const d of out.demote) mem[d.bot.mint].demotedAt = t;
+  return out;
+}
+
+// Repeat-trading stats per coin from the sell records (history.json trades). A position = one buy and all its sales
+// (sales with the same coin and the same entry price). Re-entry = a new buy within 60 min of the previous position's
+// last sale; a campaign = positions chained by re-entries within 2 h. Costs are an ESTIMATE (3% of capital per round trip,
+// the measured average), labeled as such.
+export function repeatStats(trades, positions = []) {
+  const confBySig = {}; for (const p of positions) { const c = p.ctx?.conf ?? p.thesis?.entryConf; if (c != null) { if (p.sig) confBySig[p.sig] = c; for (const x of p.partials || []) if (x.sig) confBySig[x.sig] = c; } }
+  const by = {};
+  for (const t of trades) { if (t.costUnknown) continue; const k = t.coin; const c = by[k] ||= {}; const pk = (t.entry || 0).toPrecision(8); (c[pk] ||= []).push(t); }
+  const out = {};
+  for (const [coin, groups] of Object.entries(by)) {
+    const pos = Object.values(groups).map(g => { g.sort((a, b) => a.at - b.at); const buyAt = Math.min(...g.map(x => x.at - (x.held || 0)));
+      const cap = g.reduce((a, x) => a + (x.cost || 0), 0), proceeds = g.reduce((a, x) => a + (x.out || 0), 0);
+      return {buyAt, lastSale: g.at(-1).at, cap, proceeds, pnl: proceeds - cap, conf: g.map(x => confBySig[x.sig]).find(c => c != null) ?? null}; }).sort((a, b) => a.buyAt - b.buyAt);
+    let reentries = 0, campaigns = 0, prev = null;
+    for (const p of pos) { const gap = prev ? p.buyAt - prev.lastSale : Infinity; if (gap <= 60 * 60e3) reentries++; if (gap > 2 * 3.6e6) campaigns++; prev = p; }
+    const wins = pos.filter(p => p.pnl > 0), losses = pos.filter(p => p.pnl <= 0), sum = xs => xs.reduce((a, p) => a + p.pnl, 0);
+    const withConf = pos.filter(p => p.conf != null), hiConf = withConf.filter(p => p.conf >= 75);
+    out[coin] = {positions: pos.length, invested: +pos.reduce((a, p) => a + p.cap, 0).toFixed(2), proceeds: +pos.reduce((a, p) => a + p.proceeds, 0).toFixed(2),
+      net: +sum(pos).toFixed(2), estCosts: +(pos.reduce((a, p) => a + p.cap, 0) * 0.03).toFixed(2), winRate: pos.length ? Math.round(wins.length / pos.length * 100) : null,
+      avgWin: wins.length ? +(sum(wins) / wins.length).toFixed(2) : null, avgLoss: losses.length ? +(sum(losses) / losses.length).toFixed(2) : null,
+      reentries, reentryRate: pos.length > 1 ? Math.round(reentries / (pos.length - 1) * 100) : null, campaigns,
+      confKnown: withConf.length, confHiWinRate: hiConf.length ? Math.round(hiConf.filter(p => p.pnl > 0).length / hiConf.length * 100) : null,
+      confLoWinRate: withConf.length - hiConf.length ? Math.round(withConf.filter(p => p.conf < 75 && p.pnl > 0).length / (withConf.length - hiConf.length) * 100) : null};
+  }
+  return out;
+}

@@ -6,7 +6,7 @@ const OUT = process.argv[2] || 'screener.json';
 // Owner (Dec 3, 2:00 PM CT): "open this to more tickers". Was 50 coins from 7 Jupiter lists; now 150 coins from 15 lists
 // (trending / most traded / organic at 5m, 1h, 6h, 24h, newest, and Jupiter's verified list). Only coins with the bots'
 // own $40K liquidity minimum take a slot, so slots aren't spent on coins no bot could buy.
-const N = Number(process.env.MAX_COINS || 150), NEW_SLOTS = 25, MIN_LIQ = 40000;
+const N = Number(process.env.MAX_COINS || 250), NEW_SLOTS = 25, MIN_LIQ = 40000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function j(url, tries = 4) {
   for (let i = 0; i < tries; i++) {

@@ -63,6 +63,7 @@ async function load() {
   { const sw = $('switchBox'); if (sw) { sw.hidden = SRV_OK > 0; sw.textContent = 'The bots are switching over to a new version (or the server is not answering). Open trades keep their saved stops; figures below may be a few minutes old. This usually clears within a minute or two.'; } SRV_OK = 0; SRV_FAIL = 0; }
   { const h = await fromServer('audit-data/helius.json'); const el = $('heliusUse'); if (el) { el.hidden = !h; if (h) { const t = h.today || {}, hl = t.helius, pb = t.public; el.textContent = `Helius (free plan), our own count (estimate): ${Number(h.total).toLocaleString()} calls this month, on pace for about ${Number(h.projectedMonth || 0).toLocaleString()} of ${Number(h.freeLimit).toLocaleString()} free. The bots switch to the public servers at ${Number(h.cap).toLocaleString()}, so it never costs money.` + (hl ? ` Today Helius: ${hl.calls} calls, ${hl.limited} refused, avg ${hl.avgMs} ms.` : '') + (pb ? ` Public servers: ${pb.calls} calls, ${pb.limited} refused, avg ${pb.avgMs} ms.` : ''); } } }
   { const b = await fromServer('audit-data/breaker.json'); const el = $('breakerBox'); if (el) { el.hidden = !b; if (b) { const age = Math.round((Date.now() - b.at) / 60e3); el.innerHTML = `<b>60% loss stop:</b> ${esc(b.status)} · wallet ${usd(b.current)} vs today's high ${usd(b.reference)} (down ${b.declinePct.toFixed(1)}%, trips at 60%) · last reading ${age} min ago${b.source && b.source !== 'whole-wallet reading' ? ' (' + esc(b.source) + ')' : ''}${age > 10 ? ' <b class="dn">(stale)</b>' : ''}. It only stops new buys; open trades keep their own stops.`; } } }
+  loadFunnel();
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
@@ -105,7 +106,7 @@ async function load() {
   const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
   if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
   // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
-  if ($('strip')) { const L = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.c2?.score ?? -1) - (a.S.c2?.score ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
+  if ($('strip')) { const L = [...live].sort((a, b) => stripRank(a.S) - stripRank(b.S) || (b.S.confidence ?? -1) - (a.S.confidence ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
   // Rejected-buy results (record only). ChatGPT dashboard review (Dec 3 6 PM): compact summary first, full table folded,
   // full rule names, the two rug labels merged, and an estimated NET expectancy (winner +10%, loser -5%, else the 6-h move,
   // minus ~3% round-trip costs) instead of only win/loss counts.
@@ -172,9 +173,17 @@ const row = (k, l, r, more) => `<details class="row" data-k="${esc(k)}"${OPEN.ha
 const C2N = {scalp: 'SCALP', intraday: 'INTRADAY', day: 'DAY HOLD', swing: 'SWING'};
 const c2col = (c2) => !c2 || c2.score == null || c2.status === 'DATA LOADING' ? 'c-n' : !c2.safe ? 'c-r' : c2.score >= 75 ? 'c-g' : c2.score >= 60 ? 'c-y' : c2.score >= 45 ? 'c-o' : 'c-r';
 function c2arrow(S) { const t = (S.c2Trail || []).filter(x => x[2] === S.c2?.cls); if (t.length < 6) return ''; const d = t[t.length - 1][1] - t[t.length - 6][1]; return d >= 5 ? ' ↑' : d <= -5 ? ' ↓' : ' →'; }
+// Owner (Dec 3 rotation): the top strip shows the REAL buy confidence (the number that decides a buy, needs 70+) in the
+// owner's bands: PRIME 95+ bright green, STRONG 85-94 green, DEVELOPING 70-84 yellow, WEAK 50-69 orange, POOR under 50 red,
+// gray when the reading is stale. Open trades show their % move. The experimental v2 score is in each coin's details.
+const bandOf = (c, stale) => stale || c == null || !Number.isFinite(c) ? ['STALE', 'c-n'] : c >= 95 ? ['PRIME', 'c-pg'] : c >= 85 ? ['STRONG', 'c-g'] : c >= 70 ? ['DEVELOPING', 'c-y'] : c >= 50 ? ['WEAK', 'c-o'] : ['POOR', 'c-r'];
+const stripRank = S => S.pos ? 0 : (S.confidence ?? -1) >= 70 ? 1 : 2;
 function chip(b) {
-  const S = b.S, c = S.c2;
-  return `<div class="chip"><span class="dotc ${c2col(c)}"></span><b>${esc(b.name)}</b> ${c && c.score != null ? c.score + c2arrow(S) : 'N/A'}<br><span class="s">${esc(c?.cls ? C2N[c.cls] : '—')} · ${esc(S.pos ? (c?.status || 'HOLD') : (c?.status || 'DATA LOADING'))}</span>${!S.pos && S.waiting && S.waiting !== 'Buying' ? `<br><span class="s">Blocked: ${esc(short(S.waiting.split(/[(.]/)[0], 34))}</span>` : ''}</div>`;
+  const S = b.S, stale = Date.now() - (S.updated || 0) > 3 * 60e3;
+  if (S.pos) { const mv = S.price && S.pos.entry ? (S.price / S.pos.entry - 1) * 100 : null;
+    return `<div class="chip"><span class="dotc ${stale ? 'c-n' : mv >= 0 ? 'c-g' : 'c-r'}"></span><b>${esc(b.name)}</b> ${mv == null ? '' : (mv >= 0 ? '+' : '') + mv.toFixed(1) + '%'}<br><span class="s">HOLDING${stale ? ' · stale' : ''}</span></div>`; }
+  const [bn, cl] = bandOf(S.confidence, stale);
+  return `<div class="chip"><span class="dotc ${cl}"></span><b>${esc(b.name)}</b> ${Number.isFinite(S.confidence) && !stale ? S.confidence : '–'}<br><span class="s">${bn}</span>${S.waiting && S.waiting !== 'Buying' ? `<br><span class="s">${esc(short(S.waiting.split(/[(.:]/)[0], 34))}</span>` : ''}</div>`;
 }
 // ---------- Ticker (Dec 3 timeframe assignment): one swipeable card per open trade ----------
 const TFN = {scalp: 'Scalp', intraday: 'Intraday', day: 'Day hold', swing: 'Swing'};
@@ -370,4 +379,26 @@ async function loadMoney() {
   $('moneyNote').textContent = (SNAP ? '' : 'Coin values are only the open trades right now (whole-wallet reading not available). ') + 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
 }
 setInterval(loadMoney, 60e3);
+}
+
+// ---------- Hunt board (owner, Dec 3 9:17 PM CT): discovery funnel, sections, rotation log, repeat-trading stats ----------
+async function loadFunnel() {
+  const F = await fromServer('audit-data/funnel.json'), box = $('huntBoard'); if (!box) return;
+  if (!F || !F.levels) { box.innerHTML = '<div class="empty" style="padding:14px">Hunt board loading (the server writes it once a minute).</div>'; return; }
+  const L = F.levels, n = v => v == null ? '–' : Number(v).toLocaleString(), age = Math.round((Date.now() - F.at) / 60e3);
+  const sec = ['OPEN POSITIONS', 'PRIME', 'IN THE HUNT', 'DEVELOPING', 'BROADER WATCHLIST'];
+  const line = h => { const [bn, cl] = h.holding ? ['HOLDING', h.pnlPct >= 0 ? 'c-g' : 'c-r'] : bandOf(h.conf, h.stale);
+    return `<div class="hrow"><span class="dotc ${cl}"></span><b>${esc(h.coin || '?')}</b> <span class="sub">${h.holding ? (h.pnlPct == null ? '' : (h.pnlPct >= 0 ? '+' : '') + h.pnlPct + '%') : (h.conf ?? '–') + ' · ' + bn}${h.setup ? ' · ' + esc(h.setup) : ''}${h.kind === 'rotating' ? ' · rotating' : h.kind === 'screener' ? ' · screener' : ''}</span>${!h.holding && h.blocked ? `<div class="sub">${esc(short(h.blocked, 90))}</div>` : ''}</div>`; };
+  let html = `<p class="note" style="margin:0 0 6px"><b>Funnel:</b> ${n(L.broad)} found → ${n(L.liquidityOk)} with $40K+ liquidity → ${n(L.screened)} screened → <b>${n(L.qualified)}</b> pass every safety check → <b>${n(L.detailed)}</b> scored → <b>${n(L.hunt)}</b> in the hunt → <b>${n(L.funded)}</b> funded${age > 5 ? ` <b class="dn">(${age} min old)</b>` : ''}</p>`;
+  html += F.noneAttractive ? '<p class="now" style="margin:6px 0"><b>No coin is attractive right now.</b> Nothing is at 70+ buy confidence, so the bots are waiting. That is the honest reading, not a fault.</p>' : `<p class="now" style="margin:6px 0"><b>${F.attractive}</b> coin${F.attractive === 1 ? '' : 's'} at 70+ buy confidence.</p>`;
+  for (const s of sec) { const hs = (F.hunt || []).filter(h => h.section === s); if (!hs.length) continue;
+    const body = hs.map(line).join('');
+    html += s === 'BROADER WATCHLIST' ? `<details class="fold2"><summary><b>${s}</b> <span class="sub">(${hs.length} bots under 70)</span></summary>${body}</details>` : `<h3 class="hs">${s} <span class="sub">(${hs.length})</span></h3>${body}`; }
+  const W = F.watchlist || [];
+  if (W.length) html += `<details class="fold2"><summary><b>Next in line</b> <span class="sub">(${W.length} safe coins without a bot, by discovery score)</span></summary>${W.map(w => `<div class="hrow"><b>${esc(w.coin)}</b> <span class="sub">${w.discovery == null ? 'no data yet' + (w.missing?.length ? ' (' + esc(w.missing.join(', ')) + ')' : '') : 'discovery ' + w.discovery}</span>${w.why?.length ? `<div class="sub">${esc(w.why.join(' · '))}</div>` : ''}</div>`).join('')}<p class="note">Discovery score ranks coins that have no bot yet. It never buys: a promoted coin still needs 70+ buy confidence. A coin gets a bot at ${F.params.promoteMin}+ held for ${F.params.promoteChecks} checks; it swaps in only if ${F.params.swapMargin}+ points better than the weakest idle bot; a bot keeps its slot at least ${F.params.minStayMin} min; bots holding a trade are never stopped.</p></details>`;
+  const E = F.events || [];
+  html += `<details class="fold2"><summary><b>Promoted and demoted</b> <span class="sub">(${E.length ? 'last ' + ago(E[0].at) : 'none yet'})</span></summary>${E.map(e => `<div class="hrow"><b class="${e.kind === 'promoted' ? 'up' : 'dn'}">${e.kind === 'promoted' ? '▲' : '▼'} ${esc(e.coin)}</b> <span class="sub">${esc(ago(e.at))}</span><div class="sub">${esc(e.why)}</div></div>`).join('') || '<p class="note">No changes since the last restart.</p>'}</details>`;
+  const R = F.repeat ? Object.entries(F.repeat).sort((a, b) => b[1].positions - a[1].positions) : [];
+  if (R.length) html += `<details class="fold2"><summary><b>Repeat trading by coin</b> <span class="sub">(whole positions, after costs)</span></summary><div class="scroll"><table><thead><tr><th>Coin</th><th>Trades</th><th>In</th><th>Net</th><th>Win</th><th>Avg win</th><th>Avg loss</th><th>Re-buys &lt;1 h</th><th>Campaigns</th></tr></thead><tbody>${R.map(([c, r]) => `<tr><td>${esc(c)}</td><td>${r.positions}</td><td>${usd(r.invested)}</td><td class="${r.net >= 0 ? 'up' : 'dn'}">${sgn(r.net)}</td><td>${r.winRate ?? '–'}%</td><td>${r.avgWin == null ? '–' : sgn(r.avgWin)}</td><td>${r.avgLoss == null ? '–' : sgn(r.avgLoss)}</td><td>${r.reentries}</td><td>${r.campaigns}</td></tr>`).join('')}</tbody></table></div><p class="note">Net already includes trading costs (estimated about 3% of what went in per round trip). Re-buys = a new buy within an hour of the last sale.</p></details>`;
+  box.innerHTML = html;
 }
