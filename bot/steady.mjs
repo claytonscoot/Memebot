@@ -289,8 +289,11 @@ async function setupLive() {
     T.stage = 'price_check';
     check(q); // throws if the price is too far off what we expect
     T.stage = 'jupiter_swap';
-    const s = await jup('/swap/v1/swap', swapKind === 'sell' ? (swapUrgent ? 1 : 3) : swapKind === 'add' ? 6 : 7, {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
+    // MB-58 (Dec 3 PQC sell): a sell swap build refused with 429 is retried right away (3 tries, 0.4 s / 0.8 s apart),
+    // so a protective sale no longer waits for the next 5-s check. The quote age check below still applies.
+    const buildSwap = () => jup('/swap/v1/swap', swapKind === 'sell' ? (swapUrgent ? 1 : 3) : swapKind === 'add' ? 6 : 7, {method: 'POST', body: JSON.stringify({quoteResponse: q, userPublicKey: addr, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {priorityLevelWithMaxLamports: {maxLamports: 300000, priorityLevel: 'high'}}})});
+    let s; for (let i = 0; ; i++) { try { s = await buildSwap(); break; } catch (e) { if (swapKind !== 'sell' || i >= 2 || !/HTTP 429/.test(e.message)) throw e; T.buildRetries = (T.buildRetries || 0) + 1; await new Promise(r => setTimeout(r, 400 * (i + 1))); } }
     T.built = now();
     // MB-48: a quote that went stale while waiting in the queue is never signed. A buy/add is simply skipped (the next
     // check re-quotes); a sell starts over with a fresh quote (at most twice).
