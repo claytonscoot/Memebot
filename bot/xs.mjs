@@ -94,3 +94,48 @@ export function demandSnap(t, at = Date.now()) {
   if (t._ds) d.ds = t._ds; // DexScreener: txns (buys/sells counts), volume, priceChange, liquidity, as returned
   return d;
 }
+
+// ---------- Funded entry helpers, rules 2026-12-04b (pure; tested by bot/test/entry-tests.mjs) ----------
+// Owner-approved Dec 4 (7:23 AM CT for 04a; ~8 AM CT for vc-dir-v1 via Muse Addendum 6 item 1).
+export const VC_VERSION = 'vc-dir-v1'; // volume-climax +5 only with buying direction
+// Demand adjustments to V1 confidence from the dem-v1 snapshot (Jupiter tokens/v2 stats + DexScreener volume), all taken
+// at decision time. Returns {pts, adj, yes, no}. Missing or stale (>120 s) data gives NO points at all (adj.fresh=false).
+// PROVISIONAL, UNCALIBRATED thresholds (Dec 4): 55% buy share, 1.2x organic pace and 4x volume were set by judgment when
+// the owner asked for action, not fitted to data. 4x matches the review's "four times normal volume"; 1.2x ("20% above
+// the 6-hour pace") and 55% were picked as "clearly above even". Re-check them at the cmp-v1 checkpoint before relying on them.
+export function demandAdj(d, nowMs = Date.now()) {
+  const adj = {fresh: false}, yes = [], no = []; let pts = 0;
+  const fresh = !!(d && d.at && nowMs - d.at < 120e3 && nowMs >= d.at - 5e3); adj.fresh = fresh;
+  if (!fresh) return {pts, adj, yes, no};
+  const s1 = d.s1h, s6 = d.s6h, s5 = d.s5m;
+  const sh = s => { const bv = s?.buyVolume, sv = s?.sellVolume; return bv != null && sv != null && bv + sv > 0 ? bv / (bv + sv) : null; };
+  const share = sh(s1), net1 = s1?.numNetBuyers, buying1h = share != null && share > 0.55 && net1 != null && net1 > 0;
+  if (s1) {
+    if (buying1h) { pts += 5; adj.netBuyers = 5; yes.push('net buyers this hour (' + Math.round(share * 100) + '% buy volume)'); }
+    const ob1 = s1.numOrganicBuyers, ob6 = s6?.numOrganicBuyers; if (ob1 != null && ob6 > 0 && ob1 > ob6 / 6 * 1.2) { pts += 3; adj.organic = 3; yes.push('organic buyers picking up'); }
+    if ((s1.holderChange ?? 0) < 0) { pts -= 5; adj.holders = -5; no.push('holders falling this hour (−5)'); }
+    if ((s1.liquidityChange ?? 0) <= -5) { pts -= 5; adj.liq = -5; no.push('liquidity falling (' + s1.liquidityChange.toFixed(0) + '% this hour, −5)'); }
+  }
+  // vc-dir-v1: volume alone earns nothing. +5 only if the spike is BUYING: Jupiter 5-min stats show net buyers > 0 and buy
+  // volume > sell volume; if those 5-min fields are missing, the 1-hour test (buy share > 55% and net buyers > 0).
+  // No direction data = no +5. The P2 prospective test (MEMEBOT_CMP_PREREG_DEC4.json) stays frozen as volume-only.
+  const v5 = d.ds?.volume?.m5, v6 = d.ds?.volume?.h6, climax = v5 > 0 && v6 > 0 ? v5 * 72 / v6 : null;
+  if (climax != null && climax >= 4) {
+    const sh5 = sh(s5), net5 = s5?.numNetBuyers;
+    const dir = sh5 != null && net5 != null ? (sh5 > 0.5 && net5 > 0 ? '5m' : null) : (buying1h ? '1h' : null);
+    adj.climax = {x: Math.round(climax * 10) / 10, v: VC_VERSION, dir: dir || 'denied', share5: sh5 == null ? null : Math.round(sh5 * 100), net5: net5 ?? null, pts: dir ? 5 : 0};
+    if (dir) { pts += 5; yes.push('buying volume climax (' + climax.toFixed(1) + 'x its 6-h pace, ' + dir + ' net buyers)'); }
+    else no.push('volume climax ' + climax.toFixed(1) + 'x but not net buying (no +5)');
+  }
+  adj.net = pts;
+  return {pts, adj, yes, no};
+}
+// % above the lowest price of the last 6 hours. h1 = hourly candles [openTime, high, low, close] as downloaded so far
+// (the forming hour included, so nothing from after nowMs can be in it); hist = the bot's own [time, price] ticks.
+// Candles or ticks stamped after nowMs are ignored. null (= does not block) when fewer than 4 hourly candles are in the window.
+export function aboveLow6hPure(h1, hist, price, nowMs = Date.now()) {
+  const from = nowMs - 6 * 3.6e6, c = (h1 || []).filter(b => b[0] >= from && b[0] <= nowMs);
+  if (c.length < 4 || !(price > 0)) return null;
+  const own = (hist || []).filter(([t]) => t >= from && t <= nowMs).map(x => x[1]);
+  const lo = Math.min(...c.map(b => b[2]), ...(own.length ? own : [Infinity])); return lo > 0 && Number.isFinite(lo) ? (price / lo - 1) * 100 : null;
+}

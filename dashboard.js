@@ -153,7 +153,7 @@ async function load() {
 // ---------- One-screen view (owner, Dec 4). DISPLAY ONLY: reads the bots' own state, changes nothing. ----------
 // "Passes the buy checks" = the bot's own last decision found no blocking rule (S.waiting is 'Buying', or it is only
 // waiting for cash, a selling bot, or the trade lock). Ranked by the funded V1 confidence. No new score.
-const PASS_RE = /^(Buying|Waiting a moment|Cash on hand is reserved|Not enough cash|Waiting: )/;
+const PASS_RE = /^(Buying|Waiting a moment|Waiting: )/, CASH_RE = /^(Cash on hand is reserved|Not enough cash)/; // Muse Add. 6 #6: cash-limited coins are listed apart, never in the top 5
 function renderQuick(live, held, H, wallet, closed) {
   const dayStart = (() => { const ct = Date.now() - 6 * 3.6e6; return Math.floor(ct / 864e5) * 864e5 + 6 * 3.6e6; })(); // midnight CT (UTC-6)
   const openPnl = held.reduce((a, b) => a + ((b.S.pos.value ?? b.S.pos.cost) + (b.S.pos.outSoFar || 0) - (b.S.pos.capIn ?? b.S.pos.cost)), 0);
@@ -165,12 +165,16 @@ function renderQuick(live, held, H, wallet, closed) {
   $('qRisk').textContent = usd(risk) + (wallet ? ' (' + Math.round(risk / wallet * 100) + '%)' : '');
   $('qTrades').textContent = buys;
   const fresh = b => Date.now() - (b.S.updated || 0) < 3 * 60e3;
-  const pass = live.filter(b => !b.S.pos && fresh(b) && PASS_RE.test(b.S.waiting || '')).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1)).slice(0, 5);
+  const byV1 = (a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1);
+  const pass = live.filter(b => !b.S.pos && fresh(b) && PASS_RE.test(b.S.waiting || '')).sort(byV1).slice(0, 5);
+  const cashOnly = live.filter(b => !b.S.pos && fresh(b) && CASH_RE.test(b.S.waiting || '')).sort(byV1);
   const watching = live.filter(b => !b.S.pos && fresh(b)).length;
   $('qBuyNote').textContent = '(' + pass.length + ' of ' + watching + ' watched coins pass every buy check)';
+  const cashNote = cashOnly.length ? `<div class="empty" style="padding:10px 14px">Blocked only by cash (not in the top 5): ${cashOnly.map(b => esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, '')) + ' (V1 ' + (b.S.confidence ?? '–') + ')').join(', ')}</div>` : '';
   $('topBuy').innerHTML = pass.map(b => { const S = b.S, ch = S.info?.ch1h;
     return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span></div><div class="r">${pctPill(ch)}<span class="sub">1h</span></div></div></div>`; }).join('')
     || `<div class="empty" style="padding:14px">No coin passes every buy check right now, so no buy is expected this minute. Tap "Show all tickers" to see why each one is waiting.</div>`;
+  $('topBuy').innerHTML += cashNote;
   $('qPos').innerHTML = held.map(b => { const S = b.S, p = S.pos, capIn = p.capIn ?? p.cost, pnl = (p.value ?? p.cost) + (p.outSoFar || 0) - capIn, ch = capIn ? pnl / capIn * 100 : 0;
     const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
     return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">bought ${mcOnly(S, p.entry)} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div></div></div>`; }).join('')
