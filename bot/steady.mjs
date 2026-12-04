@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, VC_VERSION} from './xs.mjs';
+import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
@@ -1320,12 +1320,17 @@ function entryQuality(price, info) {
   if (xs.length >= 30) { const avg = xs.reduce((a, b) => a + b, 0) / xs.length, ext = (price / avg - 1) * 100; if (ext >= 4) return 'Entry check: no chasing (' + ext.toFixed(1) + '% above its 4-hour average)'; }
   // Owner (Dec 4, 7:08 AM CT, "fix this now"; rules 2026-12-04a): no buy 25%+ above the 6-hour low. Evidence: funded
   // entries that far up lost -$0.71/trade (n 22) and -$1.05 per $10 on 1,712 skipped/shadow entries (MEMEBOT_REVIEW_FOLLOWUP_DEC4.md).
-  const up6 = aboveLow6h(price); if (up6 != null && up6 >= 25) return 'Entry check: late buy (' + up6.toFixed(0) + '% above the 6-hour low, limit 25%)';
+  const L6 = low6h(price), up6 = L6.pct;
+  // Rules 2026-12-04c (owner-approved Dec 4 ~08:06 CT, Job 1b): no candle coverage AND under 3.9 h of own prices = no 6-hour
+  // low = no funded buy (stricter only). Before 04c an unknown low did not block.
+  if (L6.cover == null) return 'Entry check: no 6-hour low yet (' + L6.n + ' hourly candles, ' + L6.ownSpanH + ' h of own prices; needs 4 candles or 3.9 h)';
+  if (up6 != null && up6 >= 25) return 'Entry check: late buy (' + up6.toFixed(0) + '% above the 6-hour low, limit 25%)';
   return null;
 }
 // % above the lowest price of the last 6 hours (hourly candle lows incl. the forming hour, plus the bot's own prices).
 // null when fewer than 4 hourly candles are loaded (then the rule does not block; it is recorded as unknown).
-function aboveLow6h(price) { return aboveLow6hPure(S.bars?.h1 || [], S.hist || [], price, now()); } // pure version in bot/xs.mjs
+function low6h(price) { return low6hInfo(S.bars?.h1 || [], S.hist || [], price, now(), S.bars?.at ?? null); } // pure version in bot/xs.mjs
+function aboveLow6h(price) { return low6h(price).pct; }
 // MB-50 (ChatGPT 10:33 PM): a buy that memory pressure blocks is DEFERRED, never queued. The full rules run first; only a
 // buy that would otherwise go ahead is counted as deferred. Nothing is reserved or remembered: the next tick re-runs every
 // check from scratch with fresh prices and a fresh quote. Sells, stops and the fast stop watch never come here.
@@ -1759,7 +1764,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04b'; // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04c'; // 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -2037,9 +2042,13 @@ async function step() {
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
   const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confAdj = C.adj; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
-  let pct = C.score >= 75 ? 25 : C.score >= 50 ? 15 : (cfg.buyPct ?? 10);
+  // Rules 2026-12-04c (owner-approved Dec 4 ~08:06 CT; Muse checklist #4): the demand and climax points may help a buy
+  // pass but NEVER raise its size. Size uses min(score, scoreOld); a negative adjustment can still shrink it. The same
+  // score drives the down-market halving and the high-confidence flag. See sizeScore() in bot/xs.mjs.
+  const sz = sizeScore(C.score, C.scoreOld); S.confSize = sz;
+  let pct = sizePct(sz, cfg.buyPct);
   if (cfg.kind === 'new') pct = Math.min(pct, 15);
-  const halve = S.downMarket && C.score < 75;
+  const halve = S.downMarket && sz < 75;
   let spend = total * pct / 100;
   if (halve) spend *= 0.5;
   if (S.afterRug) spend *= 0.5; // first buy after a rug sell: half size
@@ -2053,7 +2062,7 @@ async function step() {
   if (live) { const f = await fenceProblem('buy'); if (f) { S.waiting = 'Waiting: ' + f; return; } } // fencing before any cash is reserved
   let rsvNote = '';
   if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
-  if (C.score >= 75) S.strongBuy = 'confidence ' + C.score + '/100 (' + C.why + ')';
+  if (sz >= 75) S.strongBuy = 'confidence ' + C.score + '/100' + (sz < C.score ? ', sized from ' + sz + ' (before demand points)' : '') + ' (' + C.why + ')';
   if (spend < 3) { if (live) releaseCash(0); if (rsvNote) { S.waiting = 'Cash on hand is reserved by other bots buying right now' + rsvNote; return; } S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
   S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + rsvNote + (stage ? ', first 40% of a staged ' + usd(stage.max) + ' position' : '') + ', confidence ' + C.score + '/100';
   try {
@@ -2071,7 +2080,7 @@ async function step() {
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin,
       capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION,
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
-        mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, adj: S.confAdj ?? null}};
+        mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
     if (stage) S.pos.stage = stage;
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
@@ -2120,6 +2129,9 @@ function trackPullback(p, price) {
   if (price <= p.hi * 0.97) { p.pb = true; p.pbLow = Math.min(p.pbLow ?? price, price); p.pbHi = p.pbHi ?? p.hi; }
 }
 async function maybeAdd(p, px, info, C, T) {
+  // Rules 2026-12-04c (checklist #4): an add raises the position's size, so it uses the size score min(score, scoreOld):
+  // demand/climax points can never enable an add or make one bigger.
+  C = {...C, score: sizeScore(C.score, C.scoreOld)};
   trackPullback(p, px.coin);
   const maxAdds = p.stage ? 3 : PYR_MAX_ADDS;
   S.addWhy = p.adopted ? 'No adds: taken over from the wallet' : (p.adds || 0) >= maxAdds ? 'No adds: already added ' + maxAdds + ' times' : C.score < 75 ? 'No add: confidence ' + C.score + ' (needs 75+)' : !p.pb ? 'No add yet: waits for a 3% pullback that holds' : px.coin <= p.pbHi ? 'No add yet: waits for a new high after the pullback' : px.coin < p.entry * 1.05 ? 'No add: trade not +5% yet' : 'Add possible: checking size and market';

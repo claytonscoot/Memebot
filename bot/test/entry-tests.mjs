@@ -42,4 +42,23 @@ t('range: -10 .. +13', () => {
   const best = demandAdj(snap({s1h: {buyVolume: 90, sellVolume: 10, numNetBuyers: 9, numOrganicBuyers: 100, holderChange: 1, liquidityChange: 1}, s6h: {numOrganicBuyers: 60}, s5m: {buyVolume: 9, sellVolume: 1, numNetBuyers: 1}}), T);
   const worst = demandAdj(snap({s1h: {buyVolume: 10, sellVolume: 90, numNetBuyers: -9, holderChange: -3, liquidityChange: -9}}), T);
   assert.equal(best.pts, 13); assert.equal(worst.pts, -10); });
-console.log(`entry-tests: ${pass} passed`);
+console.log(`entry-tests: ${pass} passed (part 1)`);
+
+// ---- Rules 2026-12-04c ----
+import {low6hInfo, sizeScore, sizePct} from '../xs.mjs';
+const t2 = (name, fn) => { fn(); console.log('PASS', name); };
+t2('04c: thin coin (2 candles in 6 h) with a fresh download carries the last close in: covered', () => {
+  const h1 = [[T - 30 * H, 1, 0.9, 1.0], [T - 3 * H, 1.1, 1.0, 1.05], [T - H, 1.4, 1.2, 1.3]];
+  const r = low6hInfo(h1, [], 1.3, T, T - 10 * 60e3); assert.equal(r.cover, 'candles'); assert.ok(Math.abs(r.pct - 30) < 1e-9); });
+t2('04c: same thin coin but download 3 h old: carry not trusted, no ticks -> no 6-hour low', () => {
+  const h1 = [[T - 30 * H, 1, 0.9, 1.0], [T - 4 * H, 1.1, 1.0, 1.05]];
+  assert.equal(low6hInfo(h1, [], 1.3, T, T - 3 * H).cover, null); });
+t2('04c: no candles but 4 h of own ticks: covered by ticks', () => {
+  const hist = Array.from({length: 49}, (_, i) => [T - 4 * H + i * 5 * 60e3, i === 10 ? 0.8 : 1]);
+  const r = low6hInfo([], hist, 1.0, T, null); assert.equal(r.cover, 'ticks'); assert.ok(Math.abs(r.pct - 25) < 1e-9); });
+t2('04c: no candles and only 2 h of ticks: no 6-hour low (funded buy skipped)', () => {
+  const hist = Array.from({length: 25}, (_, i) => [T - 2 * H + i * 5 * 60e3, 1]); assert.equal(low6hInfo([], hist, 1.0, T, null).cover, null); });
+t2('04c: size score never above the score before demand points', () => {
+  assert.equal(sizeScore(77, 64), 64); assert.equal(sizePct(sizeScore(77, 64)), 15);   // +13 points: passes, but stays at 15%
+  assert.equal(sizeScore(60, 70), 60); assert.equal(sizePct(sizeScore(60, 70)), 15);   // negative points still shrink
+  assert.equal(sizeScore(80, 80), 80); assert.equal(sizePct(80), 25); assert.equal(sizeScore(70, undefined), 70); assert.equal(sizePct(40), 10); });

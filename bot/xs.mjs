@@ -135,10 +135,28 @@ export function demandAdj(d, nowMs = Date.now()) {
 }
 // % above the lowest price of the last 6 hours. h1 = hourly candles [openTime, high, low, close] as downloaded so far
 // (the forming hour included, so nothing from after nowMs can be in it); hist = the bot's own [time, price] ticks.
-// Candles or ticks stamped after nowMs are ignored. null (= does not block) when fewer than 4 hourly candles are in the window.
-export function aboveLow6hPure(h1, hist, price, nowMs = Date.now()) {
-  const from = nowMs - 6 * 3.6e6, c = (h1 || []).filter(b => b[0] >= from && b[0] <= nowMs);
-  if (c.length < 4 || !(price > 0)) return null;
-  const own = (hist || []).filter(([t]) => t >= from && t <= nowMs).map(x => x[1]);
-  const lo = Math.min(...c.map(b => b[2]), ...(own.length ? own : [Infinity])); return lo > 0 && Number.isFinite(lo) ? (price / lo - 1) * 100 : null;
+// Candles or ticks stamped after nowMs are ignored.
+// Coverage (rules 2026-12-04c, owner-approved Dec 4 ~08:06 CT, "Everything pending" Job 1b + Job 3 candle feed):
+//  - 'candles': 4+ hourly candles open inside the window; or the download reaches back before the window (GeckoTerminal
+//    leaves out hours with NO trades, so a missing hour means the price did not move: the last close before the window is
+//    carried in as the low's starting point). This is the fix for thin coins like CatBoy (2 candles in 6 h, gaps = no trades).
+//    The carry rule needs a FRESH download (barsAt within 90 min): in a stale download a missing hour means 'not fetched'.
+//  - 'ticks': otherwise, the bot's own price ticks spanning >= 3.9 h of the window (the bot keeps 4 h of its own prices).
+//  - null: neither. Funded buys are then SKIPPED ("no 6-hour low yet"); see entryQuality() in steady.mjs.
+export function low6hInfo(h1, hist, price, nowMs = Date.now(), barsAt = nowMs) {
+  const from = nowMs - 6 * 3.6e6, all = (h1 || []).filter(b => b[0] <= nowMs), c = all.filter(b => b[0] >= from);
+  const before = all.filter(b => b[0] < from), carry = before.length ? before[before.length - 1][3] : null;
+  const own = (hist || []).filter(([t]) => t >= from && t <= nowMs);
+  const ownSpanH = own.length ? (nowMs - own[0][0]) / 3.6e6 : 0;
+  const freshDl = barsAt != null && nowMs - barsAt <= 90 * 60e3 && barsAt <= nowMs + 5e3;
+  const cover = c.length >= 4 || (carry > 0 && freshDl) ? 'candles' : ownSpanH >= 3.9 ? 'ticks' : null;
+  if (!cover || !(price > 0)) return {pct: null, cover, n: c.length, ownSpanH: Math.round(ownSpanH * 10) / 10};
+  const lows = [...c.map(b => b[2]), ...own.map(x => x[1])]; if (cover === 'candles' && c.length < 4 && carry > 0 && freshDl) lows.push(carry);
+  const lo = lows.length ? Math.min(...lows) : null;
+  return {pct: lo > 0 && Number.isFinite(lo) ? (price / lo - 1) * 100 : null, cover, n: c.length, ownSpanH: Math.round(ownSpanH * 10) / 10};
 }
+export function aboveLow6hPure(h1, hist, price, nowMs = Date.now(), barsAt = nowMs) { return low6hInfo(h1, hist, price, nowMs, barsAt).pct; }
+// Buy-size score (rules 2026-12-04c, Muse checklist #4): demand/climax points can never raise the size tier.
+export function sizeScore(score, scoreOld) { return Math.min(score, scoreOld ?? score); }
+// Owner (Dec 3): high (75+) = 25% of the total balance, medium (50-74) = 15%, low = buyPct (default 10%). $20/coin hard cap applies after.
+export function sizePct(sz, buyPct) { return sz >= 75 ? 25 : sz >= 50 ? 15 : (buyPct ?? 10); }
