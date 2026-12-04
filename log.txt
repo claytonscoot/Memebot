@@ -1,0 +1,59 @@
+retry todo 767 of 774
+retry 25 / 767 {"https://api.mainnet-beta.solana.com ok":25}
+retry 50 / 767 {"https://api.mainnet-beta.solana.com ok":50}
+retry 75 / 767 {"https://api.mainnet-beta.solana.com ok":75}
+retry 100 / 767 {"https://api.mainnet-beta.solana.com ok":100}
+retry 125 / 767 {"https://api.mainnet-beta.solana.com ok":125}
+retry 150 / 767 {"https://api.mainnet-beta.solana.com ok":150}
+retry 175 / 767 {"https://api.mainnet-beta.solana.com ok":175}
+retry 200 / 767 {"https://api.mainnet-beta.solana.com ok":200}
+retry 225 / 767 {"https://api.mainnet-beta.solana.com ok":225}
+retry 250 / 767 {"https://api.mainnet-beta.solana.com ok":250}
+retry 275 / 767 {"https://api.mainnet-beta.solana.com ok":275}
+retry 300 / 767 {"https://api.mainnet-beta.solana.com ok":300}
+retry 325 / 767 {"https://api.mainnet-beta.solana.com ok":325}
+retry 350 / 767 {"https://api.mainnet-beta.solana.com ok":350}
+retry 375 / 767 {"https://api.mainnet-beta.solana.com ok":375}
+retry 400 / 767 {"https://api.mainnet-beta.solana.com ok":400}
+retry 425 / 767 {"https://api.mainnet-beta.solana.com ok":425}
+retry 450 / 767 {"https://api.mainnet-beta.solana.com ok":450}
+retry 475 / 767 {"https://api.mainnet-beta.solana.com ok":475}
+retry 500 / 767 {"https://api.mainnet-beta.solana.com ok":500}
+retry 525 / 767 {"https://api.mainnet-beta.solana.com ok":525}
+retry 550 / 767 {"https://api.mainnet-beta.solana.com ok":550}
+retry 575 / 767 {"https://api.mainnet-beta.solana.com ok":575,"https://api.mainnet-beta.solana.com null":1}
+retry 600 / 767 {"https://api.mainnet-beta.solana.com ok":600,"https://api.mainnet-beta.solana.com null":1}
+retry 625 / 767 {"https://api.mainnet-beta.solana.com ok":625,"https://api.mainnet-beta.solana.com null":1}
+retry 650 / 767 {"https://api.mainnet-beta.solana.com ok":650,"https://api.mainnet-beta.solana.com null":1}
+retry 675 / 767 {"https://api.mainnet-beta.solana.com ok":675,"https://api.mainnet-beta.solana.com null":2}
+retry 700 / 767 {"https://api.mainnet-beta.solana.com ok":700,"https://api.mainnet-beta.solana.com null":2}
+retry 725 / 767 {"https://api.mainnet-beta.solana.com ok":725,"https://api.mainnet-beta.solana.com null":2}
+retry 750 / 767 {"https://api.mainnet-beta.solana.com ok":750,"https://api.mainnet-beta.solana.com null":2}
+retry done 0 still failed {"https://api.mainnet-beta.solana.com ok":767,"https://api.mainnet-beta.solana.com null":2}
+mints 26
+CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump ETF500 4 0,0,0,58
+6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN TRUMP 3 0,0,0,1000
+B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump FIONA 1 1000
+38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump JIMMY 15 1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000
+3cL47ohWa2HApLYKtqPsqkjaxJ6HLvT5Ri1KvWdXpump GROKIA 1 1000
+GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump MoonBoy 4 399,590,1000,1000
+2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump Zhaki 1 1000
+5jYuYb6Swi7P3d3AFzyBbvjeAaa8Hf15q9tzc9Swpump MonnBay 1 14
+Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump PUMPCHAN 1 1000
+ELTnmN7JzPdMMZAf7anBtMB7T56y7nXqNEj9C2Xepump PONPCOIN 2 6,7
+2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d $FROGE 2 232,251
+B4RqTTJu9beiXiZHVPmHQhQ24Vk5bdsG6q8pVgUvpump offer 3 792,1000,1000
+Ht6NzHQ2fhsbV8DFBEGuQcWRoTroNcuLrhY8JdNU4wvw Fortnite2 2 680,1000
+ChMSoitxHt2cYCqqJzQ3S5ZzFmNVtkZ4HW5qqDRupump nelson 1 1000
+4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump RECC 3 245,266,275
+Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab FAUCET 1 606
+FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat CEO 2 905,1000
+8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU FIGHT 3 1000,1000,1000
+HYfLm3x9fQB88kVJCTSE1goFYTuTs3PkYkngRbiCdUPm JIMMY 1 1
+74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump swarms 1 1000
+GsfSuUXfoYPQ25gJsBQyfBxG6WyW6tvYtshM3kTLpump swamc 1 9
+MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump Bully 2 1000,1000
+AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT STEADY 7 1000,1000,1000,1000,1000,1000,1000
+2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM CLAUDIA 1 1000
+F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4 Warren 1 1000
+7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr POPCAT 1 1000

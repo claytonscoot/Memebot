@@ -1,0 +1,5004 @@
+{
+ "CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump": {
+  "token": {
+   "address": "CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump",
+   "name": "Elon Trump Fart",
+   "symbol": "ETF500",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/53380/large/GgiVuxwWIAA6Lcn.jpeg?1736260660",
+   "coingecko_coin_id": "elon-trump-fart",
+   "total_supply": "999864889982334.0",
+   "normalized_total_supply": "999864889.982334",
+   "price_usd": "0.00006383428077",
+   "fdv_usd": "63825.65611825",
+   "total_reserve_in_usd": "68868.91498596596514084029986086",
+   "volume_usd": {
+    "h24": "260.9233687346"
+   },
+   "market_cap_usd": "63825.65611825"
+  },
+  "pools": [
+   {
+    "id": "BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh",
+    "name": "ETF500 / SOL",
+    "dex": "raydium",
+    "created": "2025-01-05T12:53:53Z",
+    "liq": "41116.4924",
+    "fdv": "63825.6561191975",
+    "mc": "63825.6561191975",
+    "price": "0.00006383428077",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "DPy8ULkFLXTrGRNte3YfWHv4x2t5yj5bFyUnfno5nxGM",
+    "name": "ETF500 / SOL",
+    "dex": "meteora",
+    "created": "2025-01-18T00:34:00Z",
+    "liq": "29009.1274",
+    "fdv": "5164630.79255542",
+    "mc": "5164128.92616711",
+    "price": "0.005164826746",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "AfkF8gJ5pkdbNDRnZn96hmzpczAmmxES9Cpxabj1gEZk",
+    "name": "ETF500 / USDC",
+    "dex": "raydium-clmm",
+    "created": "2025-01-25T21:50:00Z",
+    "liq": "22337.8149",
+    "fdv": "19437373.0822611",
+    "mc": "19435494.8051161",
+    "price": "0.01943812109",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "6jHNkpGevbVqfz9BJiX4zUBB8t7yo6pKQ1yEjkdDoiPM",
+    "name": "ETF500 / USDC",
+    "dex": "raydium-clmm",
+    "created": "2025-01-28T13:57:22Z",
+    "liq": "9823.9879",
+    "fdv": "3705822.09619626",
+    "mc": "3705522.43714565",
+    "price": "0.003706023158",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "43eezMq5At5Qkjayy9NnaTGxADTpF8cBR1u1n8XoHbwA",
+    "name": "ETF500 / SOL",
+    "dex": "meteora",
+    "created": "2025-01-06T03:16:00Z",
+    "liq": "9969.1119",
+    "fdv": "19860985.6903919",
+    "mc": "19859066.4786066",
+    "price": "0.01986175",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "4hYhe35PuQaFHZDfqB7kwSuAMQXFiXbn71VcttjbN6vG",
+    "name": "ETF500 / SOL",
+    "dex": "orca",
+    "created": "2025-01-07T19:37:19Z",
+    "liq": "7686.1592",
+    "fdv": "8832278.10474644",
+    "mc": "8831229.98612718",
+    "price": "0.008832423335",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "97xtHhsM7UTXHuNfGhmscPGH1z1vfWqdGrDqNiK6X9sD",
+    "name": "ETF500 / SOL",
+    "dex": "meteora",
+    "created": "2025-01-07T16:00:10Z",
+    "liq": "7120.56",
+    "fdv": "6484069.80553515",
+    "mc": "6483409.3410806",
+    "price": "0.006484285433",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "9e3cwznhA5b1BWrBbHq4HAzTcgRbi9Tx9UcLxhKCN25t",
+    "name": "BABYBTC / ETF500",
+    "dex": "raydium",
+    "created": "2025-07-28T06:59:42Z",
+    "liq": "3878.6107",
+    "fdv": "1509664.51863799",
+    "mc": "1509664.51863799",
+    "price": "0.0002301891478",
+    "base": "solana_8467ssuj6Gkw15ABv6BvxJAKnGJALXJu6dxDxt4upump"
+   },
+   {
+    "id": "EjGoLTS3xfHhE7UiJWCsds1gskVJezGrh2Y1bj8hpyN",
+    "name": "ETF500 / SOL",
+    "dex": "meteora",
+    "created": "2025-01-25T19:56:03Z",
+    "liq": "1360.2478",
+    "fdv": "8060097.92976044",
+    "mc": "8059464.89341274",
+    "price": "0.008060553955",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "9A9n27kGzoKuHhNK8q4NToReRPD483wgYgsw4aeYzvw5",
+    "name": "LEGIT / ETF500",
+    "dex": "meteora",
+    "created": "2025-02-08T07:48:01Z",
+    "liq": "2026.6648",
+    "fdv": "6281843.84027899",
+    "mc": "6281843.84027899",
+    "price": "0.00230299915",
+    "base": "solana_5rSP1W2Jkir4Qy1M6rEYXFFi5HgbhrkVTajimrVgpump"
+   },
+   {
+    "id": "59pHu8eYDEZv24VUrWmthZG2kDZjWeLT3pha985aDn4n",
+    "name": "CHRONOEFFE / ETF500",
+    "dex": "raydium-clmm",
+    "created": "2025-01-06T20:56:00Z",
+    "liq": "1707.541",
+    "fdv": "4341061.7138196",
+    "mc": "4341061.7138196",
+    "price": "0.002088799028",
+    "base": "solana_tGSHqcbojd4uSmirz9iXHvuRBBFwbHaDjSatbuupump"
+   },
+   {
+    "id": "7ZW7tWk65kdevgqeuY1Zj79aXmjMSTFbT9VYBn46Hx3m",
+    "name": "ETF500 / LABUBU",
+    "dex": "raydium",
+    "created": "2025-07-12T19:31:36Z",
+    "liq": "1345.1349",
+    "fdv": "1429798.29432287",
+    "mc": "1429728.27028533",
+    "price": "0.001429921467",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "CqyY6nXaWanXX1Au65F1obCRXomeaKxCGqE43p432fWJ",
+    "name": "LetsBONK / ETF500",
+    "dex": "raydium",
+    "created": "2025-07-23T20:19:37Z",
+    "liq": "1309.842",
+    "fdv": "1511391.79223449",
+    "mc": "1511391.79223449",
+    "price": "0.05755132929",
+    "base": "solana_CDBdbNqmrLu1PcgjrFG52yxg71QnFhBZcUE6PSFdbonk"
+   },
+   {
+    "id": "7XqPx624kG7UqkckEYHBPi7m4d8KSwcrEeT7mwKcdtHT",
+    "name": "ETF500 / USDC",
+    "dex": "meteora",
+    "created": "2025-01-25T21:40:03Z",
+    "liq": "1257.705",
+    "fdv": "19558424.9638258",
+    "mc": "19556534.9891649",
+    "price": "0.01955917763",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "6rbibgfygkFz6KqVTw2axTDJh46QTpERRGW3xUSAQt2K",
+    "name": "ETF500 / USDT",
+    "dex": "raydium-clmm",
+    "created": "2025-01-07T12:41:42Z",
+    "liq": "852.7917",
+    "fdv": "7240903.5809925",
+    "mc": "7240044.32530049",
+    "price": "0.00724102266",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "EEH2pPeSh1DPtaEdDdaQoPhotf93U9cLY98k4amecWpX",
+    "name": "GRIFFAIN / ETF500",
+    "dex": "raydium-clmm",
+    "created": "2025-01-07T16:36:00Z",
+    "liq": "870.7604",
+    "fdv": "10079258.6271699",
+    "mc": "10079258.6271699",
+    "price": "0.45260225",
+    "base": "solana_KENJSUYLASHUMfHyy5o4Hp2FdNqZg1AsUPhfH2kYvEP"
+   },
+   {
+    "id": "6xGwk1tQVGnVbbjGrYLnCmxuMGLW3zcEyRQHs2HWwA3u",
+    "name": "HYPER / ETF500",
+    "dex": "raydium-clmm",
+    "created": "2025-01-07T07:13:38Z",
+    "liq": "831.8912",
+    "fdv": "9211150.11417569",
+    "mc": "9211150.11417569",
+    "price": "0.1501762952",
+    "base": "solana_8vBMibwpn8wpfYKbQ9xqzodymg3LjmYec2tSNGRy23K8"
+   },
+   {
+    "id": "3npQ5WwGnTsTCo5oTTp4ZcJTvGWudY3anVPbJ97hWykX",
+    "name": "ETF500 / SOL",
+    "dex": "meteora",
+    "created": "2025-01-17T12:46:00Z",
+    "liq": "271.5559",
+    "fdv": "644836.738755304",
+    "mc": "644836.863165417",
+    "price": "0.0006448989437",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "77hagJXEnGn2wC2tSPtBtqsXfBSrMjkhg4s7hdfUk6y4",
+    "name": "ETF500 / USDC",
+    "dex": "orca",
+    "created": "2025-01-08T01:37:26Z",
+    "liq": "232.0256",
+    "fdv": "12669848.469716",
+    "mc": "12668368.0352822",
+    "price": "0.01267007989",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   },
+   {
+    "id": "Ag8wwQGpsgMjY44digzSZhM3KhAWgHVJTBhM2dQf5y25",
+    "name": "ETF500 / SOL",
+    "dex": "meteora",
+    "created": "2025-01-17T15:26:00Z",
+    "liq": "278.471",
+    "fdv": "7798152.49944928",
+    "mc": "7797394.74649958",
+    "price": "0.007798448395",
+    "base": "solana_CWX6t6pGJ1zsnuywnyd2ZMZJ7inB2sWuPdsteoT6pump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1736277752,
+    "pool": "BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh",
+    "n": 0,
+    "file": "out/candles/BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh_1736277752.json"
+   },
+   {
+    "anchor": 1736346318,
+    "pool": "BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh",
+    "n": 0,
+    "file": "out/candles/BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh_1736346318.json"
+   },
+   {
+    "anchor": 1736385841,
+    "pool": "BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh",
+    "n": 0,
+    "file": "out/candles/BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh_1736385841.json"
+   },
+   {
+    "anchor": 1795841998,
+    "pool": "BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh",
+    "n": 58,
+    "file": "out/candles/BEjPEZiTL2ndKEoHa8veyTNceCt5MzpaMZ8TdfpV7nBh_1795841998.json"
+   }
+  ]
+ },
+ "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN": {
+  "token": {
+   "address": "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN",
+   "name": "OFFICIAL TRUMP",
+   "symbol": "TRUMP",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/53746/large/trump.png?1737171561",
+   "coingecko_coin_id": "official-trump",
+   "total_supply": "999998714053619.0",
+   "normalized_total_supply": "999998714.053619",
+   "price_usd": "0.7827433497",
+   "fdv_usd": "782742343.103656",
+   "total_reserve_in_usd": "4359277.240746312598672884474005154033876331224475978868869756092201117232487523259835424",
+   "volume_usd": {
+    "h24": "4794341.28721321"
+   },
+   "market_cap_usd": "230023250.602347"
+  },
+  "pools": [
+   {
+    "id": "3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9",
+    "name": "TRUMP / USDC",
+    "dex": "meteora",
+    "created": "2025-01-18T06:53:58Z",
+    "liq": "3264718.2937",
+    "fdv": "780770673.569487",
+    "mc": "229443839.204255",
+    "price": "0.7807716776",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "CRoTdDUM3NJGbuvB7Vr9rhmRxnSswMjnTLC1ANjhwsdq",
+    "name": "TRUMP / USDC",
+    "dex": "raydium-clmm",
+    "created": "2025-01-21T00:02:02Z",
+    "liq": "585333.4598",
+    "fdv": "779939503.038329",
+    "mc": "229199584.438857",
+    "price": "0.779940506",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "5WrgXzWiz93g4L5XBmr3ggMybW5gfL7drNAKoQMgpDHc",
+    "name": "TRUMP / USDC",
+    "dex": "orca",
+    "created": "2025-08-06T16:49:01Z",
+    "liq": "590316.5517",
+    "fdv": "783236448.798628",
+    "mc": "230168452.659065",
+    "price": "0.783237456",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "Ckp1kwZqosaLU1h3zWtuaMBubyWM7LX3cxYezRVin7p2",
+    "name": "TRUMP / SOL",
+    "dex": "orca",
+    "created": "2026-05-01T00:00:07Z",
+    "liq": "103508.7623",
+    "fdv": "781754860.003874",
+    "mc": "229733060.510386",
+    "price": "0.7817558653",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "AQN7UkKYSnaZns61dVW2Q6hQmm7WiFSAyjBon6FVwhGf",
+    "name": "1 / TRUMP",
+    "dex": "pumpswap",
+    "created": "2026-10-15T20:19:27Z",
+    "liq": "26615.1869",
+    "fdv": "780537800.00129",
+    "mc": "229375405.018207",
+    "price": "0.00009186419648",
+    "base": "solana_2bCCHQadi4QeHWPKG3w13siCyWWQPgkFtniouTqVpump"
+   },
+   {
+    "id": "AkM2Ua4ZJwkcjQ3dKiV2wMeiK1b1a9TaUXoWjf3c94Wr",
+    "name": "SHEEPLE / TRUMP",
+    "dex": "raydium",
+    "created": "2026-09-18T11:01:49Z",
+    "liq": "25261.299",
+    "fdv": "791836748.015736",
+    "mc": "232695808.946228",
+    "price": "0.0002043400813",
+    "base": "solana_TVvnJTedD3WgAPede2xUmRjweJqNdhCEgyjtKv3rCq4"
+   },
+   {
+    "id": "6nD6d8gG17wakW6Wu5URktBZQp3uxp5orgPa576QXigJ",
+    "name": "TRUMP / USDC",
+    "dex": "orca",
+    "created": "2025-01-18T03:48:45Z",
+    "liq": "7807.7155",
+    "fdv": "781657239.829409",
+    "mc": "229704373.024584",
+    "price": "0.781658245",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "2XpHThozZLMtfGkvumvrrWXwGXzrwu6zqfPsDvahBgnf",
+    "name": "250 / TRUMP",
+    "dex": "pumpswap",
+    "created": "2026-10-16T19:18:38Z",
+    "liq": "3975.9921",
+    "fdv": "794493574.809033",
+    "mc": "233476566.421106",
+    "price": "0.000004659927952",
+    "base": "solana_FS8ZSohYyG5tNm1ZAHzpvRgK2tJsCLSCDYX4xigNpump"
+   },
+   {
+    "id": "6KX9iiLFBcwfjq3uMqeeMukaMZt5rQYTsbZZTnxbzsz6",
+    "name": "TRUMP / SOL",
+    "dex": "orca",
+    "created": "2025-01-18T03:44:09Z",
+    "liq": "2559.2693",
+    "fdv": "781131345.205682",
+    "mc": "229549829.205804",
+    "price": "0.7811323497",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "2AqCHmNjmni2kMbrwc3FUY6aakEdsBitHtPsr42XaBbz",
+    "name": "TRUMP / Coinomi",
+    "dex": "orca",
+    "created": "2026-05-05T16:59:16Z",
+    "liq": "6074.5264",
+    "fdv": "798820189.658747",
+    "mc": "234748021.863122",
+    "price": "0.7988212169",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "2JCzaAXpbBTF5XZHVUHJebzUcMYt53ceWBD8gHv44ZWa",
+    "name": "TRUMP / USDC",
+    "dex": "byreal",
+    "created": "2026-03-31T07:36:00Z",
+    "liq": "2202.7736",
+    "fdv": "780876573.533305",
+    "mc": "229474959.85862",
+    "price": "0.7808775777",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "GQsPr4RJk9AZkkfWHud7v4MtotcxhaYzZHdsPCg9vNvW",
+    "name": "TRUMP / SOL",
+    "dex": "raydium-clmm",
+    "created": "2025-01-18T02:17:40Z",
+    "liq": "28775.5466",
+    "fdv": "782668279.529264",
+    "mc": "230001485.657237",
+    "price": "0.782669286",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "CsVe97sDiaXkVfVjiwyYp4zKZXD7TckaRcLVgqbFuUay",
+    "name": "TRUMP / SOL",
+    "dex": "raydium-clmm",
+    "created": "2025-01-18T02:07:38Z",
+    "liq": "6727.7938",
+    "fdv": "837018898.237193",
+    "mc": "245973415.753513",
+    "price": "0.8370199746",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "HeWMSSJBmPfST922qVEfFVETGqLiqM3921tNfNqe98Fb",
+    "name": "EmoTrump / TRUMP",
+    "dex": "pump-fun",
+    "created": "2026-12-01T20:03:49Z",
+    "liq": "2471.431",
+    "fdv": "846959269.205935",
+    "mc": "248894576.800399",
+    "price": "0.000003353470712",
+    "base": "solana_HrqwEinUxAjAU48Pd6kCe2YiGmgpybPZwfyPtCVApump"
+   },
+   {
+    "id": "HKuJrP5tYQLbEUdjKwjgnHs2957QKjR2iWhJKTtMa1xs",
+    "name": "TRUMP / SOL",
+    "dex": "raydium",
+    "created": "2025-01-18T02:18:50Z",
+    "liq": "2041.0281",
+    "fdv": "783107503.064446",
+    "mc": "230130559.580724",
+    "price": "0.7831085101",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "CSuxcg1SEq6Pr14FxbpbouTkU7QRu5HPAQD4LEyD9K29",
+    "name": "TRUMP / IDLE",
+    "dex": "raydium-clmm",
+    "created": "2025-11-07T14:47:28Z",
+    "liq": "1405.147",
+    "fdv": "781853482.77705",
+    "mc": "229762042.628282",
+    "price": "0.7818544882",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "uCk125EJf7iCjz43aSdzuyMAT5eii6c5zKVxEnGnosa",
+    "name": "TRUMP / SOL",
+    "dex": "raydium",
+    "created": "2025-01-18T02:54:08Z",
+    "liq": "1354.3106",
+    "fdv": "783312968.600227",
+    "mc": "230190939.411767",
+    "price": "0.7833139759",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "B54FXenrkdu2UXiPg5DKpdvrHouu5myHC7wXiU5i9ffK",
+    "name": "VETOED / TRUMP",
+    "dex": "pump-fun",
+    "created": "2026-12-04T12:13:08Z",
+    "liq": "2335.8581",
+    "fdv": "790160938.596572",
+    "mc": "232203341.490772",
+    "price": "0.000002943797336",
+    "base": "solana_4tVJRgy4RQqZHVzjbr1xwZkExJYyC1ZXGAxD6yrYpump"
+   },
+   {
+    "id": "2Q26jDvVGx7kGs4d1UBNhA6AVNjbGbhWpqDJTJwkm3cV",
+    "name": "TRUMP / MELANIA",
+    "dex": "raydium-clmm",
+    "created": "2025-01-19T22:56:38Z",
+    "liq": "500.0629",
+    "fdv": "782580039.042737",
+    "mc": "229975554.565449",
+    "price": "0.7825810454",
+    "base": "solana_6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+   },
+   {
+    "id": "FMmmvAwvMnanmHjBe72mjqUTeeKPajjDcnPhhLSsMjN6",
+    "name": "RIPTRUMP / TRUMP",
+    "dex": "pump-fun",
+    "created": "2026-09-14T19:28:48Z",
+    "liq": "2151.0922",
+    "fdv": "786350135.245586",
+    "mc": "231083466.755588",
+    "price": "0.000003046972101",
+    "base": "solana_6PZJXJz2Zny7Y3dGCSUEGg6UUGyMMcajVnipJqSrpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1737304064,
+    "pool": "3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9",
+    "n": 0,
+    "file": "out/candles/3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9_1737304064.json"
+   },
+   {
+    "anchor": 1737763577,
+    "pool": "3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9",
+    "n": 0,
+    "file": "out/candles/3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9_1737763577.json"
+   },
+   {
+    "anchor": 1737763577,
+    "pool": "CRoTdDUM3NJGbuvB7Vr9rhmRxnSswMjnTLC1ANjhwsdq",
+    "n": 0,
+    "file": "out/candles/CRoTdDUM3NJGbuvB7Vr9rhmRxnSswMjnTLC1ANjhwsdq_1737763577.json"
+   },
+   {
+    "anchor": 1795842018,
+    "pool": "3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9",
+    "n": 1000,
+    "file": "out/candles/3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9_1795842018.json"
+   }
+  ]
+ },
+ "B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump": {
+  "token": {
+   "address": "B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump",
+   "name": "Fiona the Hippo",
+   "symbol": "FIONA",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/102180381/large/1sopyh9vztlbskjzbj7zl8gr35sw.?1795304487",
+   "coingecko_coin_id": "fiona-the-hippo",
+   "total_supply": "983975660275688.0",
+   "normalized_total_supply": "983975660.275688",
+   "price_usd": "0.0006719587322",
+   "fdv_usd": "661191.03721241",
+   "total_reserve_in_usd": "87811.255826445578913154977185",
+   "volume_usd": {
+    "h24": "353104.243546251"
+   },
+   "market_cap_usd": "661191.05522694",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-19T20:53:29.000Z",
+    "migrated_destination_pool_address": "DjbLtX1HRGZZrJgJ7CwTX6SN3D7tBLiytkGwomBUwTVB"
+   }
+  },
+  "pools": [
+   {
+    "id": "DjbLtX1HRGZZrJgJ7CwTX6SN3D7tBLiytkGwomBUwTVB",
+    "name": "FIONA / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-19T20:53:29Z",
+    "liq": "93609.4021",
+    "fdv": "661191.037194509",
+    "mc": "661191.055209039",
+    "price": "0.0006719587322",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "Cqqm1KxwAELT6t21dUQfDEecZrqZ6dgA7dK2ptK9oj5g",
+    "name": "FIONA / SOL",
+    "dex": "meteora",
+    "created": "2026-11-19T21:20:46Z",
+    "liq": "17464.187",
+    "fdv": "674780.358114053",
+    "mc": "674780.376498831",
+    "price": "0.0006857693593",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "DQpF5ixcj1nCs8moBT4RgLDz9dJKjsA2ssBr3FYxGNCr",
+    "name": "FIONA / SOL",
+    "dex": "meteora",
+    "created": "2026-11-19T21:55:27Z",
+    "liq": "9231.5844",
+    "fdv": "659545.037513223",
+    "mc": "659545.055464612",
+    "price": "0.0006702859269",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "FUzBjcJKSVw3RShNGHEqWPoiwyRhnPCsxLWccMKjByd6",
+    "name": "FIONA / SOL",
+    "dex": "meteora",
+    "created": "2026-11-19T21:47:11Z",
+    "liq": "313.509",
+    "fdv": "593568.92307176",
+    "mc": "593568.939243886",
+    "price": "0.0006032353716",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "E5Vhx3zeyBG3jp9GojUB11Gg4BxupdyNeMWXH4ucQC8j",
+    "name": "TIMOTHY / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-12-03T20:39:44Z",
+    "liq": "1265.7698",
+    "fdv": "504947.705621566",
+    "mc": "504947.719379156",
+    "price": "0.00000167551958",
+    "base": "solana_5ZmhwrLWWSaVb32u8F37TY6ng6E9K1UX5enr4qbXpump"
+   },
+   {
+    "id": "7m5d32VvgKQ5xxzXRWHX7HxacoPT5g6t3pjWEkQMWwB9",
+    "name": "Fritz / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-19T21:55:51Z",
+    "liq": "1400.178",
+    "fdv": "633690.34579227",
+    "mc": "633690.363057528",
+    "price": "0.000001803860454",
+    "base": "solana_DFxcxzLPs2rXgJq5NToaD4BTPLNUy7cYKn9bt9yupump"
+   },
+   {
+    "id": "7LbctG76EPh2R9aeCiccyBuJAWDgt5Za1ty6buG5RKmZ",
+    "name": "FIONA / Rings",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-29T22:52:06Z",
+    "liq": "497.6949",
+    "fdv": "681393.699085463",
+    "mc": "681393.717631526",
+    "price": "0.0006924904005",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "GSHXihXWCUBrhwyVpZrW8RxsYhfxTxP6b6arC8FdRFjn",
+    "name": "FIONA / SOL",
+    "dex": "orca",
+    "created": "2026-11-19T22:36:44Z",
+    "liq": "119.5535",
+    "fdv": "518410.025155659",
+    "mc": "518410.039265658",
+    "price": "0.0005268524884",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "7XH8M2eoFPgygWMBVTBy9mt4G2EftiUZSCWdAQADmb8m",
+    "name": "DUSD / FIONA",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-26T22:59:23Z",
+    "liq": "532.9581",
+    "fdv": "649965.588550913",
+    "mc": "649965.606259599",
+    "price": "0.0002038850855",
+    "base": "solana_B8RHrVBxSjBGKqAbn1tXo6CWjvt5jFkkqjbCZtuDpump"
+   },
+   {
+    "id": "AEAPFVxwJD2T1rCigTc8Rr4stPpTHbDchDZBkpVjn6c7",
+    "name": "ETH2 / FIONA",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-23T12:48:37Z",
+    "liq": "142.8668",
+    "fdv": "669726.275400088",
+    "mc": "669726.293647165",
+    "price": "0.0007766978148",
+    "base": "solana_GGNe5pwe3pGjvmYC7QtaLpU2JzCmqcksX8dTs59mDUSD"
+   },
+   {
+    "id": "H4jW4Qos1wcTdKgSHt5Haqcx53qqA4cLdcByUU8FNFxD",
+    "name": "FIONA / USDC",
+    "dex": "meteora",
+    "created": "2026-11-20T15:28:31Z",
+    "liq": "358.929",
+    "fdv": "696857.935915991",
+    "mc": "696857.954902286",
+    "price": "0.0007082064771",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "FCK6wS97P8aqEaNg2ZnZ7d9ND89SPo7Ardfx12cSH9im",
+    "name": "HARAMBE / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-19T21:37:39Z",
+    "liq": "1136.779",
+    "fdv": "472823.480511947",
+    "mc": "472823.493394294",
+    "price": "0.000001529103383",
+    "base": "solana_2f6rPVfYbGzjkssdekPegohT5GZTDNB43qRS61cypump"
+   },
+   {
+    "id": "B8V9NYDHufGcFTw7Haxp3pg4GZRVfCtFHC7C3erssJX2",
+    "name": "Timothy / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-20T09:42:05Z",
+    "liq": "253.3627",
+    "fdv": "464263.579689634",
+    "mc": "464263.592338762",
+    "price": "0.0000003415827832",
+    "base": "solana_3VLfUPEDe7uBmdBLaBcELR2VRNek5jvtNbiuktsrpump"
+   },
+   {
+    "id": "EyQ8pseyktXRxMXYm1nHMvHS6zRJyYVk2kkw2uCM69V8",
+    "name": "BTC2 / FIONA",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-23T04:20:27Z",
+    "liq": "38.3858",
+    "fdv": "654961.532344193",
+    "mc": "654961.550188996",
+    "price": "0.00204214471",
+    "base": "solana_G7M3qZQQzjESrLFkt4skjPqZHBY2x1GdZYHEiuxBDUSD"
+   },
+   {
+    "id": "45bJgmtaY9hx5iH4AzqqibHc2AuHftLuoV5zKPX8RScS",
+    "name": "Fritzy / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-20T09:55:04Z",
+    "liq": "232.3366",
+    "fdv": "505148.924980755",
+    "mc": "505148.938743827",
+    "price": "0.0000003193849647",
+    "base": "solana_EGLo9QnRhGJAkTvhu38dgykjoJFDfw21UGAGfTpXpump"
+   },
+   {
+    "id": "AN8zbLvLd1Rp1ogCXjo7EphPk5o12wdQQNvthfEHidCR",
+    "name": "CSR / FIONA",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-23T22:25:37Z",
+    "liq": "5.4712",
+    "fdv": "684976.503673693",
+    "mc": "684976.522336271",
+    "price": "0.00003460267437",
+    "base": "solana_9xzmB67zWX8PJiGpQFbWuNBXTqyPpu2qV3mxQfhqUREV"
+   },
+   {
+    "id": "2ftEiTvWX2T1gkaDU21ZpQZmRbCvzy5oS1znd8Pwwd2Z",
+    "name": "FIONA / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-12-04T13:53:22Z",
+    "liq": "0.1287",
+    "fdv": "506307.583361782",
+    "mc": "506307.59714238",
+    "price": "0.0005145529547",
+    "base": "solana_B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump"
+   },
+   {
+    "id": "F5LNksRYd1DK6SSiLKNLZEmJQYSUm3RNmyBCyqratMqZ",
+    "name": "Fiona / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-19T21:00:52Z",
+    "liq": "20130.2095",
+    "fdv": "3104534.45465237",
+    "mc": "3104534.5392372",
+    "price": "0.00002502767408",
+    "base": "solana_HFy61qeSVhnYtwCTe6EpPtTNvpe2TN5wsdb27Kj9pump"
+   },
+   {
+    "id": "E77TxeFtehzn1USEbtaJwxgGXcuvQNee7dHbZ6KDUmUF",
+    "name": "HAT / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-19T21:15:34Z",
+    "liq": "10039.6731",
+    "fdv": "2471927.2128121",
+    "mc": "2471927.28016118",
+    "price": "0.00001286445998",
+    "base": "solana_4hLBkH2RGNxAe8qWaFeCP7HjX2dsqC6dabbBuoyApump"
+   },
+   {
+    "id": "AEu4BY7TLocVcPZE5oV8WZWziqCgi5zp2gBBKXo4SWsD",
+    "name": "FIONA / FIONA",
+    "dex": "pump-fun",
+    "created": "2026-11-19T21:55:20Z",
+    "liq": "7716.3589",
+    "fdv": "1248472.49062102",
+    "mc": "1248472.52463637",
+    "price": "0.00000978828716",
+    "base": "solana_4oSzeK5GjNvD771b42QrRcJKJoAwzq6YoyinBr1spump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795550175,
+    "pool": "DjbLtX1HRGZZrJgJ7CwTX6SN3D7tBLiytkGwomBUwTVB",
+    "n": 1000,
+    "file": "out/candles/DjbLtX1HRGZZrJgJ7CwTX6SN3D7tBLiytkGwomBUwTVB_1795550175.json"
+   }
+  ]
+ },
+ "38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump": {
+  "token": {
+   "address": "38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump",
+   "name": "Jimmy Rustles",
+   "symbol": "JIMMY",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/102180412/large/ivxggoguvrnxuj1wnbtft1xw6u4g.?1795532164",
+   "coingecko_coin_id": "jimmy-rustles",
+   "total_supply": "933783917099946.0",
+   "normalized_total_supply": "933783917.099946",
+   "price_usd": "0.00011108092",
+   "fdv_usd": "103725.576595115",
+   "total_reserve_in_usd": "23007.5843911384124400216755262",
+   "volume_usd": {
+    "h24": "107640.825772439"
+   },
+   "market_cap_usd": "103725.576595301",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-23T21:11:11.000Z",
+    "migrated_destination_pool_address": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ"
+   }
+  },
+  "pools": [
+   {
+    "id": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "name": "JIMMY / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-23T21:11:11Z",
+    "liq": "30648.213",
+    "fdv": "103725.576592666",
+    "mc": "103725.576592852",
+    "price": "0.00011108092",
+    "base": "solana_38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump"
+   },
+   {
+    "id": "E4hubXJx4vtJebyVqat4Q2WKTXGPHjCa16iqcBg8YEok",
+    "name": "JIMMY / SOL",
+    "dex": "meteora",
+    "created": "2026-11-23T22:11:03Z",
+    "liq": "1668.2526",
+    "fdv": "103458.988754605",
+    "mc": "103458.988754791",
+    "price": "0.000110795428",
+    "base": "solana_38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump"
+   },
+   {
+    "id": "8W4qk5sGUpMkj76trXzhExtrjkkrUVWygcMkKWWZyHdj",
+    "name": "JIMMY / SOL",
+    "dex": "meteora",
+    "created": "2026-11-24T15:28:08Z",
+    "liq": "97.9283",
+    "fdv": "109444.010846113",
+    "mc": "109444.010846309",
+    "price": "0.0001172048574",
+    "base": "solana_38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump"
+   },
+   {
+    "id": "JDDtYe9XUMf941JyPPfb3MND4CjDSsiJfbrPauYYz652",
+    "name": "MEMEMAN / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T21:27:46Z",
+    "liq": "1838.53",
+    "fdv": "122468.300261096",
+    "mc": "122468.300261317",
+    "price": "0.000002440843618",
+    "base": "solana_HBENC33QrdBMk9rmfiRoRY7qNC6UkVUQAGNzgTzEevPg"
+   },
+   {
+    "id": "3UZXdBr9nT3be5PhJRX9BgFUeDGuuv5S8ziVW7G1nHiw",
+    "name": "LAYOOO / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-24T23:20:29Z",
+    "liq": "1552.2265",
+    "fdv": "1096818.87080988",
+    "mc": "1096818.87081185",
+    "price": "0.000001916195975",
+    "base": "solana_GRW3KhuoCyiGvdFn5QPfp6VuwRirf85ELQxm9NcRpump"
+   },
+   {
+    "id": "6XpubqqfUpuopgrSzUhsBNohv7vuxBkhHicYTiDQKinJ",
+    "name": "Unrustled / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-25T00:41:15Z",
+    "liq": "1139.5338",
+    "fdv": "1423535.4081228",
+    "mc": "1423535.40812536",
+    "price": "0.000001375007884",
+    "base": "solana_D2fkicF4sZahXXKvqCuKRf1qYKy4gYMZThs1NsU4pump"
+   },
+   {
+    "id": "94i1oNeMBUmTWtvATz31T2xrV6Tq4CNBuZEnvC6cwdCd",
+    "name": "WHITEY / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-25T02:55:49Z",
+    "liq": "480.7734",
+    "fdv": "633927.047998341",
+    "mc": "633927.04799948",
+    "price": "0.0000006015076367",
+    "base": "solana_9xsAqqzRzeY5sN43gAxZBvYFjB3YL7RP72tdAkz1pump"
+   },
+   {
+    "id": "7WPBnrDAH3ihzsoqhkt49Fd4ee5gUsy4QmzT3CnZYYHU",
+    "name": "JC / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-25T02:22:00Z",
+    "liq": "587.2231",
+    "fdv": "690007.615865912",
+    "mc": "690007.615867152",
+    "price": "0.0000007357798534",
+    "base": "solana_4tenMk3A355Wvzf8uCsGUJrPA4BChpgab4J4HWocpump"
+   },
+   {
+    "id": "FR7DMts6oqFt3nvcthz9H2LB7C6teaQTrDNHHyyyHdhR",
+    "name": "Jinu / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-24T15:08:55Z",
+    "liq": "2312.4777",
+    "fdv": "1583251.72139295",
+    "mc": "1583251.72139579",
+    "price": "0.000002794683926",
+    "base": "solana_8m3qK5tCXzgeZHwzPEDvkpNnzcB72gSpmXRervKqpump"
+   },
+   {
+    "id": "CKWBV1upR5QPcqgRJxfiicEHiRtDR7uiyssc8aQVETYM",
+    "name": "CSR / JIMMY",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-24T20:49:00Z",
+    "liq": "3.7631",
+    "fdv": "108314.561629881",
+    "mc": "108314.561630076",
+    "price": "0.00003438230171",
+    "base": "solana_9xzmB67zWX8PJiGpQFbWuNBXTqyPpu2qV3mxQfhqUREV"
+   },
+   {
+    "id": "8aZnf2LEHg9eWCUxxwnVGRLMQzB2S6wiLbuZonipqJqc",
+    "name": "JIMMY / USDC",
+    "dex": "manifest",
+    "created": "2026-11-29T21:31:25Z",
+    "liq": null,
+    "fdv": "84478.1751994069",
+    "mc": "84478.1751995587",
+    "price": "0.00009046865517",
+    "base": "solana_38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump"
+   },
+   {
+    "id": "F8zyUd5zF3S2soE2gFaX9DpSP4GBcx3MpDRU9bW2NW1x",
+    "name": "JIMMY / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-23T22:03:48Z",
+    "liq": "0.5076",
+    "fdv": "97607.2353699621",
+    "mc": "97607.2353701375",
+    "price": "0.0001045287176",
+    "base": "solana_38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump"
+   },
+   {
+    "id": "BQndrWsmBGQjZjQ744PRYjFnfYopFMLhYb6WoweUz2Fp",
+    "name": "APED / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T21:46:27Z",
+    "liq": "21426.9174",
+    "fdv": "865372.402550572",
+    "mc": "865372.402552127",
+    "price": "0.0000264202742",
+    "base": "solana_6pFBh6R6AWUUGK79UHaxrbqafsT9EgWoUeVG477qpump"
+   },
+   {
+    "id": "Ctco3BhHt9cNDD9Wy8d5eYXUBTxicWRUT2jaq7tV312y",
+    "name": "CATCOIN / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T21:19:38Z",
+    "liq": "11813.2415",
+    "fdv": "926006.952652873",
+    "mc": "926006.952654537",
+    "price": "0.00001926148196",
+    "base": "solana_FdWyW3m67hjhYMafPDYUwDtaAtHrwUoUuHNqk4wmV7KK"
+   },
+   {
+    "id": "72QgRAZzmAkZYzPnKqiFh5Bx7Zt8Fi5zatSfFuWG5i7e",
+    "name": "Harambe / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T21:43:51Z",
+    "liq": "10971.4469",
+    "fdv": "820190.73434497",
+    "mc": "820190.734346444",
+    "price": "0.00001356704575",
+    "base": "solana_7vLpUczHq2HrgQS94LJBu6QBKv5aGgem8DQJwKRcpump"
+   },
+   {
+    "id": "BUJDTs97X6DkuL3yWi7QZZ5Q2Vk3rqup7LnQVSvjsHyZ",
+    "name": "MvG / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T21:44:43Z",
+    "liq": "10556.8598",
+    "fdv": "820190.73434497",
+    "mc": "820190.734346444",
+    "price": "0.00001305437467",
+    "base": "solana_EnRsHAP85ESVSD7Lk8LjYuFA2gtYNJQe4spgNthpump"
+   },
+   {
+    "id": "EVeKCnTZSLH6qnFREPLUhRv68toHmPyVihoExwYRYjw2",
+    "name": "BabyJimmy / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T21:40:16Z",
+    "liq": "10161.8659",
+    "fdv": "700095.293420452",
+    "mc": "700095.29342171",
+    "price": "0.00001261043944",
+    "base": "solana_2JY2EQTrLqf69SnuyiaNyarCpKEisH4D2QxLwkXNpump"
+   },
+   {
+    "id": "3Nn2zHUJWsMuPQdLXF3gmPP7YHK7AqGbE8qReGKwa4gw",
+    "name": "CAT / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T23:48:02Z",
+    "liq": "7489.1466",
+    "fdv": "1786638.38074291",
+    "mc": "1786638.38074612",
+    "price": "0.000009150623597",
+    "base": "solana_DCYYnvuRnxbeaqAeFmCAPfAKngcbAK48rGuE9GVipump"
+   },
+   {
+    "id": "CcMn9bdDdAuoW4WQc6CEugJoyMRcLe5VzXvKHg678bZx",
+    "name": "MOOT / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T22:29:37Z",
+    "liq": "7009.0771",
+    "fdv": "1696750.53961369",
+    "mc": "1696750.53961674",
+    "price": "0.00000864118116",
+    "base": "solana_BBPpLW19cuGivpVMDvcXwhS3FzJf9axF4fXEdBAHpump"
+   },
+   {
+    "id": "2hbbqG6GcrjLgV9Fmn4grYp4GimHM7YqMCwZy9WSpbEz",
+    "name": "HARAMBE / JIMMY",
+    "dex": "pump-fun",
+    "created": "2026-11-23T22:05:11Z",
+    "liq": "5846.1597",
+    "fdv": "820190.73434497",
+    "mc": "820190.734346444",
+    "price": "0.000007229229955",
+    "base": "solana_5BJAa9oBzS575eeRxwmyfrz1PczpxTAgtiJKqJjYpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795558655,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795558655.json"
+   },
+   {
+    "anchor": 1795615086,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795615086.json"
+   },
+   {
+    "anchor": 1795628518,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795628518.json"
+   },
+   {
+    "anchor": 1795727497,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795727497.json"
+   },
+   {
+    "anchor": 1795791109,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795791109.json"
+   },
+   {
+    "anchor": 1795826680,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795826680.json"
+   },
+   {
+    "anchor": 1795881974,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795881974.json"
+   },
+   {
+    "anchor": 1795924083,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795924083.json"
+   },
+   {
+    "anchor": 1795942578,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795942578.json"
+   },
+   {
+    "anchor": 1795961369,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795961369.json"
+   },
+   {
+    "anchor": 1795982095,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1795982095.json"
+   },
+   {
+    "anchor": 1796040688,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1796040688.json"
+   },
+   {
+    "anchor": 1796088318,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1796088318.json"
+   },
+   {
+    "anchor": 1796163555,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1796163555.json"
+   },
+   {
+    "anchor": 1796241725,
+    "pool": "FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ",
+    "n": 1000,
+    "file": "out/candles/FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ_1796241725.json"
+   }
+  ]
+ },
+ "3cL47ohWa2HApLYKtqPsqkjaxJ6HLvT5Ri1KvWdXpump": {
+  "token": {
+   "address": "3cL47ohWa2HApLYKtqPsqkjaxJ6HLvT5Ri1KvWdXpump",
+   "name": "Grokia",
+   "symbol": "GROKIA",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/u0o4979uoe4j2kdh0hy8z972ye0s",
+   "coingecko_coin_id": null,
+   "total_supply": "996751007902809.0",
+   "normalized_total_supply": "996751007.902809",
+   "price_usd": "0.000001790771026",
+   "fdv_usd": "1784.9528250088",
+   "total_reserve_in_usd": "1607.67159263263156832740586524",
+   "volume_usd": {
+    "h24": "10.6499655973"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-24T02:15:33.000Z",
+    "migrated_destination_pool_address": "CpfB8pTVj8Uzu55nKj6sX4KmV6zVe7J2t3C22mLgCVGg"
+   }
+  },
+  "pools": [
+   {
+    "id": "CpfB8pTVj8Uzu55nKj6sX4KmV6zVe7J2t3C22mLgCVGg",
+    "name": "GROKIA / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-24T02:15:33Z",
+    "liq": "2032.5766",
+    "fdv": "1784.9528250887",
+    "mc": null,
+    "price": "0.000001790771026",
+    "base": "solana_3cL47ohWa2HApLYKtqPsqkjaxJ6HLvT5Ri1KvWdXpump"
+   },
+   {
+    "id": "Ee3tNu6yY6p5vhHQAukXTQtMDwSNdx4ep8h4e23o1zTm",
+    "name": "GROKIA / SOL",
+    "dex": "pump-fun",
+    "created": "2026-11-24T02:15:33Z",
+    "liq": "0.0",
+    "fdv": "7661.7544894929",
+    "mc": null,
+    "price": "0.00000768672861",
+    "base": "solana_3cL47ohWa2HApLYKtqPsqkjaxJ6HLvT5Ri1KvWdXpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795569673,
+    "pool": "CpfB8pTVj8Uzu55nKj6sX4KmV6zVe7J2t3C22mLgCVGg",
+    "n": 1000,
+    "file": "out/candles/CpfB8pTVj8Uzu55nKj6sX4KmV6zVe7J2t3C22mLgCVGg_1795569673.json"
+   }
+  ]
+ },
+ "GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump": {
+  "token": {
+   "address": "GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump",
+   "name": "MoonBoy",
+   "symbol": "MoonBoy",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/y2olij46l8f4sktp8ku35mni799i",
+   "coingecko_coin_id": null,
+   "total_supply": "976874215701733.0",
+   "normalized_total_supply": "976874215.701733",
+   "price_usd": "0.0004761070341",
+   "fdv_usd": "465096.685557134",
+   "total_reserve_in_usd": "50199.71776342416684090865256",
+   "volume_usd": {
+    "h24": "194692.586850584"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-27T20:39:24.000Z",
+    "migrated_destination_pool_address": "DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1"
+   }
+  },
+  "pools": [
+   {
+    "id": "DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1",
+    "name": "MoonBoy / SPCX",
+    "dex": "pumpswap",
+    "created": "2026-11-27T20:39:24Z",
+    "liq": "81943.3753",
+    "fdv": "465096.685526516",
+    "mc": null,
+    "price": "0.0004761070341",
+    "base": "solana_GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump"
+   },
+   {
+    "id": "9oxu1HTmdaVwosoRv9fjNoQXrAFvcFewogDE78Hp7RKK",
+    "name": "MoonBoy / SOL",
+    "dex": "meteora",
+    "created": "2026-11-27T20:40:09Z",
+    "liq": "13143.566",
+    "fdv": "464774.802737194",
+    "mc": null,
+    "price": "0.0004757775313",
+    "base": "solana_GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump"
+   },
+   {
+    "id": "5zpKxLAdxPYnaSFLLnuBkYXYQaaZXcTovs8SWLC4PTPe",
+    "name": "MoonBoy / SOL",
+    "dex": "meteora",
+    "created": "2026-11-27T20:48:53Z",
+    "liq": "4259.5071",
+    "fdv": "467162.61516454",
+    "mc": null,
+    "price": "0.000478221871",
+    "base": "solana_GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump"
+   },
+   {
+    "id": "3bg6Nqu6frHQ3uS5NFd22WvEraNu1pP6ZsjvcbhsvNf7",
+    "name": "MOONMOM / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-28T15:38:52Z",
+    "liq": "1693.1393",
+    "fdv": "533482.146995437",
+    "mc": null,
+    "price": "0.000002178975168",
+    "base": "solana_GaHF6qb2tirjh8U9EqtdceqCArXhmeDbjoE623jdpump"
+   },
+   {
+    "id": "9uzsBVnUWQHUDiMFs3fkJEu6K289kDMtg7WSRNWw5Yyg",
+    "name": "MI / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T21:03:17Z",
+    "liq": "1013.0319",
+    "fdv": "343082.079950678",
+    "mc": null,
+    "price": "0.000001336735503",
+    "base": "solana_7LhQgGffaARxv7CbcVoouyPA659oFPufyZq117rmpump"
+   },
+   {
+    "id": "4YiYcMKGByavhWdvTQXqtgJzhT6eQJiKAPD5LE1Bz3CW",
+    "name": "MoonBoy / SOL",
+    "dex": "meteora",
+    "created": "2026-11-28T16:39:17Z",
+    "liq": "131.1089",
+    "fdv": "467642.031034384",
+    "mc": null,
+    "price": "0.0004787126362",
+    "base": "solana_GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump"
+   },
+   {
+    "id": "GnWbZ52hpobwnyo6QcZM4G972tG8xM4icLfJMCvTRMvz",
+    "name": "Spaceship / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:23:13Z",
+    "liq": "601.072",
+    "fdv": "334805.740027538",
+    "mc": null,
+    "price": "0.0000007811773017",
+    "base": "solana_En7u1mc2cUmmeCHt1D8cB9skKXqEC9jHTdhXqDULpump"
+   },
+   {
+    "id": "5NyB2gTjSjUzDZA3M1C5YgZKt65TsFLrPX896mV66wrJ",
+    "name": "MoonDoge / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:58:23Z",
+    "liq": "977.4088",
+    "fdv": "311803.408529565",
+    "mc": null,
+    "price": "0.000001307914413",
+    "base": "solana_9xeX24ekBfLSDWsaYrTCnEXdA3rqrnSndUBg5LEnpump"
+   },
+   {
+    "id": "23zHDMSt3UXvo4SZTSXe3WFVeSDd8gHMu31VBJqBAy2H",
+    "name": "MoonBaby / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-28T17:09:47Z",
+    "liq": "813.9415",
+    "fdv": "516375.936583235",
+    "mc": null,
+    "price": "0.000001032927149",
+    "base": "solana_8GBkopRGZrq8GkXu9jQCNPJdUYNwbW6gC5EmmTkmpump"
+   },
+   {
+    "id": "7jVZoxrTdHxxStMZY5VyWMpDPhS92Rd3HrQw8kx53pgb",
+    "name": "GROKPAD / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:43:25Z",
+    "liq": "7875.4961",
+    "fdv": "478044.34674829",
+    "mc": null,
+    "price": "0.000009861408517",
+    "base": "solana_85uqbVJWW8s1K7ZMPnnZLd2VaUHgbWojzN9AbCdQpump"
+   },
+   {
+    "id": "9u3GvzViPYWrbnZNiofcDTrinF5cbLcGdGeaYfamMyrk",
+    "name": "tooker / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:55:16Z",
+    "liq": "6492.9189",
+    "fdv": "1254537.49538369",
+    "mc": null,
+    "price": "0.000008302656508",
+    "base": "solana_4yS5zG2Lnanp9XDMeUZAwq2pmVMZBHE3GHDNvuWSpump"
+   },
+   {
+    "id": "H7jeZFRHPTdoBVf7HToRKaBKHNMdaqSt1jKac9r6ExUT",
+    "name": "JUDE / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:47:57Z",
+    "liq": "5828.3112",
+    "fdv": "741041.424154788",
+    "mc": null,
+    "price": "0.000007349431222",
+    "base": "solana_2qY2NsGzfm1g3dMnU9RwE6jtTXEAyQQPTedhXQV1RsPe"
+   },
+   {
+    "id": "BuWEw4rXLGhHDntZzcVKhQPtxrTru5JxkqZuXng3oFdh",
+    "name": "Mooncoin / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:50:17Z",
+    "liq": "5866.5429",
+    "fdv": "729648.229756425",
+    "mc": null,
+    "price": "0.000007246006517",
+    "base": "solana_GDHfYiutWRRBPHULu8gecF3rYZaL4yTMJPomFkNNBCqP"
+   },
+   {
+    "id": "6dpntokTv6Ao5hq54naVjq9EE76U1mjHaoi4wDvMqg5R",
+    "name": "Marvin / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:48:41Z",
+    "liq": "5373.318",
+    "fdv": "741041.424154788",
+    "mc": null,
+    "price": "0.000006775685872",
+    "base": "solana_3k9u1sapmWvyg6PjQgwQps7JBdGzfrWQXdsS9xphM8jQ"
+   },
+   {
+    "id": "AkCuD6wqz4XhAm43RGmNESN5VQUrcFSksauP4XiuLXFS",
+    "name": "MOONPEPE / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T21:21:45Z",
+    "liq": "5133.1472",
+    "fdv": "1458432.33846362",
+    "mc": null,
+    "price": "0.00000643911754",
+    "base": "solana_5aWDUqsHvdkpodHrBUdzE5cc2M6bdmw7frKRrdE5pump"
+   },
+   {
+    "id": "AU19JX9SxgBjQoWq2xnVTnMqTMaoHJaysEdYN2C2VgBv",
+    "name": "MOONSOL / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T21:28:05Z",
+    "liq": "4692.4894",
+    "fdv": "1269821.08128428",
+    "mc": null,
+    "price": "0.00000589116834",
+    "base": "solana_GDKtmPFjcCSA3hJoz726oXSVjJWKAti1KNwCDzFgpump"
+   },
+   {
+    "id": "2118WCttHWUrSa9Sb1bWuLFn2jLsCut6xpL6N9UR2umL",
+    "name": "MoonInu / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:56:34Z",
+    "liq": "4601.9871",
+    "fdv": "1253846.84140569",
+    "mc": null,
+    "price": "0.000005787205976",
+    "base": "solana_BGAWEVPXBcj7LstP1gh1FUz3dBncqVuB52CxjJXvxSiB"
+   },
+   {
+    "id": "AuiqxD8pRCdgu9TJ5MZxYhRGpzdL93MJawxexVJN3nSN",
+    "name": "MoonGirl / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T20:56:54Z",
+    "liq": "4550.8935",
+    "fdv": "1245620.26517427",
+    "mc": null,
+    "price": "0.000005834990727",
+    "base": "solana_A3iFLPgm2c2TrvfdYDLuvhfXEQHTJSrGSxssdtiUpump"
+   },
+   {
+    "id": "2prcVsocCSbdAbm6HMF9EDpAW1ESKyFaYDLMpV1Kd8ma",
+    "name": "Step / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T21:00:34Z",
+    "liq": "4463.7161",
+    "fdv": "1288748.76847602",
+    "mc": null,
+    "price": "0.00000561738919",
+    "base": "solana_2awDSe1H9B7kinE9Kg34UU2RD344ng9s4Vnhe2MbD3z5"
+   },
+   {
+    "id": "F1NWdJKHCG3udVYJirrPwUpDsW5VGbGvTVAktBdtLRB4",
+    "name": "MoonDog / MoonBoy",
+    "dex": "pump-fun",
+    "created": "2026-11-27T21:00:18Z",
+    "liq": "4388.7883",
+    "fdv": "1316167.37308508",
+    "mc": null,
+    "price": "0.000005523730626",
+    "base": "solana_EQ9LcJq5jnG4vYR1LBVG9xg4xt9k95VeBCvAtXprpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795814778,
+    "pool": "DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1",
+    "n": 399,
+    "file": "out/candles/DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1_1795814778.json"
+   },
+   {
+    "anchor": 1795826259,
+    "pool": "DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1",
+    "n": 590,
+    "file": "out/candles/DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1_1795826259.json"
+   },
+   {
+    "anchor": 1795924170,
+    "pool": "DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1",
+    "n": 1000,
+    "file": "out/candles/DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1_1795924170.json"
+   },
+   {
+    "anchor": 1795942629,
+    "pool": "DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1",
+    "n": 1000,
+    "file": "out/candles/DkNJBoh2KngPNumX5BdEakmpX2fYPNu57xZFn6C2dRE1_1795942629.json"
+   }
+  ]
+ },
+ "2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump": {
+  "token": {
+   "address": "2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump",
+   "name": "Baboon Smirk",
+   "symbol": "Zhaki",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/v24w3uibdz7acmdzts8pvsxbaftr",
+   "coingecko_coin_id": null,
+   "total_supply": "958679616408642.0",
+   "normalized_total_supply": "958679616.408642",
+   "price_usd": "0.000006288520247",
+   "fdv_usd": "6028.6761777702",
+   "total_reserve_in_usd": "3649.80784134636323244988485732",
+   "volume_usd": {
+    "h24": "18264.2196258836"
+   },
+   "market_cap_usd": "6028.6761777702",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-27T12:54:48.000Z",
+    "migrated_destination_pool_address": "3VrhjGEaG6ixPT58R3G1riM7ZCGUVSZijLhktnRCz1kv"
+   }
+  },
+  "pools": [
+   {
+    "id": "3VrhjGEaG6ixPT58R3G1riM7ZCGUVSZijLhktnRCz1kv",
+    "name": "Zhaki / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-27T12:54:48Z",
+    "liq": "4952.235",
+    "fdv": "6028.6761781719",
+    "mc": "6028.6761781719",
+    "price": "0.000006288520247",
+    "base": "solana_2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump"
+   },
+   {
+    "id": "7Ew5dj3SUF84FR9ehx9CfG2c8Y7xKxJcK7iS9JwbdJmz",
+    "name": "BROBOON / Zhaki",
+    "dex": "pump-fun",
+    "created": "2026-11-28T08:24:41Z",
+    "liq": "1242.7001",
+    "fdv": "212003.650999899",
+    "mc": "212003.650999899",
+    "price": "0.000001557881713",
+    "base": "solana_8hmesShbw2MWWA14b64Sr6xHVSKNE95cwsbSodm5pump"
+   },
+   {
+    "id": "9pinw1DnWNsvAL6Q8rXUMZZRNTnXra9cRoiLNUe18vCD",
+    "name": "$zhaki / Zhaki",
+    "dex": "pump-fun",
+    "created": "2026-11-27T19:35:20Z",
+    "liq": "1217.6212",
+    "fdv": "244653.010883569",
+    "mc": "244653.010883569",
+    "price": "0.000001529075995",
+    "base": "solana_62jy9q7tvwudRnF7rofTjEptwt3UeCC4rkJ6krb5pump"
+   },
+   {
+    "id": "2xEArQhqt1g4P6LxkFm96xiA5YT4AbtppAaG2QueuHXg",
+    "name": "BBUTT / Zhaki",
+    "dex": "pump-fun",
+    "created": "2026-11-27T19:33:22Z",
+    "liq": "1175.4576",
+    "fdv": "222214.336109544",
+    "mc": "222214.336109544",
+    "price": "0.000001483215407",
+    "base": "solana_YpQozTHSRdK6m3dVX59C3rZg9GPEkDrF5dEKbNtpump"
+   },
+   {
+    "id": "HWFNtWCDa4aUjtSpENmUpuyEzmAmpDEhofojUVyZR9LN",
+    "name": "Zhaki / SOL",
+    "dex": "meteora",
+    "created": "2026-11-27T19:18:17Z",
+    "liq": "954.3893",
+    "fdv": "26630.9136865275",
+    "mc": "26630.9136865275",
+    "price": "0.00002777874196",
+    "base": "solana_2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump"
+   },
+   {
+    "id": "9D9Z9aeKD36ft1pC47f5XD8Yc3h3nFWev2pMvYfMTQ5t",
+    "name": "Zhaki / SOL",
+    "dex": "orca",
+    "created": "2026-11-28T12:44:15Z",
+    "liq": "141.8111",
+    "fdv": "196936.981943341",
+    "mc": "196936.981943341",
+    "price": "0.0002054252313",
+    "base": "solana_2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump"
+   },
+   {
+    "id": "BUqNuQL7EayqXSeDXroHK8G9kfe4M6JEmRCaBPWQSdyF",
+    "name": "luka / Zhaki",
+    "dex": "pump-fun",
+    "created": "2026-11-27T19:13:47Z",
+    "liq": "133.7424",
+    "fdv": "16130.183864896",
+    "mc": "16130.183864896",
+    "price": "0.0000001650075921",
+    "base": "solana_9UwXrLwQ7hmT7eNkTkH9gXNQwrUK44JbBZTXPcA2pump"
+   },
+   {
+    "id": "BCR6PPniSJhwVEHTFvZeGVdmLFqrmmy3f5PnvQbFTybT",
+    "name": "Zhaki / SOL",
+    "dex": "pump-fun",
+    "created": "2026-11-27T12:21:13Z",
+    "liq": "0.0",
+    "fdv": "28170.8310333533",
+    "mc": "28170.8310333533",
+    "price": "0.00002938503182",
+    "base": "solana_2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump"
+   },
+   {
+    "id": "HpiwCMMNbfii1SgB8wdrEt5vuyoEMfbHpcEchBmCfLFU",
+    "name": "Zhaki / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-27T20:24:36Z",
+    "liq": "0.00000115423002685265",
+    "fdv": "144743.195870714",
+    "mc": "144743.195870714",
+    "price": "0.0001509818227",
+    "base": "solana_2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump"
+   },
+   {
+    "id": "AjE9kVQDXTUD6kZwa5HdfG2gbxtbKot9gAauKXSBLJm4",
+    "name": "BabyBaboon / Zhaki",
+    "dex": "pump-fun",
+    "created": "2026-11-28T00:44:22Z",
+    "liq": "0.0",
+    "fdv": "8394.3269024909",
+    "mc": "8394.3269024909",
+    "price": "0.000001222861266",
+    "base": "solana_A6HFEbbZgsGsGzLvMPtzkJvhUPvAYoXCED7m9FUhpump"
+   },
+   {
+    "id": "3YmjXpwdA6o7MjLJu3RFqN165JNLzhQVFEQC52KihQNQ",
+    "name": "Zhaki / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-27T12:45:39Z",
+    "liq": "0.00000127526914555608",
+    "fdv": "30743.4228103819",
+    "mc": "30743.4228103819",
+    "price": "0.00003206850577",
+    "base": "solana_2YAfPhCrGSW82Ra33sWgurXt4dQ29SwXusvUXdJGpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795831257,
+    "pool": "3VrhjGEaG6ixPT58R3G1riM7ZCGUVSZijLhktnRCz1kv",
+    "n": 1000,
+    "file": "out/candles/3VrhjGEaG6ixPT58R3G1riM7ZCGUVSZijLhktnRCz1kv_1795831257.json"
+   }
+  ]
+ },
+ "5jYuYb6Swi7P3d3AFzyBbvjeAaa8Hf15q9tzc9Swpump": {
+  "token": {
+   "address": "5jYuYb6Swi7P3d3AFzyBbvjeAaa8Hf15q9tzc9Swpump",
+   "name": "MoonBoy",
+   "symbol": "MonnBay",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/3x3vhdlffc6lgwjtk35eyj5x794n",
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.000002079733596",
+   "fdv_usd": "2079.733596",
+   "total_reserve_in_usd": "1615.9842793094225023179567676",
+   "volume_usd": {
+    "h24": "0.0"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 2.03,
+    "completed": false,
+    "completed_at": null,
+    "migrated_destination_pool_address": null
+   }
+  },
+  "pools": [
+   {
+    "id": "CqFTXHQMJ3MwXp4oipPEwBfeExMCX2QM4uxy9R1Pc3qX",
+    "name": "MonnBay / SOL",
+    "dex": "pump-fun",
+    "created": "2026-11-28T01:36:51Z",
+    "liq": "1472.0235",
+    "fdv": "2079.733596",
+    "mc": null,
+    "price": "0.000002079733596",
+    "base": "solana_5jYuYb6Swi7P3d3AFzyBbvjeAaa8Hf15q9tzc9Swpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795833137,
+    "pool": "CqFTXHQMJ3MwXp4oipPEwBfeExMCX2QM4uxy9R1Pc3qX",
+    "n": 14,
+    "file": "out/candles/CqFTXHQMJ3MwXp4oipPEwBfeExMCX2QM4uxy9R1Pc3qX_1795833137.json"
+   }
+  ]
+ },
+ "Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump": {
+  "token": {
+   "address": "Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump",
+   "name": "PumpChan",
+   "symbol": "PUMPCHAN",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/102180463/large/cgpgdu48gvw5h9qsqvyvrw4ut0vs.?1795768569",
+   "coingecko_coin_id": null,
+   "total_supply": "989808640250314.0",
+   "normalized_total_supply": "989808640.250314",
+   "price_usd": "0.000002258900487",
+   "fdv_usd": "2235.8792196109",
+   "total_reserve_in_usd": "1922.791844720044789978794887",
+   "volume_usd": {
+    "h24": "189.3892413307"
+   },
+   "market_cap_usd": "2235.8792196109",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-26T01:31:10.000Z",
+    "migrated_destination_pool_address": "DDcyemq9bkyqtC93djkwaH6VaMKCjVsoCUVGV29q7teB"
+   }
+  },
+  "pools": [
+   {
+    "id": "DDcyemq9bkyqtC93djkwaH6VaMKCjVsoCUVGV29q7teB",
+    "name": "PUMPCHAN / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-26T01:31:10Z",
+    "liq": "2534.7808",
+    "fdv": "2235.8792194982",
+    "mc": "2235.8792194982",
+    "price": "0.000002258900487",
+    "base": "solana_Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump"
+   },
+   {
+    "id": "8QLJe8UNP2VFsYRGBtAtkVmzEDDC1rXuLmutThXz5bzS",
+    "name": "PUMPCHAN / SOL",
+    "dex": "raydium-clmm",
+    "created": "2026-11-29T18:02:52Z",
+    "liq": "232.7654",
+    "fdv": "20486636.6074078",
+    "mc": "20486636.6074078",
+    "price": "0.02069757302",
+    "base": "solana_Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump"
+   },
+   {
+    "id": "699H6w2eLptTpFANxf36w3hj15bKzgPo7yWuuUSpFPMK",
+    "name": "CUELIGHT / PUMPCHAN",
+    "dex": "pump-fun",
+    "created": "2026-12-01T03:17:13Z",
+    "liq": "7.2383",
+    "fdv": "75380.6304118229",
+    "mc": "75380.6304118229",
+    "price": "0.0000009515774464",
+    "base": "solana_C5bPxDJ5hxS1q3BeZMNE5NYtRepEbc9eeH9xKrajpump"
+   },
+   {
+    "id": "BgcPEG7XRJzcfgC6fNdRPJ8MFTsgVqYit6x5WX7ZotSt",
+    "name": "PUMPCHAN / SOL",
+    "dex": "meteora",
+    "created": "2026-11-26T10:36:34Z",
+    "liq": "0.833",
+    "fdv": "8077422.08826936",
+    "mc": "8077422.08826936",
+    "price": "0.008160589585",
+    "base": "solana_Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump"
+   },
+   {
+    "id": "2vwTNw5yfumsGnsZwudWPeFWcnoMCFiwp3zUbBQfhZW6",
+    "name": "PUMPCHAN / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-11-28T12:30:13Z",
+    "liq": "0.0072",
+    "fdv": "16762613.8621406",
+    "mc": "16762613.8621406",
+    "price": "0.01693520663",
+    "base": "solana_Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump"
+   },
+   {
+    "id": "9JaozA2iTTdTWcr3c93Zd4JdS79j4BPaCrGj6dHoRtWW",
+    "name": "PUMPCHAN / USDC",
+    "dex": "manifest",
+    "created": "2026-11-29T23:52:06Z",
+    "liq": null,
+    "fdv": "25723288.4458684",
+    "mc": "25723288.4458684",
+    "price": "0.02598814296",
+    "base": "solana_Fo2HAwr7ZAUM2bSZ7MWSi16e3aWGpbw5MsUDYCttpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795833464,
+    "pool": "DDcyemq9bkyqtC93djkwaH6VaMKCjVsoCUVGV29q7teB",
+    "n": 1000,
+    "file": "out/candles/DDcyemq9bkyqtC93djkwaH6VaMKCjVsoCUVGV29q7teB_1795833464.json"
+   }
+  ]
+ },
+ "ELTnmN7JzPdMMZAf7anBtMB7T56y7nXqNEj9C2Xepump": {
+  "token": {
+   "address": "ELTnmN7JzPdMMZAf7anBtMB7T56y7nXqNEj9C2Xepump",
+   "name": "PonpCoin",
+   "symbol": "PONPCOIN",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/f4oxd14c8mw3tze0e0lbjsys66ul",
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.000002055395482",
+   "fdv_usd": "2055.395482",
+   "total_reserve_in_usd": "1600.82696497856512126178125018",
+   "volume_usd": {
+    "h24": "0.0"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 0,
+    "completed": false,
+    "completed_at": null,
+    "migrated_destination_pool_address": null
+   }
+  },
+  "pools": [
+   {
+    "id": "AVF1SE1tcymWDjKxdR93jikybjJJn6e3jVheJ49HZhaP",
+    "name": "PONPCOIN / SOL",
+    "dex": "pump-fun",
+    "created": "2026-11-27T08:29:54Z",
+    "liq": "1638.254",
+    "fdv": "2055.395482",
+    "mc": null,
+    "price": "0.000002055395482",
+    "base": "solana_ELTnmN7JzPdMMZAf7anBtMB7T56y7nXqNEj9C2Xepump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795835443,
+    "pool": "AVF1SE1tcymWDjKxdR93jikybjJJn6e3jVheJ49HZhaP",
+    "n": 6,
+    "file": "out/candles/AVF1SE1tcymWDjKxdR93jikybjJJn6e3jVheJ49HZhaP_1795835443.json"
+   },
+   {
+    "anchor": 1795881718,
+    "pool": "AVF1SE1tcymWDjKxdR93jikybjJJn6e3jVheJ49HZhaP",
+    "n": 7,
+    "file": "out/candles/AVF1SE1tcymWDjKxdR93jikybjJJn6e3jVheJ49HZhaP_1795881718.json"
+   }
+  ]
+ },
+ "2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d": {
+  "token": {
+   "address": "2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d",
+   "name": "FROGE",
+   "symbol": "$FROGE",
+   "decimals": 9,
+   "image_url": "https://assets.geckoterminal.com/p50985nheqjwzpe2c221mzbynnsh",
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.00000389103061",
+   "fdv_usd": "3891.0306104407",
+   "total_reserve_in_usd": "2270.26148934775620658357799215715",
+   "volume_usd": {
+    "h24": "567.1884107523"
+   },
+   "market_cap_usd": null
+  },
+  "pools": [
+   {
+    "id": "3XnMJfeacAw611QURhReab6MMh3KTkeKKJhAihQx2ciW",
+    "name": "$FROGE / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2025-11-19T18:38:08Z",
+    "liq": "4457.9978",
+    "fdv": "3891.03061",
+    "mc": null,
+    "price": "0.00000389103061",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "566Q7kYexAvnc3LoG8uAzUUumHTc1ZmCtmXpmyCFavRs",
+    "name": "$FROGE / SOL",
+    "dex": "raydium",
+    "created": "2025-11-19T19:28:06Z",
+    "liq": "31.8804",
+    "fdv": "4087.859582",
+    "mc": null,
+    "price": "0.000004087859582",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "DDCfNi337bwo6DHDDRuZuyZ9kkQU1CFqJJpKdUx76Pqg",
+    "name": "$FROGE / SOL",
+    "dex": "meteora",
+    "created": "2026-02-26T19:57:28Z",
+    "liq": "2761.8152",
+    "fdv": "5245733.589",
+    "mc": null,
+    "price": "0.005245733589",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "9t89z2bD4FJZxf7H39x2xfi6aCF9wpM7NgDAGogNJb5w",
+    "name": "$FROGE / SOL",
+    "dex": "meteora",
+    "created": "2026-02-13T12:07:56Z",
+    "liq": "88.0254",
+    "fdv": "2634665.778",
+    "mc": null,
+    "price": "0.002634665778",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "71ASSW7q3Cfs6xtqqga67jQKnVSpZBKWwWWDHQQAY7MQ",
+    "name": "$FROGE / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-03-25T23:42:33Z",
+    "liq": "8.2086",
+    "fdv": "2096685.249",
+    "mc": null,
+    "price": "0.002096685249",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "87dBqeiBNzZarRQDRTAahoi2Kh9cpNnr2hEQrRPmrvEt",
+    "name": "$FROGE / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2025-11-19T18:45:05Z",
+    "liq": "3.9774",
+    "fdv": "3118477.707",
+    "mc": null,
+    "price": "0.003118477707",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "55VsDyJuVBKSSFwoT9R6HZ62kKcDvuzcUv86tS2ShQXk",
+    "name": "ESR / $FROGE",
+    "dex": "meteora-damm-v2",
+    "created": "2026-07-28T19:17:31Z",
+    "liq": "1.1183",
+    "fdv": "3550.557829",
+    "mc": null,
+    "price": "0.00001255580353",
+    "base": "solana_3v39wuiJ4kGzsmd1w4DCFDWfGC2ScaJ9mXfZJaXvoREV"
+   },
+   {
+    "id": "AgZXBuKv3vtBC8vEorfqUw4hJJd6g2JTWSjsdevVtNK",
+    "name": "$FROGE / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2025-11-19T18:41:47Z",
+    "liq": "1.6714",
+    "fdv": "4286749.498",
+    "mc": null,
+    "price": "0.004286749498",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   },
+   {
+    "id": "E2KwFzASLeYw3WMcsycxqwY4aufC25GZWMYbbKvTNHK7",
+    "name": "$FROGE / SOL",
+    "dex": "raydium",
+    "created": "2025-11-19T19:05:52Z",
+    "liq": "0.3167",
+    "fdv": "6682.435892",
+    "mc": null,
+    "price": "0.000006682435892",
+    "base": "solana_2bNQko1C2wYfexfe9MBnd7SwwaQC6vyEXdhMkhBWEN4d"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795923517,
+    "pool": "3XnMJfeacAw611QURhReab6MMh3KTkeKKJhAihQx2ciW",
+    "n": 232,
+    "file": "out/candles/3XnMJfeacAw611QURhReab6MMh3KTkeKKJhAihQx2ciW_1795923517.json"
+   },
+   {
+    "anchor": 1795942557,
+    "pool": "3XnMJfeacAw611QURhReab6MMh3KTkeKKJhAihQx2ciW",
+    "n": 251,
+    "file": "out/candles/3XnMJfeacAw611QURhReab6MMh3KTkeKKJhAihQx2ciW_1795942557.json"
+   }
+  ]
+ },
+ "B4RqTTJu9beiXiZHVPmHQhQ24Vk5bdsG6q8pVgUvpump": {
+  "token": {
+   "address": "B4RqTTJu9beiXiZHVPmHQhQ24Vk5bdsG6q8pVgUvpump",
+   "name": "offer cat",
+   "symbol": "offer",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/m5505frzbv3j28xls9qk1nh530ud",
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.00000219736641",
+   "fdv_usd": "2197.3664097529",
+   "total_reserve_in_usd": "1826.73321724613381608045690942",
+   "volume_usd": {
+    "h24": "719.5644193404"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-28T19:50:36.000Z",
+    "migrated_destination_pool_address": "DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi"
+   }
+  },
+  "pools": [
+   {
+    "id": "DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi",
+    "name": "offer / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-28T19:50:36Z",
+    "liq": "2178.0354",
+    "fdv": "2197.36641",
+    "mc": null,
+    "price": "0.00000219736641",
+    "base": "solana_B4RqTTJu9beiXiZHVPmHQhQ24Vk5bdsG6q8pVgUvpump"
+   },
+   {
+    "id": "5QiCtbxDamTLPWvQGk7c2GkJ9dpyWzcewGwwh1yyJGXV",
+    "name": "Rope / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T22:32:15Z",
+    "liq": "49.1435",
+    "fdv": "2309.1869434432",
+    "mc": null,
+    "price": "0.00000006610060156",
+    "base": "solana_ABvTPyjJ1VY5YHeXoEsKCDbZEAioHuunA53F3p3jpump"
+   },
+   {
+    "id": "G3pCr4HAgxjNussP9zyUQbKMJStuMBZk9X3CL8tZYR4e",
+    "name": "Carrot / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-29T16:05:50Z",
+    "liq": "64.2364",
+    "fdv": "3665.0431749007",
+    "mc": null,
+    "price": "0.00000009453727984",
+    "base": "solana_HGoxF8X8Dwa6TL9ZeUBh8QnpXELfvHWLU8x6GTb9pump"
+   },
+   {
+    "id": "7ZVxrY2SWXPY2JqsjRvaz3PowwewZkDMWD27cZeszvRJ",
+    "name": "Rope / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T22:57:58Z",
+    "liq": "1522.2901",
+    "fdv": "111823.4413",
+    "mc": null,
+    "price": "0.000001778517319",
+    "base": "solana_6zrfxdpn8HNtkEoTyaQA5XAya9koZpaETysYiK8Tpump"
+   },
+   {
+    "id": "FPZxr9DNqda7P2C5FoqxVWLqjfYrtnN5dAaarfBtV1Dc",
+    "name": "Baddie / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-29T11:48:17Z",
+    "liq": "1104.5012",
+    "fdv": "96297.68618",
+    "mc": null,
+    "price": "0.0000013304874",
+    "base": "solana_FaNedxbZgXd5xvy8gUSUX6eYPAwkZXDVmB9sk1muVx68"
+   },
+   {
+    "id": "7YC3uS1qZgfQgvek7erwpAPybDdzY1GiXjPz8fFsHheo",
+    "name": "rape / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-29T03:49:58Z",
+    "liq": "1077.8642",
+    "fdv": "88266.94804",
+    "mc": null,
+    "price": "0.000001306605431",
+    "base": "solana_2GUsm5Y2snj8zJDNke5fTv29d8Qcyn46a9gKRKTbpump"
+   },
+   {
+    "id": "EBnZVyMqfja1nNYX92KZCQtonDzcQsXurjN4Huxe3gUq",
+    "name": "Rug / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-30T02:30:54Z",
+    "liq": "927.8798",
+    "fdv": "8968.455655",
+    "mc": null,
+    "price": "0.00000115909032",
+    "base": "solana_Gq6fuGYFTeVnG9PtxcL7P3ZH2afEYpj9uuo1zaDQpump"
+   },
+   {
+    "id": "8e2YBCMGSX9oVTNnsoZKok9hV5aqh77rY6hb6y2LBbgG",
+    "name": "IPO / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-30T02:46:53Z",
+    "liq": "798.123",
+    "fdv": "19338.97676",
+    "mc": null,
+    "price": "0.0000009991989638",
+    "base": "solana_DXMajXGKwx8RRFiFLGcsFpZFKjT9qrjVFYdeed9Vt4Rz"
+   },
+   {
+    "id": "H2GhPY46SaghzMnvabjQ3a1jeg3x6WrpCBqY85UAVRY7",
+    "name": "Rug / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-30T02:47:23Z",
+    "liq": "731.9026",
+    "fdv": "17910.61603",
+    "mc": null,
+    "price": "0.0000009141262427",
+    "base": "solana_4j5eD8nFyNwggitZae3L6fYUNByUXq4QcmJQSATspump"
+   },
+   {
+    "id": "GK4PqM3Xwy2vRra3b2uLNfRMQgBLxczvHZm5CAiTrLtd",
+    "name": "Coffee / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T22:39:46Z",
+    "liq": "629.3661",
+    "fdv": "66267.2585",
+    "mc": null,
+    "price": "0.0000007814322143",
+    "base": "solana_AvcLmHphB978xjGuZGmxB2j4xHcBvznQ9mkhcfRopump"
+   },
+   {
+    "id": "6zYNa5CQwghSrEjcnXwAZNYste1cogPskasvu1u5Wdto",
+    "name": "CEO / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T22:43:34Z",
+    "liq": "586.5005",
+    "fdv": "65954.94267",
+    "mc": null,
+    "price": "0.0000007284487164",
+    "base": "solana_8HqjXCVEsqYtEMuauDh7xpn53DTGshKuaxsnJeoRpump"
+   },
+   {
+    "id": "DuQfuKz2DcEBjm3AZfqvDxH5vJGuvVFA8gveys694cSc",
+    "name": "IPO / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-30T02:46:56Z",
+    "liq": "260.7297",
+    "fdv": "5473.445803",
+    "mc": null,
+    "price": "0.0000002456410014",
+    "base": "solana_5x5mzmHwgEEKET5oBjMjpM6t8CkFCds991CTEre9yE3p"
+   },
+   {
+    "id": "2q2aJorTt3Vx75A36YnfyboqhnnjnySMaiXhTSD4u5xo",
+    "name": "Sword / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-29T23:50:39Z",
+    "liq": "148.7817",
+    "fdv": "5262.704439",
+    "mc": null,
+    "price": "0.0000001848415858",
+    "base": "solana_4ZgQuTZByrUXGyXzsppyv28cwFTnm3xSTEsSTED8pump"
+   },
+   {
+    "id": "3ZDqRPEzeoKJLeAhvrsLDekvjuvL6LVRcaWRVtmMqo2S",
+    "name": "WORLD / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:39:02Z",
+    "liq": "80.1461",
+    "fdv": "7153.640338",
+    "mc": null,
+    "price": "0.00000009917831722",
+    "base": "solana_5FFpYEb3MxL7DwdiDdGzuAmpWXF7CN16cK2rDv9Ypump"
+   },
+   {
+    "id": "FMLrHapW4Q2u6B2ut1RvVYhfknKrJHL2W6KnMRypJmNh",
+    "name": "bullish / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:20:53Z",
+    "liq": "64.8764",
+    "fdv": "5748.65765",
+    "mc": null,
+    "price": "0.00000009062798221",
+    "base": "solana_CmnyKpqaJ6ZFMJR29cPxBxUikpeRnXv6vSc6maqzpump"
+   },
+   {
+    "id": "A9RvqhSPdxoSta8GKLa6HhFLRzj71MBwainaNVCDDsT4",
+    "name": "Jew / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-29T15:33:37Z",
+    "liq": "57.8908",
+    "fdv": "3497.0442724439",
+    "mc": null,
+    "price": "0.0000001303216739",
+    "base": "solana_HRvDVHs91AzyYYWitHthdTprDzp4NpiFBipjnTFJpump"
+   },
+   {
+    "id": "Dp72uFivGDaKQbnidqpSFtyBidWgyV2PLNEN26Ygj89W",
+    "name": "Baddie / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-29T11:48:06Z",
+    "liq": "47.0197",
+    "fdv": "2370.102004287",
+    "mc": null,
+    "price": "0.00000009728563786",
+    "base": "solana_7ARzqeNqKXHs5MAS33tjXYpwPsdAe4FPPWEjafihpump"
+   },
+   {
+    "id": "746jmnmQXx6kYNPNME8a9QxB8syRtHW2iQLHszy9avZK",
+    "name": "bid / offer",
+    "dex": "pump-fun",
+    "created": "2026-11-28T22:51:00Z",
+    "liq": "50.2015",
+    "fdv": "66950.0881",
+    "mc": null,
+    "price": "0.0000008033696016",
+    "base": "solana_TnjxSC3brTkKPFH1NPrmXLYhu9pEKWGWNPHQeGepump"
+   },
+   {
+    "id": "4RRBcieFesSTShokk3WXh2r4N7aTwHBKMgknZ7Wy6ReJ",
+    "name": "offer / SOL",
+    "dex": "pump-fun",
+    "created": "2026-11-28T05:40:57Z",
+    "liq": "0.0",
+    "fdv": "28113.60168",
+    "mc": null,
+    "price": "0.00002811360168",
+    "base": "solana_B4RqTTJu9beiXiZHVPmHQhQ24Vk5bdsG6q8pVgUvpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795926269,
+    "pool": "DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi",
+    "n": 792,
+    "file": "out/candles/DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi_1795926269.json"
+   },
+   {
+    "anchor": 1795942675,
+    "pool": "DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi",
+    "n": 1000,
+    "file": "out/candles/DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi_1795942675.json"
+   },
+   {
+    "anchor": 1795956284,
+    "pool": "DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi",
+    "n": 1000,
+    "file": "out/candles/DvPKhkBhLnDKLYZG9tjYKMGcqZq3iwi2C775uiwPQkBi_1795956284.json"
+   }
+  ]
+ },
+ "Ht6NzHQ2fhsbV8DFBEGuQcWRoTroNcuLrhY8JdNU4wvw": {
+  "token": {
+   "address": "Ht6NzHQ2fhsbV8DFBEGuQcWRoTroNcuLrhY8JdNU4wvw",
+   "name": "Fortnite 2",
+   "symbol": "Fortnite2",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/vxtymwdtsn5oqccnnk4vu1vyng5m",
+   "coingecko_coin_id": null,
+   "total_supply": "996352441471723.0",
+   "normalized_total_supply": "996352441.471723",
+   "price_usd": "0.00003638831006",
+   "fdv_usd": "36255.5815649334",
+   "total_reserve_in_usd": "9626.348499621902495340452276",
+   "volume_usd": {
+    "h24": "19525.3297321061"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-28T23:17:26.000Z",
+    "migrated_destination_pool_address": "14DejFkUPjarfbKZvj6KJzpSLH2xxir8kyg6g2zn59R9"
+   }
+  },
+  "pools": [
+   {
+    "id": "14DejFkUPjarfbKZvj6KJzpSLH2xxir8kyg6g2zn59R9",
+    "name": "Fortnite2 / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-28T23:17:26Z",
+    "liq": "15387.292",
+    "fdv": "36255.5815693111",
+    "mc": null,
+    "price": "0.00003638831006",
+    "base": "solana_Ht6NzHQ2fhsbV8DFBEGuQcWRoTroNcuLrhY8JdNU4wvw"
+   },
+   {
+    "id": "MsgTYLBYxJgsyqVocYdT3Nf2XnoFh6KSoY8KEK67Rix",
+    "name": "Fortnite2 / SOL",
+    "dex": "meteora",
+    "created": "2026-11-28T23:47:02Z",
+    "liq": "254.9952",
+    "fdv": "41732.178500332",
+    "mc": null,
+    "price": "0.00004188495633",
+    "base": "solana_Ht6NzHQ2fhsbV8DFBEGuQcWRoTroNcuLrhY8JdNU4wvw"
+   },
+   {
+    "id": "3wqzFB27WhMHcPyYk5Uw7VjRiZFYh7jEGxww8zrQ7vyF",
+    "name": "VBUCKS 2 / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:22:28Z",
+    "liq": "754.659",
+    "fdv": "37277.2504520428",
+    "mc": null,
+    "price": "0.000000996826774",
+    "base": "solana_3QAExcA9o3DeRYGnfRFAhqTJJbaCK1sBzB8gJZHvpump"
+   },
+   {
+    "id": "5xHrnHFBLNc69d3DsBRxQ7RSdYcauv4EcawQkVBg8jDx",
+    "name": "DRAKE / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-30T00:59:37Z",
+    "liq": "81.5711",
+    "fdv": "38550.7779707579",
+    "mc": null,
+    "price": "0.0000001079951617",
+    "base": "solana_DKxszCXfmSm8mWmuYYHCfMigiRPLb5eUC6b4d1Dipump"
+   },
+   {
+    "id": "DnqTm6nimTcDsc9voWNmcpMgxUZ4wwmunxDFbzV9SWgE",
+    "name": "SCAR / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-29T00:13:47Z",
+    "liq": "275.7065",
+    "fdv": "47198.0092899924",
+    "mc": null,
+    "price": "0.0000003728806121",
+    "base": "solana_GtMyVUheiS2GVE3SDMs8hXYPa5SQ8YL6yaBDrsJEgLAr"
+   },
+   {
+    "id": "8bV1MdcnksG1iZMpNMD3r5nAS6tvTYuja2bBz1XjXjJX",
+    "name": "DB / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-29T00:12:33Z",
+    "liq": "261.854",
+    "fdv": "47055.6329187806",
+    "mc": null,
+    "price": "0.0000003541713057",
+    "base": "solana_8QWQXnNniMKnwWZ5LKaQWUjyY9aas1eiN17v4H2qpump"
+   },
+   {
+    "id": "2HTZmwiNvqYtghiCWnKGKAh69RzNnPgY2zZxQrzUigSn",
+    "name": "AU / Fortnite2",
+    "dex": "orca",
+    "created": "2026-11-29T02:42:16Z",
+    "liq": "22.886",
+    "fdv": "36667.6022013645",
+    "mc": null,
+    "price": "0.000002960165454",
+    "base": "solana_M4GsCVqGF7F7smRNoLmMczdm36YBrzh2pBUYoe1pump"
+   },
+   {
+    "id": "7L1XD5EQCv7KXf3fNxNoj3WD43ae7w1zzvQnsQkkoUqX",
+    "name": "5CL5JkoRgJpRdidWFWg21Pqbd6eNUvu8wSc3goKnrJB / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:22:11Z",
+    "liq": "10958.1441",
+    "fdv": "689753.172786752",
+    "mc": null,
+    "price": "0.00001376068655",
+    "base": "solana_5CL5JkoRgJpRdidWFWg21Pqbd6eNUvu8wSc3goKnrJB"
+   },
+   {
+    "id": "6w3Mu2qoptJEUvuVJs8YjxXVxe9bAYSxAQYCNdFgjHi2",
+    "name": "PIRATE / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:22:42Z",
+    "liq": "10243.9902",
+    "fdv": "695112.331604203",
+    "mc": null,
+    "price": "0.00001276150359",
+    "base": "solana_5KVDHWwFtpcTzwxGxa23w3Zzrbjm4vwukG4SJTskRUUK"
+   },
+   {
+    "id": "C1oW3E5ZZ7NNWCK6U4f15eUFyxjxAgvuhhDnJd9VGYSi",
+    "name": "D5Dd8LAKzyuwxpdbPvmAaDbkihmJXeTQUpehKz3Dpump / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:31:55Z",
+    "liq": "8072.3112",
+    "fdv": "423362.432067653",
+    "mc": null,
+    "price": "0.000009907994085",
+    "base": "solana_D5Dd8LAKzyuwxpdbPvmAaDbkihmJXeTQUpehKz3Dpump"
+   },
+   {
+    "id": "2aBUpvDcWNmtimWfguhA9RPf5ZBTkMqFDCt8FG5gzz5q",
+    "name": "DNYQABN99bdECVUEh3cBJ7FzvwSa6u6QAK5CqQHepump / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:21:52Z",
+    "liq": "7705.5471",
+    "fdv": "450247.688072338",
+    "mc": null,
+    "price": "0.000009460495953",
+    "base": "solana_DNYQABN99bdECVUEh3cBJ7FzvwSa6u6QAK5CqQHepump"
+   },
+   {
+    "id": "4krmc79jTSFZAVXm6JrqvWeVty7xwhqYHtbyWCDdNXPt",
+    "name": "CaptainX / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:40:44Z",
+    "liq": "7329.6434",
+    "fdv": "684952.859807238",
+    "mc": null,
+    "price": "0.000009088371782",
+    "base": "solana_9bHmvMGqNq954VuDNPXe1WVmxwNHGdzk4orDit6bpump"
+   },
+   {
+    "id": "7Ycw85rYyHqAV96nQ9bQxpyMBaddxCtRM6K3E1buXi1W",
+    "name": "FI / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:38:03Z",
+    "liq": "5951.2551",
+    "fdv": "431497.623144103",
+    "mc": null,
+    "price": "0.000007093278273",
+    "base": "solana_3qTU6McKnk9Fmi2EAEvjzseEPdfqonv3PXghxJTvwGTa"
+   },
+   {
+    "id": "BH3EmLVXVwLb7MdyKACH2e7XXjNwo83QX8ERqRjFKzRk",
+    "name": "Fortnite2 / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:36:19Z",
+    "liq": "4893.2083",
+    "fdv": "352320.603702677",
+    "mc": null,
+    "price": "0.000006018631851",
+    "base": "solana_FZAZvoDs6fCAmFpeisZK8nBquXZ9gBguVJPYWFM9pump"
+   },
+   {
+    "id": "4tLuMBogC6fnj5MZNqxrJQtfJVWkiNE7qgy6wywNxYPi",
+    "name": "Kimchi / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:39:08Z",
+    "liq": "4865.9684",
+    "fdv": "425694.133074478",
+    "mc": null,
+    "price": "0.000005981643884",
+    "base": "solana_2w7fu9hhoge5KU7D17RVuWGQau4VgmqvcGQEDzh6pump"
+   },
+   {
+    "id": "26bASh6GZaTkQRncYxYCvJphowFMyFBFPAnSQavBummA",
+    "name": "8UhMs6wRGqPCpgvT5PE7cW2PJnZfGMJ5FXGFvNdwpump / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:22:24Z",
+    "liq": "4451.7725",
+    "fdv": "256093.547778618",
+    "mc": null,
+    "price": "0.000005371460145",
+    "base": "solana_8UhMs6wRGqPCpgvT5PE7cW2PJnZfGMJ5FXGFvNdwpump"
+   },
+   {
+    "id": "4QVPxvboWoQTxtjtfKYYf3P3HTS6GvA2CQMm1a89E96b",
+    "name": "peely / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-29T07:44:39Z",
+    "liq": "4285.3649",
+    "fdv": "696782.19714967",
+    "mc": null,
+    "price": "0.000005368793145",
+    "base": "solana_DAFJyhTy9osjJy9eRA7yWW7kNFryDK4NNKoaJpUnpump"
+   },
+   {
+    "id": "2VMK7Stke25qehg7g1pEQRKqJUgJXJFzSxwbbsYw5CSU",
+    "name": "Fortnite2 / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-28T23:42:29Z",
+    "liq": "4142.939",
+    "fdv": "428245.296191018",
+    "mc": null,
+    "price": "0.000005092818544",
+    "base": "solana_D9A6BqHyRvpxbUXc9bsbVoHEA91RjwJQRCatWvUwpump"
+   },
+   {
+    "id": "Du8QQBbwcs2w89FJiRXhmVNqRtsQhjfzJ2Pj2sG66qA8",
+    "name": "LOOT / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-29T00:32:00Z",
+    "liq": "3896.7595",
+    "fdv": "718160.948822861",
+    "mc": null,
+    "price": "0.000004767185034",
+    "base": "solana_Cpao14cfCm1yMJb6XtK3ztr8d7Jat47YaQhYJDPcpump"
+   },
+   {
+    "id": "EGk1Hg8KodaFzZzw6keB4uXyF38XbxcNn3JgrQ3SqhsQ",
+    "name": "PIRATE / Fortnite2",
+    "dex": "pump-fun",
+    "created": "2026-11-29T00:29:39Z",
+    "liq": "3866.0748",
+    "fdv": "648289.793269006",
+    "mc": null,
+    "price": "0.000004792704809",
+    "base": "solana_F1vv9Lh8U7ucmUrPJ46YVRoaUcMVrH678ML4FMYEpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795926975,
+    "pool": "14DejFkUPjarfbKZvj6KJzpSLH2xxir8kyg6g2zn59R9",
+    "n": 680,
+    "file": "out/candles/14DejFkUPjarfbKZvj6KJzpSLH2xxir8kyg6g2zn59R9_1795926975.json"
+   },
+   {
+    "anchor": 1795968583,
+    "pool": "14DejFkUPjarfbKZvj6KJzpSLH2xxir8kyg6g2zn59R9",
+    "n": 1000,
+    "file": "out/candles/14DejFkUPjarfbKZvj6KJzpSLH2xxir8kyg6g2zn59R9_1795968583.json"
+   }
+  ]
+ },
+ "ChMSoitxHt2cYCqqJzQ3S5ZzFmNVtkZ4HW5qqDRupump": {
+  "token": {
+   "address": "ChMSoitxHt2cYCqqJzQ3S5ZzFmNVtkZ4HW5qqDRupump",
+   "name": "nelson",
+   "symbol": "nelson",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/psnp3uut1xhdj1lmbo4db9ri1n26",
+   "coingecko_coin_id": null,
+   "total_supply": "999999999999999.0",
+   "normalized_total_supply": "999999999.999999",
+   "price_usd": "0.00001096603636",
+   "fdv_usd": "10966.0363582845",
+   "total_reserve_in_usd": "4758.0143235571295970013196273",
+   "volume_usd": {
+    "h24": "5450.3342520191"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-28T17:08:43.000Z",
+    "migrated_destination_pool_address": "FZsPseBWGkQemi36frSk6iyQKS56sqfK8jDdsb9yxAZ2"
+   }
+  },
+  "pools": [
+   {
+    "id": "FZsPseBWGkQemi36frSk6iyQKS56sqfK8jDdsb9yxAZ2",
+    "name": "nelson / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-28T17:08:43Z",
+    "liq": "7067.887",
+    "fdv": "10966.03636",
+    "mc": null,
+    "price": "0.00001096603636",
+    "base": "solana_ChMSoitxHt2cYCqqJzQ3S5ZzFmNVtkZ4HW5qqDRupump"
+   },
+   {
+    "id": "DWxDmYQEYEXE2vVVppkbiNgsaprc1EUZnsMQE5McQSuy",
+    "name": "RNN / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:48:56Z",
+    "liq": "94.449",
+    "fdv": "10508.8135544222",
+    "mc": null,
+    "price": "0.0000001209790041",
+    "base": "solana_Af7xiG1f2F8hbgQyxQjE34SfFQqCcUEphjm7v9SWpump"
+   },
+   {
+    "id": "BSxSTUMgCmpmwW9Jze5Aac2HZXSN39XFHdVpj9JK7Jf3",
+    "name": "Willie / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T17:48:23Z",
+    "liq": "202.8951",
+    "fdv": "11128.5245348734",
+    "mc": null,
+    "price": "0.0000002614221153",
+    "base": "solana_5dVZ7X5vJscnTWFFDWRf5gib3VddtSba4R6mSj58pump"
+   },
+   {
+    "id": "RCAb3hcbHReW5NRvQkA4qCvPpiLn79kbeFpBgWjSQKc",
+    "name": "$willie / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T17:01:34Z",
+    "liq": "6982.7469",
+    "fdv": "95783.0241099999",
+    "mc": null,
+    "price": "0.00000841085364",
+    "base": "solana_FkP1Npotf7jUeKxZgibwbVWeKpMBNd1uwVPpWoc4pump"
+   },
+   {
+    "id": "3XCC4kV7QuYgm56ucidrUt8KaGs2emqXNJ4jP9ptgkc5",
+    "name": "Celina / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:07:18Z",
+    "liq": "5484.9592",
+    "fdv": "442822.9487",
+    "mc": null,
+    "price": "0.00000692373714",
+    "base": "solana_5qFv76b6dAxfQce5qdmHqy53Y1yWMVofVdP5bGKTpump"
+   },
+   {
+    "id": "4f2JHXHUfgD2jXft5UGWUCemSbb3ybRq6wu9hgStG3yr",
+    "name": "NEPHSON / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:15:11Z",
+    "liq": "4880.287",
+    "fdv": "279775.7918",
+    "mc": null,
+    "price": "0.000006043767149",
+    "base": "solana_5UThMo7yELVgzxTTJXUVdGkUdc55uYWMEjCHaKGgpump"
+   },
+   {
+    "id": "8hV23MWGbx5wBeVTZsB9YGHZ7QSCNLHSYfxWwivotNrh",
+    "name": "Pnelson / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:32:25Z",
+    "liq": "4254.4824",
+    "fdv": "334573.7247",
+    "mc": null,
+    "price": "0.000005239457149",
+    "base": "solana_AVBXM3K8EkPD2kUcxaPEsySYBxd5M6w9qHFRxtp8pump"
+   },
+   {
+    "id": "8cQNc5GG4UwwsPgdex5m7K5qRYMLCiCkexHcp9BUhCsV",
+    "name": "BNelson / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T19:28:13Z",
+    "liq": "2851.0906",
+    "fdv": "533829.110699999",
+    "mc": null,
+    "price": "0.000003581619183",
+    "base": "solana_6e8snWLvBYcLoSKjctpfg8ts6LgaE2ARVF8TVohNWge5"
+   },
+   {
+    "id": "Hg71VUUBKYrEqJGrhYeUjGFvAsx4LWTNotWww2n5azQj",
+    "name": "moonson / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:49:04Z",
+    "liq": "2740.595",
+    "fdv": "392881.7053",
+    "mc": null,
+    "price": "0.000003458849553",
+    "base": "solana_J1ie4sK62igZHFBf7zBLQySwrbppK8WP9gJECfQEpump"
+   },
+   {
+    "id": "5GpayaHeJGqUxPtSoCbbPfxTCUccnj64JaU2xc3XLaUn",
+    "name": "PLAYBOY / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T19:07:35Z",
+    "liq": "2131.8061",
+    "fdv": "298241.059",
+    "mc": null,
+    "price": "0.000002692643687",
+    "base": "solana_3V7MrvawFV4nTTRbnJtywLDETKdKZ2uso9vQapHVpump"
+   },
+   {
+    "id": "EUb1kb9d2oG1S7oL5mN2mvQxBL5DZ4H76hQx2dLcydnD",
+    "name": "SON / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T20:20:20Z",
+    "liq": "1654.5545",
+    "fdv": "638498.927099999",
+    "mc": null,
+    "price": "0.000002077808069",
+    "base": "solana_8FLDjK2qA54LxvuXDQ3cqq3bFoydPRTL7FvjDF6cpump"
+   },
+   {
+    "id": "CA65Y1rnVmAyW2LoqixtYJLZNwRnv8yLeRNnXbSCmnu",
+    "name": "highson / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T17:42:57Z",
+    "liq": "1570.4068",
+    "fdv": "99194.8330899999",
+    "mc": null,
+    "price": "0.000001948530683",
+    "base": "solana_Gpd8QJzSxUe5d19ByMSEoE87rmag1FBimXkgmS9Jpump"
+   },
+   {
+    "id": "EvQYgAyLfz8RHZEm85Rwbo8gz1LmkWNu95Sw8SmNttVG",
+    "name": "Trenchdog / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T19:33:22Z",
+    "liq": "1480.6628",
+    "fdv": "291316.094",
+    "mc": null,
+    "price": "0.000001871702889",
+    "base": "solana_499FbnFr9ELLT9McdE1weVfxRcg6MPu3CW6Tjfq3pump"
+   },
+   {
+    "id": "4nBYnDYYqPnxvzEmRM8LJ2aX1tRgzzmV9fxp5VhCX5TC",
+    "name": "baby nelson / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T18:47:45Z",
+    "liq": "1476.2163",
+    "fdv": "182448.6241",
+    "mc": null,
+    "price": "0.000001866329288",
+    "base": "solana_J7FgjfxWKzsyS3JuQoiuqy885aQraMDCKiSkJF7ZLJMt"
+   },
+   {
+    "id": "CyWDpEKNZxgE1Fgybpr1Zo5xMgYUvB7WNA1NmqtogjzM",
+    "name": "nelSON / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T20:45:29Z",
+    "liq": "1455.808",
+    "fdv": "552339.2494",
+    "mc": null,
+    "price": "0.000001675994451",
+    "base": "solana_DDj2V66u7MzF4AVjtcS3uhNthZxa2u9PBVASfiV6pump"
+   },
+   {
+    "id": "3sM5dkT95bvLhvRU3BosaT2N3KwsHapbPfauWuDRnqLm",
+    "name": "Poopy / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T17:38:58Z",
+    "liq": "1453.2849",
+    "fdv": "57881.7409599999",
+    "mc": null,
+    "price": "0.000001813265435",
+    "base": "solana_HJyxH2E1ZLRdLtzZ4Dgz2JPFVhshU1JmzSKgcPtspump"
+   },
+   {
+    "id": "D3hVK5Pwd8gDiQL1Jf5ib5tNP4gXXQDzHd52m1SAhL7H",
+    "name": "nelson / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T20:12:04Z",
+    "liq": "1429.2872",
+    "fdv": "414477.8835",
+    "mc": null,
+    "price": "0.000001806772095",
+    "base": "solana_CuLha1x7QJ81WiBUT77jRYAyQ4WSkmdmUhV9rpPwpump"
+   },
+   {
+    "id": "1SJgQdDqFqggKpWa6T7Qau5cWYMtrM3US4tT7QvarvX",
+    "name": "nelsy / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T20:53:35Z",
+    "liq": "1429.8433",
+    "fdv": "533611.7513",
+    "mc": null,
+    "price": "0.000001827366838",
+    "base": "solana_GwgxZ9L2Vb8WLcfqVsR3DdhfYUKDAS2iEhz23dRhnN9Z"
+   },
+   {
+    "id": "7WP68DYAhxrFDWk9HNzy5FCkjiQ9UzNxG5o2MJYn1sYH",
+    "name": "INU / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T20:18:06Z",
+    "liq": "1409.0322",
+    "fdv": "495489.4407",
+    "mc": null,
+    "price": "0.000001778544618",
+    "base": "solana_BaGsoHTqZzRzESS734UjMteoen6ZctgML4fhwYEqpump"
+   },
+   {
+    "id": "82WpNKfPZmRu5YfBUHg6ncW7gnfjJkJWe2nX9yHSN8oh",
+    "name": "Alice / nelson",
+    "dex": "pump-fun",
+    "created": "2026-11-28T20:39:01Z",
+    "liq": "1386.1982",
+    "fdv": "695688.609099999",
+    "mc": null,
+    "price": "0.000001740083617",
+    "base": "solana_3jeQH8CJShUgvnoUnrUQu5GCMYZFMuqVTSkQDLqMpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795927010,
+    "pool": "FZsPseBWGkQemi36frSk6iyQKS56sqfK8jDdsb9yxAZ2",
+    "n": 1000,
+    "file": "out/candles/FZsPseBWGkQemi36frSk6iyQKS56sqfK8jDdsb9yxAZ2_1795927010.json"
+   }
+  ]
+ },
+ "4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump": {
+  "token": {
+   "address": "4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump",
+   "name": "RECC",
+   "symbol": "RECC",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/tpb710xd16dr3ec9sb8n3etu4odk",
+   "coingecko_coin_id": null,
+   "total_supply": "999999999999999.0",
+   "normalized_total_supply": "999999999.999999",
+   "price_usd": "0.000002912454016",
+   "fdv_usd": "2912.4540156671",
+   "total_reserve_in_usd": "2323.8993980924226277107987839",
+   "volume_usd": {
+    "h24": "27.8990150446"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2025-12-23T19:29:04.000Z",
+    "migrated_destination_pool_address": "6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb"
+   }
+  },
+  "pools": [
+   {
+    "id": "6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb",
+    "name": "RECC / SOL",
+    "dex": "pumpswap",
+    "created": "2025-12-23T19:29:04Z",
+    "liq": "3578.2021",
+    "fdv": "2912.454016",
+    "mc": null,
+    "price": "0.000002912454016",
+    "base": "solana_4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump"
+   },
+   {
+    "id": "HSqoXcRTQQDmmodaAxtZmrzetb1Njyhq9fBXLxQcV5H2",
+    "name": "RECC / SOL",
+    "dex": "meteora",
+    "created": "2025-12-26T16:39:45Z",
+    "liq": "684.8742",
+    "fdv": "421678.194",
+    "mc": null,
+    "price": "0.000421678194",
+    "base": "solana_4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump"
+   },
+   {
+    "id": "W9RwtpdJ8N26GXdNPe48K9pNhbvAzemiE5piHF7Utr6",
+    "name": "RECC / SOL",
+    "dex": "orca",
+    "created": "2025-12-28T20:42:35Z",
+    "liq": "103.8425",
+    "fdv": "328172.7704",
+    "mc": null,
+    "price": "0.0003281727704",
+    "base": "solana_4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump"
+   },
+   {
+    "id": "3LwzkYUHxHALq5Fn4YVu3ByN3K9GoH7JrETMsT2kLZzv",
+    "name": "RECC / USDC",
+    "dex": "meteora-damm-v2",
+    "created": "2025-12-24T04:55:04Z",
+    "liq": "40.1868",
+    "fdv": "98759.2670099999",
+    "mc": null,
+    "price": "0.00009875926701",
+    "base": "solana_4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump"
+   },
+   {
+    "id": "E8y2bifG3QJMdTioaKfqXuBHeF7F3drUdQDYn7LGVmKi",
+    "name": "RECC / SOL",
+    "dex": "pump-fun",
+    "created": "2025-12-23T19:29:04Z",
+    "liq": "0.0",
+    "fdv": "13244.8675",
+    "mc": null,
+    "price": "0.0000132448675",
+    "base": "solana_4L5CCk7qqTHwRPqTLwiw1Brk8eqaZzfU4zaWDumppump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795927031,
+    "pool": "6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb",
+    "n": 245,
+    "file": "out/candles/6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb_1795927031.json"
+   },
+   {
+    "anchor": 1795942644,
+    "pool": "6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb",
+    "n": 266,
+    "file": "out/candles/6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb_1795942644.json"
+   },
+   {
+    "anchor": 1795956275,
+    "pool": "6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb",
+    "n": 275,
+    "file": "out/candles/6SSK1satH5ACXcXybsMQo918Hr61yZon8di8v5EXdkVb_1795956275.json"
+   }
+  ]
+ },
+ "Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab": {
+  "token": {
+   "address": "Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab",
+   "name": "Faucet",
+   "symbol": "FAUCET",
+   "decimals": 6,
+   "image_url": null,
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.000002856091917",
+   "fdv_usd": "2856.0919166756",
+   "total_reserve_in_usd": "1972.84059472690387074485765898",
+   "volume_usd": {
+    "h24": "1951.4384945868"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-29T00:28:26.000Z",
+    "migrated_destination_pool_address": "Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec"
+   }
+  },
+  "pools": [
+   {
+    "id": "Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec",
+    "name": "FAUCET / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-29T00:28:26Z",
+    "liq": "3696.274",
+    "fdv": "2856.091917",
+    "mc": null,
+    "price": "0.000002856091917",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "D7FUngxPs16RXkyHX2ga86quoAYZXXRXthhxSUmGyo3M",
+    "name": "FAUCET / SOL",
+    "dex": "meteora",
+    "created": "2026-11-29T02:53:31Z",
+    "liq": "157.6722",
+    "fdv": "53137.80283",
+    "mc": null,
+    "price": "0.00005313780283",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "3mVtpVF5ySpkp4s1zPTPKHsNsPTbEfvrYfBCYfkrLFMK",
+    "name": "FAUCET / SOL",
+    "dex": "meteora",
+    "created": "2026-11-29T01:28:24Z",
+    "liq": "153.7483",
+    "fdv": "36461.80504",
+    "mc": null,
+    "price": "0.00003646180504",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "2wsg9C5ht4NgFvdnVn4r6MbNzSEX2CvwmJLvNSHN9XE1",
+    "name": "FAUCET / SOL",
+    "dex": "meteora",
+    "created": "2026-11-29T01:20:51Z",
+    "liq": "118.387",
+    "fdv": "38578.95939",
+    "mc": null,
+    "price": "0.00003857895939",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "7SDdtXwfGU1wiS1StyKSt7vxK3DKwxriJhCaPsrbjdJL",
+    "name": "FAUCET / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-11-29T01:01:41Z",
+    "liq": "77.2377",
+    "fdv": "47031.05302",
+    "mc": null,
+    "price": "0.00004703105302",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "DwC1CJhoh1YLrL6KnLRXh5AvWWQZJDzsmZ54qxLuwJPy",
+    "name": "FAUCET / SOL",
+    "dex": "meteora-dbc",
+    "created": "2026-11-29T00:27:37Z",
+    "liq": "0.0",
+    "fdv": "28904.30895",
+    "mc": null,
+    "price": "0.00002890430895",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "HaLvE92nkUPYahYL1NGMxsSuWX75qVxReEPMwA73inds",
+    "name": "FAUCET / USDT",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-29T00:31:08Z",
+    "liq": "0.0000109930759311591",
+    "fdv": "185382.9373",
+    "mc": null,
+    "price": "0.0001853829373",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "ABys4roMcLgckr6s33mQSYqx1nqwx1KtxfGrJg6h38Aa",
+    "name": "FAUCET / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-29T00:29:07Z",
+    "liq": "0.00000204878890919665",
+    "fdv": "182418.5287",
+    "mc": null,
+    "price": "0.0001824185287",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   },
+   {
+    "id": "FjDNdk1WSTC7XWgwqa9kcaGAWGep7tZjssbpZfmagYbA",
+    "name": "FAUCET / USDC",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-29T00:30:22Z",
+    "liq": "0.0000150186495978793",
+    "fdv": "182059.0178",
+    "mc": null,
+    "price": "0.0001820590178",
+    "base": "solana_Fkr3YZRNvFxvyrJAdLotjkhPDrx6Jtptvp8k347y2nab"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795927124,
+    "pool": "Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec",
+    "n": 606,
+    "file": "out/candles/Ew9jjnxgZ77BMyeW48mhiA1qF76EZ6iM3V4sgBDRfbec_1795927124.json"
+   }
+  ]
+ },
+ "FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat": {
+  "token": {
+   "address": "FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat",
+   "name": "Chief Executive Cat",
+   "symbol": "CEO",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/7vk5ton2gt6j0v79qqzsd1jrhoq4",
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.0001210204853",
+   "fdv_usd": "121020.485293503",
+   "total_reserve_in_usd": "28699.62691873298014921514943",
+   "volume_usd": {
+    "h24": "44914.0611788595"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-28T19:32:04.000Z",
+    "migrated_destination_pool_address": "BEkAQKhTwmozKZcswjDmpq7eg1Gk4hm3nfoH6XgPHAPb"
+   }
+  },
+  "pools": [
+   {
+    "id": "BEkAQKhTwmozKZcswjDmpq7eg1Gk4hm3nfoH6XgPHAPb",
+    "name": "CEO / SOL",
+    "dex": "raydium",
+    "created": "2026-11-28T19:32:05Z",
+    "liq": "56872.3204",
+    "fdv": "121020.4853",
+    "mc": null,
+    "price": "0.0001210204853",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "6XQWBZykBCUaP1eDELn22qvVfkkvnXUW7h1B4yXsshp5",
+    "name": "CEO / SOL",
+    "dex": "meteora",
+    "created": "2026-11-29T06:51:49Z",
+    "liq": "1173.9469",
+    "fdv": "184610.7107",
+    "mc": null,
+    "price": "0.0001846107107",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "FJrtn7nriPpjQFmG3JaiXmExGgX1DQnmtH23pC72GMUr",
+    "name": "CEO / SOL",
+    "dex": "meteora",
+    "created": "2026-11-28T21:06:00Z",
+    "liq": "72.4972",
+    "fdv": "172509.9985",
+    "mc": null,
+    "price": "0.0001725099985",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "7TkHQjLwEQS7hd1o34ShdvsDaAxeGt9LppX8KLzGY79J",
+    "name": "CEO / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-11-29T15:24:35Z",
+    "liq": "1.9851",
+    "fdv": "179759.0023",
+    "mc": null,
+    "price": "0.0001797590023",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "YMFqcruqzithwX9nJVLqoStqCcDLcHyLPmMEk3KZtV7",
+    "name": "CEO / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-11-28T23:04:52Z",
+    "liq": "1.6146",
+    "fdv": "496296.1768",
+    "mc": null,
+    "price": "0.0004962961768",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "AWG4dGLvoFiPEgEi6A3XoxsYcEWenMGM9WYMmDB5oqN5",
+    "name": "CEO / USDC",
+    "dex": "manifest",
+    "created": "2026-11-30T00:10:09Z",
+    "liq": null,
+    "fdv": "271229.7068",
+    "mc": null,
+    "price": "0.0002712297068",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "A8BcSTBs8mjdyUWMdpZqNxKAtRsj7ewE3NY8xCTeKYEA",
+    "name": "CEO / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-29T06:56:56Z",
+    "liq": "0.000000758728028648532",
+    "fdv": "469935.4694",
+    "mc": null,
+    "price": "0.0004699354694",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "GXXEQRF6gwrgzMX643sa535ej6PRKeBn2knQvS9FsNz4",
+    "name": "CEO / SOL",
+    "dex": "raydium-launchlab",
+    "created": "2026-11-27T23:10:25Z",
+    "liq": "0.0",
+    "fdv": "103104.0886",
+    "mc": null,
+    "price": "0.0001031040886",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   },
+   {
+    "id": "6UTNJPJCoxg5mKYkFJQ4fgGdeSXCRwJGW5DgHxKAiYSo",
+    "name": "CEO / USDC",
+    "dex": "manifest",
+    "created": "2026-11-29T21:34:59Z",
+    "liq": null,
+    "fdv": "391756.32",
+    "mc": null,
+    "price": "0.00039175632",
+    "base": "solana_FfpFYBVWHHHmAvh67A1xrQxZNGvURSvMzUjyFNPfLoat"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795927139,
+    "pool": "BEkAQKhTwmozKZcswjDmpq7eg1Gk4hm3nfoH6XgPHAPb",
+    "n": 905,
+    "file": "out/candles/BEkAQKhTwmozKZcswjDmpq7eg1Gk4hm3nfoH6XgPHAPb_1795927139.json"
+   },
+   {
+    "anchor": 1795984284,
+    "pool": "BEkAQKhTwmozKZcswjDmpq7eg1Gk4hm3nfoH6XgPHAPb",
+    "n": 1000,
+    "file": "out/candles/BEkAQKhTwmozKZcswjDmpq7eg1Gk4hm3nfoH6XgPHAPb_1795984284.json"
+   }
+  ]
+ },
+ "8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU": {
+  "token": {
+   "address": "8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU",
+   "name": "Fight",
+   "symbol": "FIGHT",
+   "decimals": 9,
+   "image_url": "https://coin-images.coingecko.com/coins/images/70650/large/FIGHT_Token_Icon_200x200.png?1762972217",
+   "coingecko_coin_id": "fight-2",
+   "total_supply": "8944737535701733488.0",
+   "normalized_total_supply": "8944737535.70173",
+   "price_usd": "0.02017766687",
+   "fdv_usd": "180483934.245622",
+   "total_reserve_in_usd": "42231.45735160779389005654455665",
+   "volume_usd": {
+    "h24": "624170.897780664"
+   },
+   "market_cap_usd": "41364217.0859402"
+  },
+  "pools": [
+   {
+    "id": "6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa",
+    "name": "FIGHT / USDC",
+    "dex": "meteora",
+    "created": "2026-01-22T07:30:03Z",
+    "liq": "115181.9996",
+    "fdv": "182333907.929531",
+    "mc": "41788203.3725",
+    "price": "0.02038448945",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "9FnScmaMqQBAc5ENg9CG4tk4su2JrGG5MYUHcq88CC2x",
+    "name": "FIGHT / ISD",
+    "dex": "raydium-clmm",
+    "created": "2026-05-22T21:23:05Z",
+    "liq": "2171.4196",
+    "fdv": "176787442.287418",
+    "mc": "40517036.441",
+    "price": "0.01976440802",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "GueLj9zGt35QNiJW4RWf7WvtJi1rid9hPYpMP25wuR5A",
+    "name": "FIGHT / USDT",
+    "dex": "byreal",
+    "created": "2026-01-21T14:23:07Z",
+    "liq": "7856.8345",
+    "fdv": "182064448.069057",
+    "mc": "41726447.2045",
+    "price": "0.02035436449",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "3y6y3AtWtdMkzxA5hTHo595Zn5xWdXMTUcs1jKSZEovH",
+    "name": "FIGHT / SOL",
+    "dex": "meteora",
+    "created": "2026-12-04T15:41:42Z",
+    "liq": "218.3735",
+    "fdv": "185820291.123031",
+    "mc": "42587230.2325",
+    "price": "0.02077425865",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "Bs9rGALnrs14sNJGvfd9ZCyz9YDLKGFYXZnttUGzdbky",
+    "name": "FIGHT / SINU",
+    "dex": "raydium-clmm",
+    "created": "2026-04-22T03:47:32Z",
+    "liq": "66.403",
+    "fdv": "186088755.255322",
+    "mc": "42648758.1945",
+    "price": "0.02080427229",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "9j2PUAxnJzLbu7sEPfoj8wJBwEq25KVsDaXeoLRrx4FP",
+    "name": "FIGHT / MET",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-30T05:17:36Z",
+    "liq": "56.8329",
+    "fdv": "177210697.965081",
+    "mc": "40614040.309",
+    "price": "0.01981172698",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "5RLHEcnvy9Z6hVVjTpz243gaXRuSU2kLbz2vzcwynaq3",
+    "name": "FIGHT / SOL",
+    "dex": "meteora",
+    "created": "2026-02-17T08:28:18Z",
+    "liq": "21.0235",
+    "fdv": "183883349.981599",
+    "mc": "42143312.306",
+    "price": "0.02055771332",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "ETY4FMpnBbwtX3hanNWukQdB8aTKsx2KfDRwKMmLdtv1",
+    "name": "FIGHT / USDC",
+    "dex": "byreal",
+    "created": "2026-01-21T14:20:00Z",
+    "liq": "2.0221",
+    "fdv": "180894865.406023",
+    "mc": "41458396.359",
+    "price": "0.02022360798",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "3HdNFsi8jr7hbYjYQDpwemrZE9LymPMbbukhpGCNvHZH",
+    "name": "GALA / FIGHT",
+    "dex": "raydium-clmm",
+    "created": "2026-02-27T02:49:46Z",
+    "liq": "14302.1013",
+    "fdv": "32861475.4234473",
+    "mc": "7531358.4495",
+    "price": "0.003588535986",
+    "base": "solana_eEUiUs4JWYZrp72djAGF1A8PhpR6rHphGeGN7GbVLp6"
+   },
+   {
+    "id": "771SqhTJHTwQHE99sm5KdbkNsjeHijU1AfB8g1Z1wL6M",
+    "name": "FIGHT / USDC",
+    "dex": "meteora-damm-v2",
+    "created": "2026-01-22T16:41:12Z",
+    "liq": "4575.4551",
+    "fdv": "243773095.204076",
+    "mc": "52838662.5265",
+    "price": "0.02577495733",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "CuX9DM9M2ovYoVL6bvPFkKz89SM2y4fLJ4y9w5yiS8ch",
+    "name": "FIGHT / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-01-22T11:05:02Z",
+    "liq": "4366.0726",
+    "fdv": "226737042.257746",
+    "mc": "49146592.047",
+    "price": "0.02397394734",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "BdHv1Ecnphtniv8pbpP6emT7uc4V3nnYnxZ3futg5Hyk",
+    "name": "FIGHT / USDC",
+    "dex": "meteora-damm-v2",
+    "created": "2026-01-22T13:28:07Z",
+    "liq": "4334.0225",
+    "fdv": "215478567.891742",
+    "mc": "46704722.4315",
+    "price": "0.02278279143",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "APhEy8VkNYuQcUzaqjB21tRTLP7vV8yes428Q796GHTC",
+    "name": "FIGHT / JUP",
+    "dex": "raydium-clmm",
+    "created": "2026-03-05T00:45:55Z",
+    "liq": "919.8606",
+    "fdv": "27567312.5299488",
+    "mc": "6242732.1805",
+    "price": "0.00304523521",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "EqaVXW28W2DATq9EMdVWwhB9ZrdW1YzzXqd43j55myGm",
+    "name": "GALA / FIGHT",
+    "dex": "raydium-clmm",
+    "created": "2026-02-27T05:54:00Z",
+    "liq": "255.563",
+    "fdv": "35080427.2785497",
+    "mc": "8039909.01175",
+    "price": "0.003416244908",
+    "base": "solana_eEUiUs4JWYZrp72djAGF1A8PhpR6rHphGeGN7GbVLp6"
+   },
+   {
+    "id": "5RZvFoxV7shvMzjUb4rabko4i6cdaH9ADrrs7hr3haHz",
+    "name": "FIGHT / SOL",
+    "dex": "meteora",
+    "created": "2026-01-22T10:46:54Z",
+    "liq": "149.5564",
+    "fdv": "130883109.557052",
+    "mc": "29978290.374",
+    "price": "0.01462355628",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "DKiKojwPeN4Q5AmVAqrPBktUDiHjUHaAp2twXN4dbxeX",
+    "name": "FIGHT / SOL",
+    "dex": "meteora",
+    "created": "2026-01-22T18:17:08Z",
+    "liq": "131.989",
+    "fdv": "159047461.859682",
+    "mc": "36419246.136",
+    "price": "0.01776548592",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "D2nkLyJVtPaafzDFbCXab3JAm1UPSGMT9ALZyjkVytkY",
+    "name": "FIGHT / USDT",
+    "dex": "meteora",
+    "created": "2026-01-22T11:21:26Z",
+    "liq": "197.6746",
+    "fdv": "301057191.311994",
+    "mc": "65227866.37",
+    "price": "0.0318184714",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "ArnVxd3byeYmXDtLrZkUUXmm2EW9T6vnTaBpVw36WSUK",
+    "name": "FIGHT / USDC",
+    "dex": "meteora-damm-v2",
+    "created": "2026-01-22T11:04:01Z",
+    "liq": "170.7569",
+    "fdv": "343182865.656271",
+    "mc": "74354929.055",
+    "price": "0.0362706971",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "CKHXirN2pBbfsmNGo4zC4ydHjw5napRtYmq5NAP9NNca",
+    "name": "FIGHT / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-01-22T11:04:43Z",
+    "liq": "106.3815",
+    "fdv": "168814817.377292",
+    "mc": "36575875.5045",
+    "price": "0.01784189049",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   },
+   {
+    "id": "AVaYMVSfnZa1r6M3jCALLKMgrcmpWcuqT1WibBo7Bn2G",
+    "name": "FIGHT / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-01-22T11:04:19Z",
+    "liq": "42.7655",
+    "fdv": "223823363.144908",
+    "mc": "48494176.0005",
+    "price": "0.02365569561",
+    "base": "solana_8f62NyJGo7He5uWeveTA2JJQf4xzf8aqxkmzxRQ3mxfU"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1795969860,
+    "pool": "6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa",
+    "n": 1000,
+    "file": "out/candles/6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa_1795969860.json"
+   },
+   {
+    "anchor": 1796048260,
+    "pool": "6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa",
+    "n": 1000,
+    "file": "out/candles/6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa_1796048260.json"
+   },
+   {
+    "anchor": 1796222716,
+    "pool": "6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa",
+    "n": 1000,
+    "file": "out/candles/6XAex22fAkvjenHg89jHzrcMKZdCU1nZJjdr25jsUaaa_1796222716.json"
+   }
+  ]
+ },
+ "HYfLm3x9fQB88kVJCTSE1goFYTuTs3PkYkngRbiCdUPm": {
+  "token": {
+   "address": "HYfLm3x9fQB88kVJCTSE1goFYTuTs3PkYkngRbiCdUPm",
+   "name": "Jimmy Rustles",
+   "symbol": "JIMMY",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/q533vf0uzlm8jh8b4eo7g9updzn5",
+   "coingecko_coin_id": null,
+   "total_supply": "999999999999210000.0",
+   "normalized_total_supply": "999999999999.21",
+   "price_usd": null,
+   "fdv_usd": null,
+   "total_reserve_in_usd": "0.1431213795751401973416",
+   "volume_usd": {
+    "h24": "0.0"
+   },
+   "market_cap_usd": null
+  },
+  "pools": [
+   {
+    "id": "7u1zbHecnpYzpnAiYdbg619Lvt4QUdaUNMkH1RHms5ea",
+    "name": "JIMMY / USDC",
+    "dex": "orca",
+    "created": "2026-11-24T17:37:31Z",
+    "liq": "0.0992",
+    "fdv": "722709665.899429",
+    "mc": null,
+    "price": "0.0007227096659",
+    "base": "solana_HYfLm3x9fQB88kVJCTSE1goFYTuTs3PkYkngRbiCdUPm"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796040689,
+    "pool": "7u1zbHecnpYzpnAiYdbg619Lvt4QUdaUNMkH1RHms5ea",
+    "n": 1,
+    "file": "out/candles/7u1zbHecnpYzpnAiYdbg619Lvt4QUdaUNMkH1RHms5ea_1796040689.json"
+   }
+  ]
+ },
+ "74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump": {
+  "token": {
+   "address": "74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump",
+   "name": "swarms",
+   "symbol": "swarms",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/52988/large/swarms.jpg?1734921510",
+   "coingecko_coin_id": "swarms",
+   "total_supply": "999967776975336.0",
+   "normalized_total_supply": "999967776.975336",
+   "price_usd": "0.007200126623",
+   "fdv_usd": "7199894.61284715",
+   "total_reserve_in_usd": "913892.68027380298458201439025272",
+   "volume_usd": {
+    "h24": "377116.79076754"
+   },
+   "market_cap_usd": "7200017.4008161"
+  },
+  "pools": [
+   {
+    "id": "HL4KFTfhZZMm7NGefszQxzJ3M6CaDWE7TesyuRuQYmMJ",
+    "name": "swarms / SOL",
+    "dex": "raydium",
+    "created": "2024-12-20T04:47:36Z",
+    "liq": "1132068.665",
+    "fdv": "7199894.61314224",
+    "mc": "7200017.4011112",
+    "price": "0.007200126623",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "7SQnatwwtvwDih1dVAoDsDsqhGFBo8MRiM5p8WuEN4HN",
+    "name": "swarms / USDC",
+    "dex": "raydium-clmm",
+    "created": "2024-12-27T22:05:18Z",
+    "liq": "1464.0042",
+    "fdv": "7316413.07044413",
+    "mc": "7316537.8455345",
+    "price": "0.007316648835",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "DZan8UiArbnArUS3uWZU2dJUomRRvbkufJtr12rJhwft",
+    "name": "swarms / SOL",
+    "dex": "orca",
+    "created": "2024-12-21T05:55:25Z",
+    "liq": "3275.1925",
+    "fdv": "7151163.19146665",
+    "mc": "7151285.1483634",
+    "price": "0.007151393631",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "Hqz8No8TSxrErGCTaC9KCZWbfyHxzAFiZpFwh5VGiLwn",
+    "name": "swarms / DRIFT",
+    "dex": "orca",
+    "created": "2026-06-06T12:57:57Z",
+    "liq": "13758.5233",
+    "fdv": "7271235.35425371",
+    "mc": "7271359.35887724",
+    "price": "0.007271469663",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "CeqPajPvKhipdP3H6vbqoGRiStFEcbbY9JCBNbWB9h8D",
+    "name": "swarms / SOL",
+    "dex": "meteora",
+    "created": "2024-12-20T06:26:15Z",
+    "liq": "414.8152",
+    "fdv": "7280688.31064104",
+    "mc": "7280812.47647656",
+    "price": "0.007280922924",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "ENE5MsxSPqoKVg2TH2QabAKRBRwdsAq2cMiqydsnSN4s",
+    "name": "swarms / SOL",
+    "dex": "raydium-clmm",
+    "created": "2024-12-20T22:13:26Z",
+    "liq": "483.6381",
+    "fdv": "7207992.93818131",
+    "mc": "7208115.86426019",
+    "price": "0.007208225209",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "H4L8YQdB8pYPZ9tgkPYC8cbqzJP4gLvpcqyhXfEqRjW7",
+    "name": "swarms / BUZZ",
+    "dex": "raydium-clmm",
+    "created": "2025-09-06T05:52:03Z",
+    "liq": "318.5704",
+    "fdv": "7232847.85125502",
+    "mc": "7232971.20121292",
+    "price": "0.007233080923",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "4bGjpS8YfnCRf4Q1Pv8co9VPfXHF1Eccwqs8mMPFp6qP",
+    "name": "Pawel / swarms",
+    "dex": "meteora",
+    "created": "2024-12-30T19:51:42Z",
+    "liq": "107.0166",
+    "fdv": "7236567.96574992",
+    "mc": "7236691.37915115",
+    "price": "0.00001457452713",
+    "base": "solana_9xbgwwXdzJYv8sLmVCFsRSNKwzCCNQWiEhWVGNhWCNGE"
+   },
+   {
+    "id": "31dBZEQuukZRZFjwjt4kRQ9tnymZ3sMCPYNYUD3mZUT4",
+    "name": "swarms / USDC",
+    "dex": "meteora",
+    "created": "2025-11-06T02:14:54Z",
+    "liq": "84.0756",
+    "fdv": "7434126.05825339",
+    "mc": "7434252.84083685",
+    "price": "0.007434365616",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "4f1ERBDvaDNQoYiQshFNR1ZWdgRKX4R6Jv1R2RxRrt3j",
+    "name": "swarms / SOL",
+    "dex": "meteora",
+    "created": "2025-01-06T12:00:30Z",
+    "liq": "23.1836",
+    "fdv": "7235077.74939864",
+    "mc": "7235201.13738553",
+    "price": "0.007235310893",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "ExV82WZsy9ys5qnwK8uSxtQ5DStsXriWXTpX7cXW3Jys",
+    "name": "swarms / UP",
+    "dex": "raydium",
+    "created": "2025-01-10T23:55:27Z",
+    "liq": "20.5461",
+    "fdv": "7266901.34991293",
+    "mc": "7267025.28062377",
+    "price": "0.007267135519",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "2Qg4TgrYhi2mUJ72EzZ4gWvXuM8ttXcVpyqK52cxsu12",
+    "name": "CSR / swarms",
+    "dex": "meteora-damm-v2",
+    "created": "2026-07-10T00:57:06Z",
+    "liq": "20.2761",
+    "fdv": "7285830.78591525",
+    "mc": "7285955.03945123",
+    "price": "0.00003448759095",
+    "base": "solana_9xzmB67zWX8PJiGpQFbWuNBXTqyPpu2qV3mxQfhqUREV"
+   },
+   {
+    "id": "3U6jfV9j1PjFjPHSHYewMdV1682KBiYeCoVK5eLiTArH",
+    "name": "swarms / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-30T08:13:04Z",
+    "liq": "0.3925",
+    "fdv": "6891381.08170172",
+    "mc": "6891498.60823951",
+    "price": "0.00689160315",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "6eRuwMTjnzpbavsPAJL9Djd3NUz9GwzWsYAyVPKN8hSA",
+    "name": "swarms / SOL",
+    "dex": "pumpswap",
+    "created": "2025-04-14T17:10:15Z",
+    "liq": "0.1928",
+    "fdv": "7423579.63110213",
+    "mc": "7423706.2338254",
+    "price": "0.007423818849",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "fXwPBiBJxoL4Y6CKFidHoiRy7ESDv7JrubW4ATRJffg",
+    "name": "swarms / USDC",
+    "dex": "meteora",
+    "created": "2024-12-28T03:51:32Z",
+    "liq": "118745.2482",
+    "fdv": "24459993.4866354",
+    "mc": "24459999.3998781",
+    "price": "0.02446037045",
+    "base": "solana_74SBV4zDXxTRgv1pEMoECskKBkZHc2yGPnc7GYVepump"
+   },
+   {
+    "id": "2GhadgBf4dGxYEAmAvpd5ng3Po7dhbz7EeJRDmmp3EUy",
+    "name": "GRIFFAIN / swarms",
+    "dex": "meteora",
+    "created": "2025-08-15T16:04:40Z",
+    "liq": "97384.2401",
+    "fdv": "20014605.0781046",
+    "mc": "20014946.4098656",
+    "price": "0.03861236136",
+    "base": "solana_KENJSUYLASHUMfHyy5o4Hp2FdNqZg1AsUPhfH2kYvEP"
+   },
+   {
+    "id": "9vaJAiGh3a2Ne812b36BDYC7VNBTgzKP5oeDXd6GKRCc",
+    "name": "GRIFFAIN / swarms",
+    "dex": "meteora",
+    "created": "2025-08-14T16:06:59Z",
+    "liq": "104028.2356",
+    "fdv": "19617080.5379605",
+    "mc": "19617415.0902846",
+    "price": "0.03746533473",
+    "base": "solana_KENJSUYLASHUMfHyy5o4Hp2FdNqZg1AsUPhfH2kYvEP"
+   },
+   {
+    "id": "A2oqgFvKwjGm4KX8626Dzvsj11sij8iKkbr2UwuoxrQc",
+    "name": "GRIFFAIN / swarms",
+    "dex": "meteora",
+    "created": "2025-08-18T16:06:00Z",
+    "liq": "106557.544",
+    "fdv": "18846317.9050641",
+    "mc": "18846639.3126988",
+    "price": "0.03587086585",
+    "base": "solana_KENJSUYLASHUMfHyy5o4Hp2FdNqZg1AsUPhfH2kYvEP"
+   },
+   {
+    "id": "7Gbpga3p599e2GbeqQpx5rbV2p3ZTfek5x1ufGbCPoVp",
+    "name": "HOLO / swarms",
+    "dex": "meteora",
+    "created": "2025-01-12T18:12:00Z",
+    "liq": "74207.531",
+    "fdv": "246130725.267998",
+    "mc": "246134922.814417",
+    "price": "0.03109579903",
+    "base": "solana_B8hCuoikV9gLeuwmTyhNdLbPnb5k3P77Q7WTtEM7pump"
+   },
+   {
+    "id": "BvCcuFkXRenUJvoZ59VYynv9RYD172a4U9yT7YYYp7Ws",
+    "name": "mcs / swarms",
+    "dex": "meteora",
+    "created": "2024-12-30T10:27:39Z",
+    "liq": "56804.167",
+    "fdv": "55747570.6567699",
+    "mc": "55748521.3833212",
+    "price": "0.005158894737",
+    "base": "solana_ALHFgnXSenUv17GMdf3dL9gtFW2KKQTz9avpM2Wypump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796043785,
+    "pool": "HL4KFTfhZZMm7NGefszQxzJ3M6CaDWE7TesyuRuQYmMJ",
+    "n": 1000,
+    "file": "out/candles/HL4KFTfhZZMm7NGefszQxzJ3M6CaDWE7TesyuRuQYmMJ_1796043785.json"
+   }
+  ]
+ },
+ "GsfSuUXfoYPQ25gJsBQyfBxG6WyW6tvYtshM3kTLpump": {
+  "token": {
+   "address": "GsfSuUXfoYPQ25gJsBQyfBxG6WyW6tvYtshM3kTLpump",
+   "name": "swams",
+   "symbol": "swamc",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/8qh5cjjacgr2xmled4q0sbtuswcg",
+   "coingecko_coin_id": null,
+   "total_supply": "1000000000000000.0",
+   "normalized_total_supply": "1000000000.0",
+   "price_usd": "0.000002385740577",
+   "fdv_usd": "2385.740577",
+   "total_reserve_in_usd": "1888.04522580599733776128650496",
+   "volume_usd": {
+    "h24": "0.0"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 0.22,
+    "completed": false,
+    "completed_at": null,
+    "migrated_destination_pool_address": null
+   }
+  },
+  "pools": [
+   {
+    "id": "FAdSEHrWzkr1wNGev7rJnYiomf94fPdCkc54Rrziqvqi",
+    "name": "swamc / SOL",
+    "dex": "pump-fun",
+    "created": "2026-11-30T08:24:36Z",
+    "liq": "1741.5656",
+    "fdv": "2385.740577",
+    "mc": null,
+    "price": "0.000002385740577",
+    "base": "solana_GsfSuUXfoYPQ25gJsBQyfBxG6WyW6tvYtshM3kTLpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796044164,
+    "pool": "FAdSEHrWzkr1wNGev7rJnYiomf94fPdCkc54Rrziqvqi",
+    "n": 9,
+    "file": "out/candles/FAdSEHrWzkr1wNGev7rJnYiomf94fPdCkc54Rrziqvqi_1796044164.json"
+   }
+  ]
+ },
+ "MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump": {
+  "token": {
+   "address": "MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump",
+   "name": "Bully",
+   "symbol": "Bully",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/al39nfx5tqs5r4i29pzz94g8twas",
+   "coingecko_coin_id": null,
+   "total_supply": "953833523614806.0",
+   "normalized_total_supply": "953833523.614806",
+   "price_usd": "0.000003001856629",
+   "fdv_usd": "2863.2714856982",
+   "total_reserve_in_usd": "3035.07386023085346767532032584",
+   "volume_usd": {
+    "h24": "237.2324031794"
+   },
+   "market_cap_usd": "2863.3610698901",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-29T13:54:10.000Z",
+    "migrated_destination_pool_address": "2RDD2diB2Wnat4w95etrtRrytTGMueRfd1kFAW78YQuw"
+   }
+  },
+  "pools": [
+   {
+    "id": "2RDD2diB2Wnat4w95etrtRrytTGMueRfd1kFAW78YQuw",
+    "name": "Bully / SOL",
+    "dex": "pumpswap",
+    "created": "2026-11-29T13:54:10Z",
+    "liq": "3052.7947",
+    "fdv": "2863.2714858255",
+    "mc": "2863.3610700174",
+    "price": "0.000003001856629",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "gAxHjLgMmgVkNewnERXUqDVZPMcusvxH1QA67uCKQpx",
+    "name": "testbull / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T13:36:26Z",
+    "liq": "1843.1421",
+    "fdv": "92253.9878667997",
+    "mc": "92256.8742500817",
+    "price": "0.000008687690343",
+    "base": "solana_GZ8DDJL9ZFcgne5P8sMvWVKytX47CJe6iQhEDC1Vpump"
+   },
+   {
+    "id": "5kxKnHgCXBWYG37LrMyvVqE6aYJz4sA3UVvApv9MpsTZ",
+    "name": "ORENJI / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-30T07:06:29Z",
+    "liq": "1193.5458",
+    "fdv": "207487.215911374",
+    "mc": "207493.707637587",
+    "price": "0.000001496256708",
+    "base": "solana_7eopuBzk3JeMBrFdhNpdPSv1WFqrhbvnPtjxzYSLpump"
+   },
+   {
+    "id": "J1VGxDT9yoFrssDNDZ6fiRGbR8m8XPgWo28z2vscjRhW",
+    "name": "Bully / USDC",
+    "dex": "raydium-clmm",
+    "created": "2026-11-30T09:56:21Z",
+    "liq": "920.2379",
+    "fdv": "315824.35652428",
+    "mc": "315831.880850934",
+    "price": "0.0003311080936",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "3p24NU2CHAsr8qkJHMYvYwD1ZZXU4WMK4bpN5p9CvbYv",
+    "name": "PARTY / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-30T21:22:28Z",
+    "liq": "816.5675",
+    "fdv": "23785.3736199364",
+    "mc": "23786.1178013681",
+    "price": "0.000001015150798",
+    "base": "solana_D4FJhpCKQZo69bd1jhbfJJL1wvtSePbXV8cD9YSwpump"
+   },
+   {
+    "id": "BAzXqSMGect9Sy3DP4KQj2pbb6H3z14pd6h2g5sM6UuD",
+    "name": "Bully / SOL",
+    "dex": "raydium-clmm",
+    "created": "2026-11-30T04:28:13Z",
+    "liq": "662.7138",
+    "fdv": "187656.873169661",
+    "mc": "187658.465564272",
+    "price": "0.0001967351637",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "ruVyuBQoWCVeiS7RSLJFDAhrp1qQc3EpEnE985CbpX2",
+    "name": "Bully / USDC",
+    "dex": "raydium-clmm",
+    "created": "2026-11-30T08:59:47Z",
+    "liq": "392.1889",
+    "fdv": "304231.010543293",
+    "mc": "304233.592147758",
+    "price": "0.0003189488168",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "8CF8Gp7M6L6cicNaWjhqLRX6np2rpK8B677DEJfTCyC1",
+    "name": "BigBro / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T13:47:17Z",
+    "liq": "256.8382",
+    "fdv": "6556.8561804351",
+    "mc": "6557.0613271231",
+    "price": "0.000000347813792",
+    "base": "solana_FZoykGv3ahDom1EJX7MRAeEFTdnN9n5RsboitKrApump"
+   },
+   {
+    "id": "DvcPUg8uvcEwraJw8DxQ7Nx1743dQ3SNWcKDLoZYxYEM",
+    "name": "Bully / USDC",
+    "dex": "raydium-clmm",
+    "created": "2026-11-30T08:50:05Z",
+    "liq": "216.1717",
+    "fdv": "333918.4845786",
+    "mc": "333926.439987047",
+    "price": "0.0003500778536",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "AuWRQGMfAcSYeJax8q4zg2bhU1eJzPKwEzwPmeP3rwrx",
+    "name": "BULLYMAS / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T15:28:16Z",
+    "liq": "139.8339",
+    "fdv": "25108.0894011333",
+    "mc": "25108.8749668434",
+    "price": "0.0000001703031328",
+    "base": "solana_9mbq97TCFofkXDonf9vDkjrskpgoRhwrDTvMvnXupump"
+   },
+   {
+    "id": "6ZGsqS4cLcWaZ77eNHhSGEHCFM9zPFYWCHbSmrsB9ic9",
+    "name": "OGwhale / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T15:27:24Z",
+    "liq": "138.4139",
+    "fdv": "24317.8698033247",
+    "mc": "24318.6306451536",
+    "price": "0.0000001684093453",
+    "base": "solana_8VTa2YWAg8vFvdB7YdjNA1EsagNaUTXU342ymwPVpump"
+   },
+   {
+    "id": "batCMRuNE5JJ8FubE3aNgrLzV4k85NuySoPo5kSEHNu",
+    "name": "BabyBully / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T14:54:36Z",
+    "liq": "126.4904",
+    "fdv": "18310.1540858511",
+    "mc": "18310.7269621448",
+    "price": "0.0000001611317435",
+    "base": "solana_8RPNdJnGFwYWH1hHpRu7r4LCsDi6Rc9uo9LQs6K4pump"
+   },
+   {
+    "id": "EW4tCaRv9HFcSj8TRd9udNyskYf6NjUbekYuZQuTFEDt",
+    "name": "BabyBully / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T15:25:18Z",
+    "liq": "122.9618",
+    "fdv": "24664.2110766151",
+    "mc": "24664.9827545465",
+    "price": "0.0000001687040843",
+    "base": "solana_9yCt6RFC11nQQodH6gMsDdHpWEd9N1eLzN77Fykppump"
+   },
+   {
+    "id": "7fKPkcqM1JciDPh1SRYRqSuW8Bj9vxvao7iVgpLoayZk",
+    "name": "ORBUL / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T14:57:58Z",
+    "liq": "119.7411",
+    "fdv": "18310.1540858511",
+    "mc": "18310.7269621448",
+    "price": "0.0000001525366549",
+    "base": "solana_vCM66g3DY5FbTbMxFWJKT4uBx1ipzwEBtZJC6EVpump"
+   },
+   {
+    "id": "E5tnatcFTEVtTfJexDZ9vrmo5wfhARDvHvTuQTEffhGw",
+    "name": "BABY / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-30T13:12:27Z",
+    "liq": "121.4057",
+    "fdv": "24712.4875385908",
+    "mc": "24713.260726965",
+    "price": "0.0000001491730812",
+    "base": "solana_EyotyX5TUv2LXyz5gxza6FYufUDMSAQfLe1EY4U1pump"
+   },
+   {
+    "id": "ALBpTr4DMDaH9rrGQXN3995ApgSiAA1wYiGnojp714TD",
+    "name": "MEOWLY / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-29T15:30:31Z",
+    "liq": "46.6047",
+    "fdv": "8477.6202890702",
+    "mc": "8477.885531387",
+    "price": "0.00000006102163767",
+    "base": "solana_62bnMQYGNkZ64exAywdB9VVGkj4L2HGPKuYCw1QZpump"
+   },
+   {
+    "id": "6x8f8X9yVjyk3Z1x84UCUtbVh7tGBFBosbkdW7WnREpT",
+    "name": "Bully / SOL",
+    "dex": "meteora",
+    "created": "2026-11-29T15:24:43Z",
+    "liq": "42.3274",
+    "fdv": "34897.6894320129",
+    "mc": "34898.5208486194",
+    "price": "0.00003658649873",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "5fy6XpkmLWLYgtzoewFjPXC1cN4yzMXZeh9pJN8KAt7Y",
+    "name": "Bully / BOCCA",
+    "dex": "raydium-clmm",
+    "created": "2026-11-29T18:58:09Z",
+    "liq": "26.5066",
+    "fdv": "80925.629527168",
+    "mc": "80927.557531955",
+    "price": "0.00008484187607",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   },
+   {
+    "id": "8QQSDPVD7eCbbAeqdga4v47EAjVPXBURcrkX1JDc9TAc",
+    "name": "Cyberbull / Bully",
+    "dex": "pump-fun",
+    "created": "2026-11-30T15:52:17Z",
+    "liq": "12.3178",
+    "fdv": "2954.8909781491",
+    "mc": "2954.9834288726",
+    "price": "0.00000006891629267",
+    "base": "solana_Aj4tAGp7F3xyN3iZhNeCXH7KRkXACFTY2J9LMDBapump"
+   },
+   {
+    "id": "3BhW9yJZFQDMmNundGJMxjY4zcLns7cQuahe1Ejwqxsn",
+    "name": "Bully / SOL",
+    "dex": "orca",
+    "created": "2026-11-30T00:33:43Z",
+    "liq": "1.1588",
+    "fdv": "303578.291927894",
+    "mc": "303585.524499373",
+    "price": "0.0003182694033",
+    "base": "solana_MkjKUZCmynUhoULY9GfHedvv55UCVV4hb26Pskqpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796044522,
+    "pool": "2RDD2diB2Wnat4w95etrtRrytTGMueRfd1kFAW78YQuw",
+    "n": 1000,
+    "file": "out/candles/2RDD2diB2Wnat4w95etrtRrytTGMueRfd1kFAW78YQuw_1796044522.json"
+   },
+   {
+    "anchor": 1796241741,
+    "pool": "2RDD2diB2Wnat4w95etrtRrytTGMueRfd1kFAW78YQuw",
+    "n": 1000,
+    "file": "out/candles/2RDD2diB2Wnat4w95etrtRrytTGMueRfd1kFAW78YQuw_1796241741.json"
+   }
+  ]
+ },
+ "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT": {
+  "token": {
+   "address": "AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT",
+   "name": "Steady",
+   "symbol": "STEADY",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/102180477/large/ys3284e4207hnz69zd7n7ii88dac.?1795934876",
+   "coingecko_coin_id": "steady",
+   "total_supply": "920762468589067.0",
+   "normalized_total_supply": "920762468.589067",
+   "price_usd": "0.00007992339598",
+   "fdv_usd": "73590.4633838266",
+   "total_reserve_in_usd": "20270.9859610624432437984174208",
+   "volume_usd": {
+    "h24": "34147.2797195559"
+   },
+   "market_cap_usd": "73590.4633838266",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-11-28T00:04:39.000Z",
+    "migrated_destination_pool_address": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA"
+   }
+  },
+  "pools": [
+   {
+    "id": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "name": "STEADY / SOL",
+    "dex": "raydium",
+    "created": "2026-11-28T00:04:40Z",
+    "liq": "39251.7342",
+    "fdv": "73590.4633805663",
+    "mc": "73590.4633805663",
+    "price": "0.00007992339598",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "GYaCW9DLbeTZf8qxGzcVmE3avZCQeWSA5XUaChBjpa7x",
+    "name": "STEADY / SOL",
+    "dex": "orca",
+    "created": "2026-12-03T14:45:26Z",
+    "liq": "281.1423",
+    "fdv": "76049.2376716054",
+    "mc": "76049.2376716054",
+    "price": "0.00008259376361",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "DeQnW85u5Vm9F7YNa1V5FUzvvrTkhX77iqBdxVMBRc43",
+    "name": "STEADY / SOL",
+    "dex": "raydium-clmm",
+    "created": "2026-11-29T10:06:13Z",
+    "liq": "148.3089",
+    "fdv": "74100.8991133859",
+    "mc": "74100.8991133859",
+    "price": "0.00008047775799",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "8Ywv8wEBxmwGxbkyUPFPd4T5BQZ9Dzbxx2XDngxzDNG2",
+    "name": "STEADY / SOL",
+    "dex": "orca",
+    "created": "2026-11-28T01:03:58Z",
+    "liq": "135.5981",
+    "fdv": "66193.9312813138",
+    "mc": "66193.9312813138",
+    "price": "0.00007189034473",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "BrresfqY6E4YDLkcAZpMyKFjd9Xp2p2UPQ1rihAghLqv",
+    "name": "AU / STEADY",
+    "dex": "orca",
+    "created": "2026-11-29T13:47:28Z",
+    "liq": "49.5194",
+    "fdv": "75116.945776783",
+    "mc": "75116.945776783",
+    "price": "0.000002957318291",
+    "base": "solana_M4GsCVqGF7F7smRNoLmMczdm36YBrzh2pBUYoe1pump"
+   },
+   {
+    "id": "ASqmPnuWJTzvBnxNki2oyKtqijVPWtkzXjE8smUKBG5k",
+    "name": "PTEST / STEADY",
+    "dex": "raydium",
+    "created": "2026-12-01T13:35:21Z",
+    "liq": "25.0263",
+    "fdv": "64733.144995466",
+    "mc": "64733.144995466",
+    "price": "0.00000003406857058",
+    "base": "solana_EZtEgpHspkbSdr5pEPWFB96wz53pvVy4hYXvQN98ES8V"
+   },
+   {
+    "id": "Frt3YS5mWE83vfZnvhj9mEZVFPfx7vKGxGcNQNkUk3i9",
+    "name": "STEADY / SOL",
+    "dex": "manifest",
+    "created": "2026-12-03T12:16:12Z",
+    "liq": null,
+    "fdv": "74857.3936351306",
+    "mc": "74857.3936351306",
+    "price": "0.00008129935373",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "D1EQtQpC4VpzFKR5yxjjkntnUKQ9rvMWEWHzf1DeyEXo",
+    "name": "FORK / STEADY",
+    "dex": "pumpswap",
+    "created": "2026-11-29T06:39:27Z",
+    "liq": "20.4179",
+    "fdv": "75058.5902784958",
+    "mc": "75058.5902784958",
+    "price": "0.000004922431777",
+    "base": "solana_66LPmREAYBqPeyidL7LMW7RaJjKbfADbuUMsqatkpump"
+   },
+   {
+    "id": "3BLuKq6ggf7pstmUSY1Pgb9sc9syKmMiFrjjpWzyyepo",
+    "name": "STEADY / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-12-02T08:00:19Z",
+    "liq": "12.1547",
+    "fdv": "75897.8131918295",
+    "mc": "75897.8131918295",
+    "price": "0.00008242930808",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "9DUbyD78AFfjHd2eWWgHVDMNDWShsg1agP7MzZaqLpXF",
+    "name": "STEADY / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-28T21:10:45Z",
+    "liq": "6.2991",
+    "fdv": "76046.5148388715",
+    "mc": "76046.5148388715",
+    "price": "0.00008259080646",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "D8Va2QLQEYZQWwVLjzWnzCVhGHFQLmJxYA2Q2STt4M9G",
+    "name": "Pumpswap / STEADY",
+    "dex": "pumpswap",
+    "created": "2026-11-29T11:21:26Z",
+    "liq": "4.3932",
+    "fdv": "75062.3625841783",
+    "mc": "75062.3625841783",
+    "price": "0.00007572349345",
+    "base": "solana_GMk6j2defJhS7F194toqmJNFNhAkbDXhYJo5oR3Rpump"
+   },
+   {
+    "id": "46aSLsEqwryxPRS5ENfQJzUz9SjQTDnAcHAvjhhwz98L",
+    "name": "PMUP / STEADY",
+    "dex": "pumpswap",
+    "created": "2026-12-04T03:35:36Z",
+    "liq": "4.4381",
+    "fdv": "74735.8808554634",
+    "mc": "74735.8808554634",
+    "price": "0.000004131310179",
+    "base": "solana_35fWL6pdJqpconRZPrawUAQegw1QF3p2tgN7mzhTpump"
+   },
+   {
+    "id": "7nJJ3ZkPJzMyWMwqYwx1eb7GuUwAqh5EKcEfVBQNut1M",
+    "name": "STEADYCAT / STEADY",
+    "dex": "pumpswap",
+    "created": "2026-11-29T21:30:02Z",
+    "liq": "2.4535",
+    "fdv": "79666.4348775001",
+    "mc": "79666.4348775001",
+    "price": "0.00000627567399",
+    "base": "solana_4CnsDaMUfK1YpWKSbmNEa6dmRzVBQhiuVq8tiJZHQc5n"
+   },
+   {
+    "id": "9RjqHps4baEjLD571ZAG2m6ADdkHL3dgfvRM2hjchhDr",
+    "name": "POU / STEADY",
+    "dex": "pumpswap",
+    "created": "2026-11-29T07:06:43Z",
+    "liq": "1.7213",
+    "fdv": "79060.3770646493",
+    "mc": "79060.3770646493",
+    "price": "0.00001752897149",
+    "base": "solana_F9Jt81i9smJWJf7kvwGZizW452boKAgw9RUJ3G9aXGCG"
+   },
+   {
+    "id": "4GiuXtvd7Tn1t5B5u9wVdbyVWQ4SxB3Rtu4fcbh2VdRA",
+    "name": "STEADY / SOL",
+    "dex": "meteora-damm-v2",
+    "created": "2026-11-28T01:15:20Z",
+    "liq": "0.4175",
+    "fdv": "71645.365666838",
+    "mc": "71645.365666838",
+    "price": "0.0000778109101",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "GAzgLDqUQz3YKjSamLvQwuQ8MEpGeKv1UBTkyHwnWKW9",
+    "name": "SIS / STEADY",
+    "dex": "pumpswap",
+    "created": "2026-11-29T11:35:54Z",
+    "liq": "0.0193",
+    "fdv": "61626.7234237508",
+    "mc": "61626.7234237508",
+    "price": "0.000001392083131",
+    "base": "solana_ZeWQZaZgYu6J89QgDisoyUvkPYKbsSSTYkbGWxcpump"
+   },
+   {
+    "id": "7Zv4N96bKfhe1bbVBVbyHjcV4KKfbSDyFP1k9domzQG",
+    "name": "DSHDG / STEADY",
+    "dex": "raydium",
+    "created": "2026-11-30T15:41:39Z",
+    "liq": "152.0064",
+    "fdv": "463893.271323904",
+    "mc": "463893.271323904",
+    "price": "0.0000006397945698",
+    "base": "solana_Ecv2JxC3J87KatFT7HybLhLeQu9aW7FZ5pksD2heVMtZ"
+   },
+   {
+    "id": "6bK6j6HwD5de9AFLymHcj8jFvurfrMuaHnxhPBJ6DfFU",
+    "name": "STEADY / SOL",
+    "dex": "meteora",
+    "created": "2026-11-28T00:30:54Z",
+    "liq": "107.7952",
+    "fdv": "75243.5951051555",
+    "mc": "75243.5951051555",
+    "price": "0.00008171879032",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "3G9PakCke2bnL1RNbStJhsyh1oFRHDTUwRuqRdACCkEK",
+    "name": "STEADY / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-11-28T00:18:19Z",
+    "liq": "106.7806",
+    "fdv": "551067.581535884",
+    "mc": "551252.238133324",
+    "price": "0.0005977709246",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   },
+   {
+    "id": "4GPEpoLx5NFwcBmUFei7jEbazodrHuN1SDthc4DVTNhb",
+    "name": "STEADY / SOL",
+    "dex": "meteora",
+    "created": "2026-11-28T00:13:29Z",
+    "liq": "84.4785",
+    "fdv": "376730.419078561",
+    "mc": "376730.419078561",
+    "price": "0.0004091501937",
+    "base": "solana_AvvXpCVph4PtJ5urfhetPkdZYh8o4uW7CawUA2MK8hFT"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796044565,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796044565.json"
+   },
+   {
+    "anchor": 1796097975,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796097975.json"
+   },
+   {
+    "anchor": 1796163102,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796163102.json"
+   },
+   {
+    "anchor": 1796176033,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796176033.json"
+   },
+   {
+    "anchor": 1796214340,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796214340.json"
+   },
+   {
+    "anchor": 1796231853,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796231853.json"
+   },
+   {
+    "anchor": 1796243589,
+    "pool": "FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA",
+    "n": 1000,
+    "file": "out/candles/FA2wage4WKTwYgtPmkaxsegNYze7Anje4bYzZLHyMTkA_1796243589.json"
+   }
+  ]
+ },
+ "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM": {
+  "token": {
+   "address": "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
+   "name": "Claudia",
+   "symbol": "CLAUDIA",
+   "decimals": 6,
+   "image_url": "https://coin-images.coingecko.com/coins/images/102179377/large/claudia.png?1795766808",
+   "coingecko_coin_id": "claudia-2",
+   "total_supply": "946211773917067.0",
+   "normalized_total_supply": "946211773.917067",
+   "price_usd": "0.009699571336",
+   "fdv_usd": "9177848.60008758",
+   "total_reserve_in_usd": "357008.067879902469293085389401",
+   "volume_usd": {
+    "h24": "1483705.86479396"
+   },
+   "market_cap_usd": "9177848.60008759",
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-10-07T01:44:30.000Z",
+    "migrated_destination_pool_address": "Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr"
+   }
+  },
+  "pools": [
+   {
+    "id": "Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr",
+    "name": "CLAUDIA / SOL",
+    "dex": "pumpswap",
+    "created": "2026-10-07T01:44:30Z",
+    "liq": "462520.1783",
+    "fdv": "9233270.01106406",
+    "mc": "9233270.01106407",
+    "price": "0.009758143225",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "4XtavTkbwQpoTiQWswbyvBF3z4Cj5CjjfGGiDMZFk116",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-10-15T22:33:50Z",
+    "liq": "293535.4287",
+    "fdv": "9119992.98737884",
+    "mc": "9119992.98737884",
+    "price": "0.009638426871",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "GvR6ZGhxFrh2MDdzX2wLtEhCwaFKZPCRE1e2Hn4gFhtr",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-12-01T18:17:27Z",
+    "liq": "54919.7107",
+    "fdv": "9187844.90923753",
+    "mc": "9187844.90923754",
+    "price": "0.009710135894",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "DfHEafDf9vk6tJzo7UEUQK6hMWnikzFvvW55WsxDyJuU",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-10-07T03:39:45Z",
+    "liq": "35717.2768",
+    "fdv": "9145045.04737622",
+    "mc": "9145045.04737623",
+    "price": "0.009664903037",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "ATe287quS14THv5SjdCbXvBhNaPHepoytjdhHCJJ8Syd",
+    "name": "CLAUDIA / USDC",
+    "dex": "meteora",
+    "created": "2026-10-10T04:26:19Z",
+    "liq": "20470.6217",
+    "fdv": "9155031.59352897",
+    "mc": "9155031.59352897",
+    "price": "0.009675457277",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "6Tn2WF3rKy1QGDjuNikvhFNTCJMGa9NnruT56XWDh5v3",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-12-01T18:34:24Z",
+    "liq": "3722.0061",
+    "fdv": "9173801.8566964",
+    "mc": "9173801.8566964",
+    "price": "0.009695294552",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "F9Znq87oHdQ8CS2R7fvqsKrXqgRZjx6qyg6cqPrLNwpq",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-12-01T19:59:41Z",
+    "liq": "1063.8066",
+    "fdv": "9175302.81634776",
+    "mc": "9175302.81634777",
+    "price": "0.009696880835",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "62PhjxDxRhoTTQFdz7mbLsd655FFdR7yvu3qJXhjZxKP",
+    "name": "CLAUDIA / MM",
+    "dex": "meteora",
+    "created": "2026-11-19T12:40:45Z",
+    "liq": "832.4246",
+    "fdv": "9154620.88084638",
+    "mc": "9154620.88084639",
+    "price": "0.009675023217",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "BJwn2UaM7Nz1LC69fMt3NnbvLPjeF5NkV5YqYiAtV3mU",
+    "name": "Elonia / CLAUDIA",
+    "dex": "pumpswap",
+    "created": "2026-12-01T19:05:27Z",
+    "liq": "2204.9658",
+    "fdv": "9210645.38360076",
+    "mc": "9210645.38360077",
+    "price": "0.000002769166695",
+    "base": "solana_HoxmeU3ZNRhkjoVBg9D2BSxKtRwu89KT55WRorp1pump"
+   },
+   {
+    "id": "7jpAnVAatsVD2kUNJJxHQDTyacbsrpeAcNHeyyKarqmP",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-12-04T14:33:00Z",
+    "liq": "1265.1342",
+    "fdv": "9136917.64461079",
+    "mc": "9136917.64461102",
+    "price": "0.009656313625",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "Cn3A8CjrTqbAZ9drYkE2KBkCdnorSNdCg4rrmjtWqF4j",
+    "name": "CLAUDIA / SOL",
+    "dex": "raydium-clmm",
+    "created": "2026-11-23T00:36:00Z",
+    "liq": "20187.1104",
+    "fdv": "8390904.74845872",
+    "mc": "8390904.74845892",
+    "price": "0.008867892981",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "9wHqJ9dEveWtpqsP61PfD3oQJGh2LCDaioPLJy4NTHxR",
+    "name": "PILL / CLAUDIA",
+    "dex": "pump-fun",
+    "created": "2026-11-18T10:34:03Z",
+    "liq": "2470.0132",
+    "fdv": "10574169.2934197",
+    "mc": "10574169.2934197",
+    "price": "0.000003413140325",
+    "base": "solana_2SCf5Yac5faE7dgTE4Uh3xteVveAXvns3JVjJRcbpump"
+   },
+   {
+    "id": "qGmrxLN5HejagrWssFL3rhvXpbYsQ1xNhkh8TCuuFhW",
+    "name": "Whitepill / CLAUDIA",
+    "dex": "pump-fun",
+    "created": "2026-11-18T10:34:19Z",
+    "liq": "2427.9806",
+    "fdv": "10573054.9728439",
+    "mc": "10573054.9728439",
+    "price": "0.000003355318325",
+    "base": "solana_5a7xdTTkESnGN9MeuPdc9AWktjqbAFhssXDGuJ3Bpump"
+   },
+   {
+    "id": "EFpHW3G9BfcoA19yME8AmzaoCTVPgZ9juGsdRqDe1Hpf",
+    "name": "CLAUDIA / ELON",
+    "dex": "raydium-clmm",
+    "created": "2026-11-23T00:21:42Z",
+    "liq": "41621.2501",
+    "fdv": "8718989.53898329",
+    "mc": "8718989.5389835",
+    "price": "0.009214628035",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "EXtC2vAMrcudEtoa1aSUjHoxpqUDr1LedLzBpPrrCcEm",
+    "name": "CLAUDIA / USDT",
+    "dex": "meteora",
+    "created": "2026-10-11T01:44:18Z",
+    "liq": "429.5271",
+    "fdv": "9184416.43388227",
+    "mc": "9184416.43388228",
+    "price": "0.009706512524",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "28hcdpnBTWDETnVZG9XHKcHHPTFWgMdexJ3eerNDa5Pr",
+    "name": "CLAUDIA / SOL",
+    "dex": "meteora",
+    "created": "2026-10-07T02:11:16Z",
+    "liq": "3239.2977",
+    "fdv": "10021848.9544708",
+    "mc": "10021848.9544711",
+    "price": "0.01059154962",
+    "base": "solana_2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM"
+   },
+   {
+    "id": "DvRankDu1yGhABVSFuhLFyk3cpd8sX5Kmn4yd6FhCFAi",
+    "name": "CLAWDIA / CLAUDIA",
+    "dex": "pump-fun",
+    "created": "2026-10-18T08:51:44Z",
+    "liq": "2862.9589",
+    "fdv": "9759843.63109352",
+    "mc": "9759843.63109353",
+    "price": "0.000003956106531",
+    "base": "solana_9h5VGLwqcP4NGymvbbBPw85YDaRod5PUWyC2zPZDpump"
+   },
+   {
+    "id": "62rkHxEKbyX6q4oQYijtNcT24cCD78wUoqaFTa7GDQo8",
+    "name": "MEMSYNC / CLAUDIA",
+    "dex": "pumpswap",
+    "created": "2026-11-22T18:09:16Z",
+    "liq": "1711.9312",
+    "fdv": "9165979.8266646",
+    "mc": "9165979.82666461",
+    "price": "0.000001554275216",
+    "base": "solana_2tHu2hyTFRVKTnmLPeadN2xivajbwsYeCWV7rQzKSYNC"
+   },
+   {
+    "id": "BRJ4rw1GZNHhB6bkjbus8Tkdex7Nyv2TZUZfuX9mZ5Nc",
+    "name": "CLODY / CLAUDIA",
+    "dex": "pump-fun",
+    "created": "2026-10-09T13:50:24Z",
+    "liq": "19827.4223",
+    "fdv": "9232411.89260629",
+    "mc": "9232411.8926063",
+    "price": "0.00002611424053",
+    "base": "solana_CQEAyphyN91VYf2HACL6HKEn5KqwqzJFcQ6kpMEipump"
+   },
+   {
+    "id": "8QETJQ8ntLBvxdCjtrrhu6ygoqH4wtjgvKEvHrTtqkDV",
+    "name": "GROKMAS / CLAUDIA",
+    "dex": "pump-fun",
+    "created": "2026-11-22T04:55:28Z",
+    "liq": "1371.5056",
+    "fdv": "9183860.57420909",
+    "mc": "9183860.5742091",
+    "price": "0.000001822712738",
+    "base": "solana_2mmGfdLJP3fzVE2fLpbPgUSLggh9fJHYN8Q5NLNZpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796222799,
+    "pool": "Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr",
+    "n": 1000,
+    "file": "out/candles/Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr_1796222799.json"
+   }
+  ]
+ },
+ "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4": {
+  "token": {
+   "address": "F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4",
+   "name": "Warren Currency",
+   "symbol": "Warren",
+   "decimals": 6,
+   "image_url": "https://assets.geckoterminal.com/eaulyvtuz6at9fxw16ivwqh5nihi",
+   "coingecko_coin_id": null,
+   "total_supply": "21000000000000.0",
+   "normalized_total_supply": "21000000.0",
+   "price_usd": "0.0157666704",
+   "fdv_usd": "331100.078487695",
+   "total_reserve_in_usd": "47008.2952706099859395109556",
+   "volume_usd": {
+    "h24": "475664.703744345"
+   },
+   "market_cap_usd": null,
+   "launchpad_details": {
+    "graduation_percentage": 100,
+    "completed": true,
+    "completed_at": "2026-12-01T23:17:44.000Z",
+    "migrated_destination_pool_address": "3xwCGDWimy9xYBiWBbjwfhsSMsVbVdGMFeapBBbve391"
+   }
+  },
+  "pools": [
+   {
+    "id": "3xwCGDWimy9xYBiWBbjwfhsSMsVbVdGMFeapBBbve391",
+    "name": "Warren / BRK.Bx",
+    "dex": "raydium",
+    "created": "2026-12-01T23:17:45Z",
+    "liq": "72585.0019",
+    "fdv": "331100.0784",
+    "mc": null,
+    "price": "0.0157666704",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "HkPnLFyrPhFWyC1XTuaEEPMY7n4gDtu4zKDNsZc3Gjv7",
+    "name": "Warren / SOL",
+    "dex": "meteora",
+    "created": "2026-12-02T00:29:56Z",
+    "liq": "8810.1113",
+    "fdv": "335713.57869",
+    "mc": null,
+    "price": "0.01598636089",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "2CdqgNNqf5FtymXgrwzRD77uSHgKzmCWnGXXVzwmjPqM",
+    "name": "RKC / Warren",
+    "dex": "raydium",
+    "created": "2026-12-02T20:42:40Z",
+    "liq": "7076.3174",
+    "fdv": "335216.429787778",
+    "mc": null,
+    "price": "0.001089916176",
+    "base": "solana_7HgfXftRBBqsYtAEYcqjGLQrNJLL6Tww9ek4rE3Apump"
+   },
+   {
+    "id": "CTsEKKhhdWwdwZ15nmPU93csPdkzNTXccUNQDXZBqKed",
+    "name": "Warren / USDC",
+    "dex": "meteora",
+    "created": "2026-12-02T19:20:18Z",
+    "liq": "706.6718",
+    "fdv": "338775.48201",
+    "mc": null,
+    "price": "0.01613216581",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "7V7Kaj7xPpTvjK86mUnp2jhUXuCBRY65RRTeLNR23vvz",
+    "name": "Warren / SOL",
+    "dex": "orca",
+    "created": "2026-12-02T12:51:15Z",
+    "liq": "108.8096",
+    "fdv": "335256.58551",
+    "mc": null,
+    "price": "0.01596459931",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "4PCJfwvsG92dpENnR5pbcqe7MgLR5xPvnez2aWvmzMxr",
+    "name": "Warren / USDC",
+    "dex": "meteora",
+    "created": "2026-12-01T23:51:45Z",
+    "liq": "652.7599",
+    "fdv": "406161.23016",
+    "mc": null,
+    "price": "0.01934101096",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "8eiCYoejrTpWMs1UcxB6nhFNSWdhUEvUU2nHUyoCw4Kr",
+    "name": "Warren / SOL",
+    "dex": "orca",
+    "created": "2026-12-02T15:37:32Z",
+    "liq": "2514.867",
+    "fdv": "334987.85901",
+    "mc": null,
+    "price": "0.01595180281",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "7TgQvvB3TA84qJajmfQepSr8SAaBHtvgXnGc53hhsoQh",
+    "name": "Warren / USDC",
+    "dex": "meteora",
+    "created": "2026-12-02T02:53:43Z",
+    "liq": "206.0864",
+    "fdv": "366608.85954",
+    "mc": null,
+    "price": "0.01745756474",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "Gid2K2J9153mTxpq9H9Hby9tURi3DHtkbw8DBmn7aM9K",
+    "name": "Warren / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-12-01T23:52:02Z",
+    "liq": "108.1533",
+    "fdv": "368781.0756",
+    "mc": null,
+    "price": "0.0175610036",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "CNXGBH7Qic4yqz67aXgEh7MBuki73nKqW58NUhiAtY9Q",
+    "name": "Warren / SOL",
+    "dex": "meteora",
+    "created": "2026-12-02T02:53:46Z",
+    "liq": "228.4203",
+    "fdv": "446685.57906",
+    "mc": null,
+    "price": "0.02127074186",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "AH2YHjXMtzytFwsPB7VgkTJCk6gRv8NL6zYWeTXX1Cba",
+    "name": "Warren / SOL",
+    "dex": "meteora-dlmm-pro",
+    "created": "2026-12-03T23:53:28Z",
+    "liq": "11.7129",
+    "fdv": "432366.69273",
+    "mc": null,
+    "price": "0.02058889013",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "BQj2EAiCB55Bz1hKUesV2YXoMZ3oZnPjZbijjGaEs52W",
+    "name": "Warren / FUSE3",
+    "dex": "meteora-damm-v2",
+    "created": "2026-12-02T03:35:54Z",
+    "liq": "52.611",
+    "fdv": "335644.6611",
+    "mc": null,
+    "price": "0.0159830791",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "5RQ2KYEGseZhTZRN9H7D3JyWoYe3QCHD3GBn2J8qJXLa",
+    "name": "FORK / Warren",
+    "dex": "pumpswap",
+    "created": "2026-12-02T02:46:13Z",
+    "liq": "24.4146",
+    "fdv": "335450.592669546",
+    "mc": null,
+    "price": "0.000004997330787",
+    "base": "solana_66LPmREAYBqPeyidL7LMW7RaJjKbfADbuUMsqatkpump"
+   },
+   {
+    "id": "5HqfmDzxf4RDUXDwxJGrTLNpVf8TCaFTTPRmo1JcUqoW",
+    "name": "DORAE / Warren",
+    "dex": "pumpswap",
+    "created": "2026-12-02T13:02:51Z",
+    "liq": "19.0701",
+    "fdv": "335644.661130099",
+    "mc": null,
+    "price": "0.00003255691649",
+    "base": "solana_F6s6hxSW6yWF4h5YBbW28JHLFEGXKYbEmungaTPtpump"
+   },
+   {
+    "id": "5GwjYbPGEMRCXxNzMLo8nb2XKgSJitqc6zuqH7XyE61w",
+    "name": "Pumpswap / Warren",
+    "dex": "pumpswap",
+    "created": "2026-12-02T03:14:29Z",
+    "liq": "15.1182",
+    "fdv": "335496.858228942",
+    "mc": null,
+    "price": "0.00007590455022",
+    "base": "solana_GMk6j2defJhS7F194toqmJNFNhAkbDXhYJo5oR3Rpump"
+   },
+   {
+    "id": "Bju56rgFPVwgrJYTLnUq6XX5g1rMyieZkbgTDHoJgLfV",
+    "name": "CHINU / Warren",
+    "dex": "pumpswap",
+    "created": "2026-12-02T02:50:17Z",
+    "liq": "13.2435",
+    "fdv": "335283.763981694",
+    "mc": null,
+    "price": "0.00001077511075",
+    "base": "solana_FLrgwxXaX8q8ECF18weDf3PLAYorXST5orpY34d8jfbm"
+   },
+   {
+    "id": "8Utz9UMjwbxpqqapxxc7DBMu4FrNjj7jALvmpUzegEZR",
+    "name": "Warren / Bonk",
+    "dex": "pumpswap",
+    "created": "2026-12-02T14:50:58Z",
+    "liq": "6.9023",
+    "fdv": "335706.5418",
+    "mc": null,
+    "price": "0.0159860258",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "4y4YYvYM2g5ELJHgFByNU1kYMUxHympYW2pGUBDCF2ft",
+    "name": "Warren / SOL",
+    "dex": "raydium-clmm",
+    "created": "2026-12-02T01:56:56Z",
+    "liq": "12.9682",
+    "fdv": "341069.71584",
+    "mc": null,
+    "price": "0.01624141504",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "bxsZGhCyyoKSVgqtYz6avhn7ecUUAxDaxarz2miX1L2",
+    "name": "Warren / PMUP",
+    "dex": "pumpswap",
+    "created": "2026-12-03T13:45:08Z",
+    "liq": "5.2914",
+    "fdv": "335343.32181",
+    "mc": null,
+    "price": "0.01596872961",
+    "base": "solana_F48FcVZSX7yj17mN8ig4GQKY6gM4QK3gzRgxTrTegam4"
+   },
+   {
+    "id": "BxmoHH6UXdAXmJe6Kk5hJ8RE2ssuz79y4132F1s77A8y",
+    "name": "QEPE / Warren",
+    "dex": "pumpswap",
+    "created": "2026-12-04T14:27:17Z",
+    "liq": "3.086",
+    "fdv": "335216.429787778",
+    "mc": null,
+    "price": "0.0007239348271",
+    "base": "solana_9D45aLoVt6eVoRq7119kKp28Msg7AQh8E7T7VRZJpump"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796245206,
+    "pool": "3xwCGDWimy9xYBiWBbjwfhsSMsVbVdGMFeapBBbve391",
+    "n": 1000,
+    "file": "out/candles/3xwCGDWimy9xYBiWBbjwfhsSMsVbVdGMFeapBBbve391_1796245206.json"
+   }
+  ]
+ },
+ "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr": {
+  "token": {
+   "address": "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr",
+   "name": "POPCAT",
+   "symbol": "POPCAT",
+   "decimals": 9,
+   "image_url": "https://coin-images.coingecko.com/coins/images/33760/large/image.jpg?1702964227",
+   "coingecko_coin_id": "popcat",
+   "total_supply": "979930459335470683.0",
+   "normalized_total_supply": "979930459.335471",
+   "price_usd": "0.02739166188",
+   "fdv_usd": "26841923.8102586",
+   "total_reserve_in_usd": "4219132.562292029799583428691594579014010348513776461902874607607298428938378369396408762691062404764644955",
+   "volume_usd": {
+    "h24": "290995.109105538"
+   },
+   "market_cap_usd": "26843244.3793848"
+  },
+  "pools": [
+   {
+    "id": "FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo",
+    "name": "POPCAT / SOL",
+    "dex": "raydium",
+    "created": "2023-12-12T22:00:11Z",
+    "liq": "2178138.9141",
+    "fdv": "26841923.8080303",
+    "mc": "26843244.3771564",
+    "price": "0.02739166188",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "HBS7a3br8GMMWuqVa7VB3SMFa7xVi1tSFdoF5w4ZZ3kS",
+    "name": "POPCAT / USDC",
+    "dex": "raydium",
+    "created": "2023-12-14T00:01:11Z",
+    "liq": "464149.8564",
+    "fdv": "26944866.5415098",
+    "mc": "26946192.1752131",
+    "price": "0.02749671294",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "4my19rfJCT6AAL56ai4ZGRtjFocF1nYts5kXmSFLfhvH",
+    "name": "POPCAT / TOPCAT",
+    "dex": "raydium",
+    "created": "2026-09-18T23:11:51Z",
+    "liq": "9345.9885",
+    "fdv": "27030828.883201",
+    "mc": "27032158.7460802",
+    "price": "0.02758443584",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "3vLdPpJQcCHASNJnp8gJXx3Q6Wx9cUjXadhRSyimk16z",
+    "name": "POPCAT / Coinomi",
+    "dex": "orca",
+    "created": "2025-11-21T08:25:35Z",
+    "liq": "46295.101",
+    "fdv": "27447436.2149045",
+    "mc": "27448786.5740336",
+    "price": "0.02800957553",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "AHTTzwf3GmVMJdxWM8v2MSxyjZj8rQR6hyAC3g9477Yj",
+    "name": "POPCAT / SOL",
+    "dex": "orca",
+    "created": "2026-05-01T00:03:14Z",
+    "liq": "9366.5583",
+    "fdv": "26874024.2426263",
+    "mc": "26875346.3910298",
+    "price": "0.02742441975",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "82vnbMa6vxm1a9TWy54s1dYRCYeGYZUPQnn7iVLBvmtx",
+    "name": "POPCAT / USDC",
+    "dex": "orca",
+    "created": "2024-03-13T18:35:02Z",
+    "liq": "1136.5431",
+    "fdv": "26934953.04562",
+    "mc": "26936278.1915991",
+    "price": "0.02748659641",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "6oW2zcJ2jWH8mpt6YKwtUYS5KGfPSVm9Jdcxbpsv8NiN",
+    "name": "FWOG / POPCAT",
+    "dex": "meteora",
+    "created": "2024-09-08T11:34:00Z",
+    "liq": "2579.8957",
+    "fdv": "27683422.87699",
+    "mc": "27684784.8461923",
+    "price": "0.002713533351",
+    "base": "solana_A8C3xuqscfmyLrte3VmTqrAq8kgMASius9AFNANwpump"
+   },
+   {
+    "id": "GSCUB5daWhw8KZt6vP52GpcrHfqSYZqrB6Pd7vhBxoQ5",
+    "name": "POPCAT / POPDAT",
+    "dex": "raydium",
+    "created": "2026-09-08T23:58:23Z",
+    "liq": "4597.2192",
+    "fdv": "26814396.8852756",
+    "mc": "26815716.100132",
+    "price": "0.02736357119",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "5vNGkfrRf74x5t8ghKMuYWaFYC98F6e6WC2K1yjkmuVM",
+    "name": "POPCAT / SPX",
+    "dex": "raydium",
+    "created": "2024-06-04T02:32:00Z",
+    "liq": "3045.0642",
+    "fdv": "26917952.4672643",
+    "mc": "26919276.7768489",
+    "price": "0.02746924765",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "53nb67RHfUyfFD8BYUQrnx1A5Ro69aw14bYEaKQzzCed",
+    "name": "POPCAT / SOL",
+    "dex": "orca",
+    "created": "2023-12-16T04:53:02Z",
+    "liq": "4561.0747",
+    "fdv": "27454498.5933235",
+    "mc": "27455849.2999075",
+    "price": "0.02801678255",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "DYFk5yvux4mkuQcxkA7H6FWgRQHc1Z7JUb42SJVxnhgG",
+    "name": "POPCAT / Fartcoin",
+    "dex": "orca",
+    "created": "2026-05-01T00:03:47Z",
+    "liq": "319.3071",
+    "fdv": "26929625.8300653",
+    "mc": "26930950.713956",
+    "price": "0.02748116009",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "EbLiu3GfBYh9cfxrdrfhQgbZJmXqch38NmzZKZSkFGGq",
+    "name": "POPCAT / SOL",
+    "dex": "meteora",
+    "created": "2024-11-30T09:38:00Z",
+    "liq": "2421.3292",
+    "fdv": "27608618.4694223",
+    "mc": "27609976.7583969",
+    "price": "0.02817405889",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "4g9NkVnQ2tHeuWpCavYGmiizRFawwrsq8TFkB8adieDh",
+    "name": "POPCAT / Fartcoin",
+    "dex": "meteora",
+    "created": "2025-04-20T19:14:27Z",
+    "liq": "352.1483",
+    "fdv": "26882360.2660612",
+    "mc": "26883682.8245804",
+    "price": "0.0274329265",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "A1sf87Zpo1pRs3srJTXXVpgNpLwdaytAS81HH6UNLc52",
+    "name": "bobcat / POPCAT",
+    "dex": "stonkfun",
+    "created": "2026-09-17T01:43:08Z",
+    "liq": "1795.0372",
+    "fdv": "27356302.4804915",
+    "mc": "27357648.3560226",
+    "price": "0.000001834662587",
+    "base": "solana_i3R7hHPQLoEE23LPmsFiM2zc4VjcoonQfaYM46NVZVd"
+   },
+   {
+    "id": "GMyXr7G67S98ruWvbaTiAqp2eFTsLZyRdRypNoxYWuwC",
+    "name": "POPCAT / TERRA",
+    "dex": "orca",
+    "created": "2026-09-27T12:27:28Z",
+    "liq": "569.611",
+    "fdv": "26852773.9704496",
+    "mc": "26854095.0733821",
+    "price": "0.02740273426",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "FqHddf1hxUL3jp3Qge8sYoKsCLDGZ7WagDXAXqrDXA1U",
+    "name": "POPCAT / SOL",
+    "dex": "meteora",
+    "created": "2024-03-20T03:23:17Z",
+    "liq": "963.8279",
+    "fdv": "27312916.8392582",
+    "mc": "27314260.5803022",
+    "price": "0.02787230112",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "AishPhdJXUHpo3zg2gt5AVfdUg3MPmf8DV8FButvbRJ6",
+    "name": "POPCAT / $WIF",
+    "dex": "orca",
+    "created": "2024-08-20T11:15:05Z",
+    "liq": "2158.0137",
+    "fdv": "26851121.9742834",
+    "mc": "26852442.9959409",
+    "price": "0.02740104843",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "DrMWtF94bw5frf6dt2EdkJfreCNv8EaUpKBpS1taui3x",
+    "name": "POPCAT / DFN",
+    "dex": "orca",
+    "created": "2026-04-03T20:40:54Z",
+    "liq": "664.1581",
+    "fdv": "26944365.2776819",
+    "mc": "26945690.8867241",
+    "price": "0.02749620141",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   },
+   {
+    "id": "vgQWcX63ybjeqY6aA5pVbTxR3fpGE3NfmR1YGZbzcXV",
+    "name": "LBR / POPCAT",
+    "dex": "orca",
+    "created": "2025-12-12T04:51:22Z",
+    "liq": "383.1895",
+    "fdv": "27063364.9195697",
+    "mc": "27064696.383157",
+    "price": "0.1009455918",
+    "base": "solana_5AYico85btxsizXgoYVKeWSubCEKKhKRiP4Ugmxcu1jm"
+   },
+   {
+    "id": "6CevCKPvH3upUgM8yirtuvMJu7zaZXacuWPUGkdwb4wn",
+    "name": "POPCAT / DOBBY",
+    "dex": "raydium",
+    "created": "2024-10-21T19:49:16Z",
+    "liq": "625.7255",
+    "fdv": "27890883.518512",
+    "mc": "27892255.6943642",
+    "price": "0.02846210489",
+    "base": "solana_7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"
+   }
+  ],
+  "candles": [
+   {
+    "anchor": 1796324983,
+    "pool": "FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo",
+    "n": 1000,
+    "file": "out/candles/FRhB8L7Y9Qq41qZXYLtC2nw8An1RJfLLxRF2x9RwLLMo_1796324983.json"
+   }
+  ]
+ }
+}
