@@ -477,7 +477,10 @@ async function setupLive() {
         try {
           const j = await jup('/ultra/v1/balances/' + kp.publicKey.toBase58(), 2);
           const b = j?.[MINT];
-          if (b && b.amount != null) { tok = {raw: BigInt(b.amount), dec: dec ?? 6, ui: Number(b.uiAmount)}; log('Coin balance read from Jupiter (Solana server busy): ' + tok.ui); }
+          if (b && b.amount != null) { tok = {raw: BigInt(b.amount), dec: dec ?? 6, ui: Number(b.uiAmount)}; log('Coin balance read from Jupiter (Solana server busy): ' + tok.ui);
+            // Dec 4 (STANK repeat check): Jupiter's balance can lag the chain. If the last sell was refused for selling more
+            // than the wallet holds, step this reading down the same way as the recorded-amount fallback.
+            if (S.sellShrink > 0) { const f = [0.995, 0.98, 0.95, 0.9][Math.min(3, S.sellShrink - 1)]; tok = {raw: tok.raw * BigInt(Math.round(f * 1e6)) / 1000000n, dec: tok.dec, ui: tok.ui * f}; log('Last sell was refused as too large: selling ' + (f * 100).toFixed(1) + '% of the Jupiter reading'); } }
           else if (j && typeof j === 'object' && j.SOL) { tok = {raw: 0n, dec: dec ?? 6, ui: 0}; }
         } catch (e2) {}
         if (!tok) {
