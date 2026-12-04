@@ -29,7 +29,8 @@ function look(b, i) {
   const higherLows = hl[0] > hl[1] && hl[1] > hl[2];
   const turning = c > b[i][1] && b[i - 1][4] > b[i - 1][1] && c > b[i - 2][4];
   const m = mkt.get(b[i][0]); const rel = m == null ? null : ch1h - m;
-  return {...f, c, ch1h, up1h, trend, volUp: vol > volPrev, notPumped, ext, higherLows, turning, mkt1h: m, rel, ch24: (c / b[i - 288][4] - 1) * 100};
+  const off24 = hi24 > 0 ? (1 - c / hi24) * 100 : 0, fall15 = c < b[i - 3][4];
+  return {...f, c, ch1h, up1h, trend, volUp: vol > volPrev, notPumped, ext, higherLows, turning, mkt1h: m, rel, ch24: (c / b[i - 288][4] - 1) * 100, off24, fall15};
 }
 
 // ---- candle-only proxy of a graduated confidence engine (0-100) ----
@@ -101,6 +102,15 @@ V['V3 >= 70, momentum type only'] = x => x.s3 >= 70 && x.t3 === 'momentum';
 V['V3 >= 70, recovery type only'] = x => x.s3 >= 70 && x.t3 === 'recovery';
 V['C + hard 3% minimum, score >= 70'] = x => riskFits(x) && x.hrRange >= 3 && x.sc >= 70;
 V['R random (baseline)'] = x => x.rnd < 1 / 60;
+// ---- Sim-to-live parity ladder (ChatGPT 11:40 PM #4). Each step adds ONE live feature the candles can support; the
+// difference between steps is that feature's contribution. Unsupported (no historical data): live order flow (buy/sell
+// counts), Jupiter organic/holder data, rug-guard live checks, single-tick spike protection (intra-bar), exact live confidence.
+const fadeBlock = x => x.off24 >= 35 && x.fall15; // live "Fading after a pump" (35%+ under the 24h high and still falling 15 min)
+const P0 = x => N6(x, 'h3');
+V['P0 parity: live hard filters (3-h avg) = partial reproduction'] = P0;
+V['P1 parity: P0 + post-pump fade block'] = x => P0(x) && !fadeBlock(x);
+V['P2 parity: P1 + proxy confidence >= 70'] = x => P0(x) && !fadeBlock(x) && x.sc >= 70;
+V['P3 parity: P2 with a market-down penalty (-10 when the median coin is down this hour)'] = x => P0(x) && !fadeBlock(x) && x.sc - (x.mkt1h != null && x.mkt1h < 0 ? 10 : 0) >= 70;
 
 function entries(coin, rule) {
   const b = coin.bars, out = []; let last = -1e9;
