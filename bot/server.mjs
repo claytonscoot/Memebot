@@ -353,6 +353,7 @@ async function priceLoop() {
 // up to 15 s. DexScreener (separate service, 300 calls/min free) is read every 4 s; a bot gets Jupiter's price when it
 // is under 10 s old, otherwise DexScreener's (under 15 s old), otherwise Jupiter's up to 45 s as before.
 let dsPrices = {}, dsAtMs = {}, dsStats = {calls: 0, ok: 0, fail: 0}, dsPool = {}, dsCheck = {}, dsBadUntil = {}, dsUsed = {};
+const hot = {}, hotStats = {reads: 0, ok: 0, fail: 0, served: 0, since: Date.now()};
 async function dexLoop() {
   for (;;) {
     try {
@@ -362,9 +363,16 @@ async function dexLoop() {
         const r = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${all.slice(i, i + 30).join(',')}`, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(8000)});
         if (!r.ok) { dsStats.fail++; continue; }
         dsStats.ok++;
+        dexApply(await r.json());
+      }
+    } catch (e) { dsStats.fail++; }
+    await new Promise(r => setTimeout(r, 4000));
+  }
+}
+function dexApply(arr) {
         const best = {};
         // exact contract only (the pool's BASE token must be our mint), deepest pool with $10K+ liquidity
-        for (const p of await r.json()) { const m = p?.baseToken?.address, px = Number(p?.priceUsd), liq = Number(p?.liquidity?.usd) || 0;
+        for (const p of Array.isArray(arr) ? arr : []) { const m = p?.baseToken?.address, px = Number(p?.priceUsd), liq = Number(p?.liquidity?.usd) || 0;
           if (p?.chainId === 'solana' && m && px > 0 && liq >= 10000 && (!best[m] || liq > best[m].liq)) best[m] = {px, liq, pool: p.pairAddress, dex: p.dexId, quote: p.quoteToken?.symbol}; }
         const t = now();
         for (const [m, b] of Object.entries(best)) {
@@ -377,20 +385,34 @@ async function dexLoop() {
             if (Math.abs(dev) > 3) { c.over3++; dsBadUntil[m] = t + 10 * 60e3; }
           }
         }
-      }
-    } catch (e) { dsStats.fail++; }
-    await new Promise(r => setTimeout(r, 4000));
-  }
 }
 dexLoop();
+async function hotLoop() {
+  for (;;) {
+    const t = now(), list = Object.keys(hot).filter(m => hot[m] > t).slice(0, 30);
+    for (const m of Object.keys(hot)) if (hot[m] <= t) delete hot[m];
+    if (list.length) {
+      hotStats.reads++;
+      try { const r = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${list.join(',')}`, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(4000)});
+        if (r.ok) { hotStats.ok++; dexApply(await r.json()); } else hotStats.fail++; } catch (e) { hotStats.fail++; }
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+hotLoop();
 // What the dashboard and the report read: per coin, which pool the backup price comes from and how far it was from
 // Jupiter's price. A market price is NOT a sale price: every sell still gets its own executable Jupiter quote.
-setInterval(() => { try { const t = now(); fs.writeFileSync(`${branchDir('audit-data')}/price-sources.json`, JSON.stringify({at: t, dex: dsStats,
+setInterval(() => { try { const t = now(); fs.writeFileSync(`${branchDir('audit-data')}/price-sources.json`, JSON.stringify({at: t, dex: dsStats, hot: {...hotStats, coins: Object.keys(hot).length},
   coins: Object.fromEntries([SOL, ...mints].map(m => [m, {jupiterAgeS: priceAtMs[m] ? Math.round((t - priceAtMs[m]) / 1000) : null, dexAgeS: dsAtMs[m] ? Math.round((t - dsAtMs[m]) / 1000) : null,
     pool: dsPool[m] || null, vsJupiter: dsCheck[m] ? {n: dsCheck[m].n, avgAbsPct: +(dsCheck[m].sumAbs / dsCheck[m].n).toFixed(2), maxAbsPct: +dsCheck[m].maxAbs.toFixed(2), over3: dsCheck[m].over3, lastPct: dsCheck[m].last} : null,
     backupOff: dsBadUntil[m] > t, servedFromBackup: dsUsed[m] || 0}]))})); } catch (e) {} }, 60e3);
+// Adaptive protective monitoring (owner OK, Dec 3 7:51 PM CT): bots holding a trade near its stop or with a profit lock
+// armed mark their coin "hot" (/prices?hot=1). Hot coins get a DexScreener read every 1.5 s, and the FRESHER of the two
+// valid prices is used, so a fast drop through a stop is seen in ~2 s instead of up to 5-10 s (PQC, 6:24 PM: 3.4% in one
+// 5-s step). The backup still has to pass the mint/pool/$10K/3%-vs-Jupiter checks. Sells always use a fresh Jupiter quote.
 function bestPrice(m) {
   const t = now(), ja = t - (priceAtMs[m] || 0), da = t - (dsAtMs[m] || 0);
+  if (hot[m] > t && dsPrices[m] && da < 4e3 && !(dsBadUntil[m] > t) && (!prices[m] || dsAtMs[m] > (priceAtMs[m] || 0))) { hotStats.served++; dsUsed[m] = (dsUsed[m] || 0) + 1; return {usdPrice: dsPrices[m], at: dsAtMs[m], src: 'dexscreener-fast', pool: dsPool[m]?.pool, poolLiq: dsPool[m]?.liq}; }
   if (prices[m] && ja < 10e3) return {...prices[m], at: priceAtMs[m], src: 'jupiter'};
   if (dsPrices[m] && da < 15e3 && !(dsBadUntil[m] > t)) { dsUsed[m] = (dsUsed[m] || 0) + 1; return {usdPrice: dsPrices[m], at: dsAtMs[m], src: 'dexscreener', pool: dsPool[m]?.pool, poolLiq: dsPool[m]?.liq}; }
   if (prices[m] && ja < 45e3) return {...prices[m], at: priceAtMs[m], src: 'jupiter'};
@@ -742,11 +764,13 @@ function handle(req, res) {
   }
   if (u.pathname === '/info') {
     const id = u.searchParams.get('ids'); mints.add(id);
+    if (u.searchParams.get('hot') === '1') hot[id] = now() + 20e3;
     res.writeHead(200, {'content-type': 'application/json'});
     return res.end(JSON.stringify(infos[id] && now() - infoAtMs[id] < 45e3 ? [infos[id]] : []));
   }
   if (u.pathname === '/prices') {
     const id = u.searchParams.get('ids'); mints.add(id);
+    if (u.searchParams.get('hot') === '1') hot[id] = now() + 20e3;
     res.writeHead(200, {'content-type': 'application/json'});
     const a = bestPrice(id), b = bestPrice(SOL); // Jupiter, or DexScreener when Jupiter's price is old (Dec 3)
     return res.end(JSON.stringify(a && b ? {[id]: a, [SOL]: b} : {})); // review C: each price carries when it was read

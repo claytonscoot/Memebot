@@ -1038,6 +1038,44 @@ function confV2(price, info) {
   }
   return {at: now(), v: 2, safe, safeWhy: flags ? flags.join('; ') : !info ? 'no coin data' : null, reliability: rel, relWhy, execution: ex, exWhy, tf: out, best, cls, score: cur, status, displayOnly: true};
 }
+// Confidence V3: PROSPECTIVE SHADOW TEST (owner OK, Dec 3 7:51 PM CT). Research weights from ChatGPT, not tuned:
+// net opportunity after ~3% costs 25 · entry price quality 20 · volatility/stop fit 20 · trend or recovery 15 ·
+// relative strength 10 · participation 10. Safety (rug) and the stop-fit cap are gates, never points. It never buys or
+// sells: it records "V3 would buy here" moments and settles them (+10% first / -5% first / 6 h), like the skip tracker,
+// so its live record can be compared with the funded score on the same coins and times.
+function confV3(price, info) {
+  const sw = hourSwing(); if (!sw) return {score: null, why: 'no hourly swing yet'};
+  const s = sw.pct, cl = (v, a, b) => Math.max(a, Math.min(b, v));
+  if (s * 1.5 > 10) return {score: 0, gate: 'swing too big for the -10% stop', swing: s};
+  const xs = S.hist.filter(([t]) => t >= now() - 4 * 3.6e6).map(x => x[1]), avg = xs.length >= 30 ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  const ext4 = avg ? (price / avg - 1) * 100 : 0, ch1h = info?.ch1h ?? 0;
+  const lowOf = k => { const h = S.hist.filter(([t]) => t > now() - (k + 1) * 3.6e6 && t <= now() - k * 3.6e6).map(x => x[1]); return h.length >= 5 ? Math.min(...h) : null; };
+  const L = [lowOf(0), lowOf(1), lowOf(2)], higherLows = L.every(v => v != null) && L[0] > L[1] && L[1] > L[2];
+  const ago = m => { const h = S.hist.filter(([t]) => t <= now() - m * 60e3); return h.length ? h[h.length - 1][1] : null; };
+  const a5 = ago(5), a10 = ago(10), turning = a5 != null && a10 != null && price > a5 && a5 >= a10;
+  const trend = uptrend1h(price) === true, buying = info?.buy5m > info?.sell5m, volUp = info?.buy1h != null && info?.sell1h != null && info.buy1h > info.sell1h;
+  const rel = S.market && !S.market.unknown && Number.isFinite(S.market.med1h) ? ch1h - S.market.med1h : null;
+  const P = {};
+  P.netOpp = 25 * cl((2 * s - 3) / 8, 0, 1);
+  P.entry = cl(20 - cl((ext4 - 1) * 5, 0, 12) - cl((ch1h / s - 0.3) * 20, 0, 8) + (higherLows ? 0 : -3), 0, 20);
+  P.vol = s < 3 ? 20 * cl((s - 1.5) / 1.5, 0, 1) : s <= 6 ? 20 : 20 * cl((6.67 - s) / 0.67, 0, 1);
+  const mom = trend && (buying || volUp), rec = ext4 < -3 && turning;
+  P.structure = mom || (rec && higherLows) ? 15 : rec || trend ? 7 : 0;
+  P.relStr = rel == null ? 5 : cl(5 + rel * 1.5, 0, 10);
+  P.particip = (volUp ? 5 : 0) + (buying ? 5 : 0);
+  const score = Math.round(Object.values(P).reduce((a, b) => a + b, 0));
+  return {score, type: mom ? 'momentum' : rec ? 'recovery' : 'other', swing: Math.round(s * 100) / 100, ext4: Math.round(ext4 * 10) / 10, parts: Object.fromEntries(Object.entries(P).map(([k, v]) => [k, Math.round(v * 10) / 10])), at: now()};
+}
+function v3Shadow(price, info) {
+  const V = S.v3Log ||= [];
+  for (const r of V) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
+    if (!r.first && price >= r.price * 1.10) r.first = 'up10'; else if (!r.first && price <= r.price * 0.95) r.first = 'down5';
+    if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.result = r.first === 'up10' ? 'win' : r.first === 'down5' ? 'loss' : 'flat'; decide('v3_shadow_result', {at: r.at, score: r.score, type: r.type, result: r.result, endPct: r.endPct}); } }
+  const v = S.v3, safe = info && !rugFlags(info, 0) && !chartFlags(price);
+  if (v?.score >= 70 && safe && !S.pos) { const last = V[V.length - 1];
+    if (!last || now() - last.at >= 30 * 60e3) { V.push({at: now(), price, score: v.score, type: v.type, parts: v.parts, funded: S.confidence, fundedNoRug: S.confNoRug, max: price, min: price, done: false}); decide('v3_shadow_buy', {score: v.score, type: v.type, price}); } }
+  S.v3Log = V.filter(r => !r.done || now() - r.at < 72 * 3.6e6).slice(-60);
+}
 // Rejected-buy tracker (ChatGPT follow-up, Dec 3 1:55 PM CT; record only). Every 30 min while a coin is blocked from
 // buying (and whenever the block reason changes) the bot notes the price and why. Then it watches: did the price reach
 // +10% before -5% (a likely winner we skipped) or -5% first (a good skip)? Settles after 6 h at the latest.
@@ -1481,7 +1519,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03i'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03j'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1739,7 +1777,7 @@ async function step() {
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
-  const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
+  const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; try { S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) {}
   let pct = C.score >= 75 ? 25 : C.score >= 50 ? 15 : (cfg.buyPct ?? 10);
   if (cfg.kind === 'new') pct = Math.min(pct, 15);
   const halve = S.downMarket && C.score < 75;
@@ -1802,7 +1840,7 @@ function makeThesis(p, C, pct, total) {
   const res = S.levels?.resistance, sup = S.levels?.support;
   const stopGuess = p.bounce?.stop || p.entry * 0.9, down = Math.min(10, Math.max(0, (1 - stopGuess / p.entry) * 100));
   const up = res && res > p.entry ? (res / p.entry - 1) * 100 : 15;
-  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
+  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, entryV3: S.v3?.score ?? null, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
     reason: S.bounceBuy ? 'Bounce at support: ' + S.bounceBuy.why : 'Buy rule passed', indicators: C.why, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) + '% of top coins rising this hour' + (S.downMarket ? ' (down market)' : '') : 'no market reading',
     // ChatGPT #3: a target is not an expected return. Win rates per timeframe aren't measured yet, so no expected return is claimed.
     targetPct: Math.round(up * 10) / 10, targetBasis: res && res > p.entry ? 'next resistance' : 'first sale at +15%', stopDistancePct: Math.round(down * 10) / 10,
@@ -1922,6 +1960,26 @@ await walletCheck();
 await seedHistory();
 S.runs = (S.runs || 0) + 1;
 const end = RUN_SECONDS > 0 ? now() + RUN_SECONDS * 1000 : Infinity;
+// Adaptive protective monitoring (owner OK, Dec 3 7:51 PM CT). Between normal 5-s checks, a trade with its profit lock
+// armed, its stop at/above entry, or the price within 4% of its stop is checked every 1.5 s through the shared feed
+// (which then reads DexScreener every 1.5 s for that coin). If the price is at/under the stop, the bot wakes at once
+// and runs its normal step (same sell rules, fresh Jupiter quote). A DexScreener-only reading must be seen twice in a
+// row first, so one odd tick can't sell. Nothing here changes a stop or a sell rule; it only looks more often.
+async function guardSleep(ms) {
+  const end = now() + ms, p0 = S.pos;
+  const isHot = () => { const p = S.pos; return !!(p && p.stopFloor && S.price && (p.locked || p.stopFloor >= p.entry || S.price <= p.stopFloor * 1.04)); };
+  if (!process.env.PRICE_FEED || !isHot()) return sleep(ms);
+  const G = S.guard ||= {checks: 0, wakes: 0, since: now()}; let below = 0;
+  while (now() < end) {
+    await sleep(Math.min(1500, end - now()));
+    if (!S.pos || S.pos !== p0) return;
+    try {
+      const j = await getJSON(process.env.PRICE_FEED + '?hot=1&ids=' + MINT), q = j?.[MINT], px = num(q?.usdPrice); G.checks++;
+      if (px && px <= S.pos.stopFloor) { if (++below >= 2 || q.src === 'jupiter') { G.wakes++; G.last = {at: now(), px, stop: S.pos.stopFloor, src: q.src}; return; } }
+      else below = 0;
+    } catch (e) {}
+  }
+}
 while (now() < end) {
   const t0 = now();
   try {
@@ -1946,7 +2004,7 @@ while (now() < end) {
   save();
   const wait = TICK_MS - (now() - t0);
   if (now() + wait >= end) break;
-  await sleep(Math.max(0, wait));
+  await guardSleep(Math.max(0, wait));
 }
 save();
 console.log('Mode', S.mode, 'equity', S.equity?.toFixed(2), 'total P&L', S.totalPnl.toFixed(2), 'trades', S.closed.length, 'now:', S.waiting);
