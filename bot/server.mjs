@@ -724,7 +724,7 @@ setInterval(async () => {
     const holding = holdIds.length;
     const startedAt = t - process.uptime() * 1000, q = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? {p50: v[Math.floor(v.length / 2)], max: v[v.length - 1]} : null; };
     fs.writeFileSync(`${branchDir('audit-data')}/memory.json`, JSON.stringify({at: t, v: RES.RES_VERSION, units: 'MiB (1 MiB = 1,048,576 bytes); rss = whole server process incl. bot threads',
-      rssMb: rss, container: MEM.container || null, containerNote: MEM.container ? 'cgroup v' + MEM.container.v + '; workingSet = usage minus inactive file cache; levels use the higher of RSS and workingSet' : 'cgroup files not readable: levels use RSS only', limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - Math.max(rss, MEM.container?.workingSetMiB ?? 0)).toFixed(1), pct: +(Math.max(rss, MEM.container?.workingSetMiB ?? 0) / RES.LIMIT_MIB * 100).toFixed(1), protective: MEM.protective, 
+      rssMb: rss, container: MEM.container || null, containerNote: MEM.container ? 'cgroup v' + MEM.container.v + '; workingSet = usage minus inactive file cache; levels use the higher of RSS and workingSet' : 'cgroup files not readable: levels use RSS only', limitMb: RES.LIMIT_MIB, headroomMb: +(RES.LIMIT_MIB - Math.max(rss, MEM.container?.workingSetMiB ?? 0)).toFixed(1), pct: +(Math.max(rss, MEM.container?.workingSetMiB ?? 0) / RES.LIMIT_MIB * 100).toFixed(1), protective: MEM.protective, kvStore: {usedMiB: KVS.used != null ? +(KVS.used / 1048576).toFixed(2) : null, maxMiB: +(KVS.max / 1048576).toFixed(2), pct: KVS.pct, decisionLogsCopied: !KVS.skipDecisions, diskMiBByFolder: KVS.dirs, files: KVS.files, note: KVS.note}, 
       state: RES.stateName({level: MEM.level, rssMiB: rss, recovering: t - startedAt < 10 * 60e3, protectiveDegraded: prot.length > 0}), level: MEM.level, levelSince: MEM.since, growthMbPerMin: +(MEM.slope || 0).toFixed(1), projected60sMb: +(MEM.projected || rss).toFixed(1),
       peakMb: +MEM.peak.toFixed(1), peak24hMb: Math.max(MEM.peak, ...RST.peaks.map(p => p.mib)), restarts24h: RST.starts.filter(x => t - x < 864e5).length, afterRestart: (RST.marks || []).slice(-14), restarts7d: RST.starts.length, startedAt,
       limits: RES.L, levelEvents: MEM.events, idlePaused: MEM.paused || 0, idleRunning: runningIdle(), idleCap: MEM.idleCap ?? null, onePerCoin: OWN,
@@ -1063,12 +1063,29 @@ function stateFiles() {
   for (const k of SF.keys()) if (!seen.has(k)) SF.delete(k);
   return out;
 }
+// KV capacity guard (Dec 4, 5:50 AM CT): the free Key Value store has a 25 MiB limit with "noeviction" (a full store
+// REFUSES writes, including the trading lock and handover keys). It was at 22.1 of 25 MiB and growing ~0.75 MiB/hour.
+// Every 5 min: read used memory and the size of each state folder on disk. Above 85% the big, append-only decision logs
+// stop being copied to the store (they stay on local disk and nothing is deleted); trading state, locks and handover
+// always keep priority.
+const KVS = {at: 0, used: null, max: 26214400, pct: null, skipDecisions: false, dirs: {}, files: 0, note: null};
+async function kvStats() {
+  if (!kv || Date.now() - KVS.at < 5 * 60e3) return; KVS.at = Date.now();
+  try { const info = await kv.sendCommand(['INFO', 'memory']); const g = k => { const m = String(info).match(new RegExp(k + ':(\\d+)')); return m ? +m[1] : null; };
+    KVS.used = g('used_memory'); const mx = g('maxmemory'); if (mx) KVS.max = mx; KVS.pct = KVS.used && KVS.max ? +(KVS.used / KVS.max * 100).toFixed(1) : null; } catch (e) { KVS.note = 'INFO failed: ' + String(e.message).slice(0, 80); }
+  const dirs = {}; let n = 0; for (const [k, p] of stateList()) { try { const z = fs.statSync(p).size, d = k.split('/')[0]; dirs[d] = (dirs[d] || 0) + z; n++; } catch (e) {} }
+  KVS.dirs = Object.fromEntries(Object.entries(dirs).sort((a, b) => b[1] - a[1]).map(([d, z]) => [d, +(z / 1048576).toFixed(2)])); KVS.files = n;
+  const was = KVS.skipDecisions; KVS.skipDecisions = KVS.pct != null ? (was ? KVS.pct > 80 : KVS.pct > 85) : was;
+  if (KVS.skipDecisions !== was) say(`[kv] store at ${KVS.pct}% of ${Math.round(KVS.max / 1048576)} MiB: decision logs ${KVS.skipDecisions ? 'no longer copied to the store (kept on local disk)' : 'copied again'}`);
+}
 async function saveKV() {
   if (!kv || !LIVE || !started) return;
   try {
     await kv.set('mode', 'live');
+    await kvStats();
     for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size + ':' + st.ino; // inode: atomic saves (rename) change it
-      if (cache[k] === mark) continue; const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
+      if (cache[k] === mark) continue;
+      if (KVS.skipDecisions && k.startsWith('decisions/')) continue; const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
       await kv.set('f:' + k, t); cache[k] = mark; }
   } catch (e) { say('memory save failed: ' + e.message); }
 }
