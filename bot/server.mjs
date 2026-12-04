@@ -224,7 +224,9 @@ function jqPump() {
   JQ.q.sort((a, b) => a.prio - b.prio || a.seq - b.seq);
   const head = JQ.q[0];
   // during a rate-limit pause only an emergency exit may go, and only after a short wait
-  const pauseLeft = JQ.backoffUntil - t, gate = head.prio === 1 ? Math.min(pauseLeft, head.at + 300 - t) : pauseLeft;
+  // Dec 3 8:40 PM (FLOAT sell: 4 s from trigger to quote): every sell step (priority 1-3) now waits at most 0.3-0.6 s of a
+  // rate-limit pause, not the full pause (up to 5 s). Sells are rare, so this adds almost no load; the bot retries a refusal itself.
+  const pauseLeft = JQ.backoffUntil - t, gate = head.prio <= 3 ? Math.min(pauseLeft, head.at + (head.prio === 1 ? 300 : 600) - t) : pauseLeft;
   const wait = Math.max(gate, JQ.lastAt + JQ_GAP - t);
   // one of the parallel slots is kept free for protective sells (priority 1-3)
   if (JQ.active >= JQ_CONC || (JQ_CONC > 1 && head.prio > 3 && JQ.active >= JQ_CONC - 1)) return; // a finishing request pumps again
