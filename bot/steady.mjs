@@ -917,6 +917,17 @@ function confidence(price, info) {
   // 30 minutes. Strong signals (a real V-bounce) can still outweigh it; weak ones can't.
   const lossMin = S.lastLossAt && !S.pos ? (now() - S.lastLossAt) / 60e3 : 99;
   if (lossMin < 30) { const pen = Math.round(25 * (1 - lossMin / 30)); n -= pen; no.push(`just lost on this coin (−${pen}, fades in ${Math.ceil(30 - lossMin)} min)`); }
+  // Owner (Dec 4, 7:08 AM CT; rules 2026-12-04a): the free buyer/holder data (Jupiter tokens/v2 via dem-v1) and a volume
+  // climax are WEIGHTED, modest factors (net -10 .. +13), never hard gates. scoreOld = the score before them (kept for cmp).
+  const old = n; { const d = info?.dem, s1 = d?.s1h, s6 = d?.s6h, fresh = d && now() - d.at < 120e3;
+    if (fresh && s1) {
+      const bv = s1.buyVolume || 0, sv = s1.sellVolume || 0, share = bv + sv > 0 ? bv / (bv + sv) : null;
+      if (share != null && share > 0.55 && (s1.numNetBuyers || 0) > 0) { n += 5; yes.push('net buyers this hour (' + Math.round(share * 100) + '% buy volume)'); }
+      const ob1 = s1.numOrganicBuyers, ob6 = s6?.numOrganicBuyers; if (ob1 != null && ob6 > 0 && ob1 > ob6 / 6 * 1.2) { n += 3; yes.push('organic buyers picking up'); }
+      if ((s1.holderChange ?? 0) < 0) { n -= 5; no.push('holders falling this hour (−5)'); }
+      if ((s1.liquidityChange ?? 0) <= -5) { n -= 5; no.push('liquidity falling (' + s1.liquidityChange.toFixed(0) + '% this hour, −5)'); } }
+    const v5 = d?.ds?.volume?.m5, v6 = d?.ds?.volume?.h6; const climax = fresh && v5 > 0 && v6 > 0 ? v5 * 72 / v6 : null;
+    if (climax != null && climax >= 4) { n += 5; yes.push('volume climax (5-min volume ' + climax.toFixed(1) + 'x its 6-h pace)'); } }
   n = Math.max(0, n);
   // Owner (Dec 3 6:13 PM CT, "Yes to all"): the +20 for a clean rug check should not count as opportunity (rug safety is
   // already a hard gate). SHADOW: scoreNoRug is recorded beside the funded score. The plan to switch funded buys to it after
@@ -924,7 +935,7 @@ function confidence(price, info) {
   // ChatGPT (6:20 PM): don't just subtract 20 and keep 70. Normalize the opportunity points (max 80 once rug points are
   // gone) back to 0-100. Today's funded bar (70 incl. 20 rug points = 50 of 80 opportunity points) equals 62.5 normalized.
   const noRug = Math.max(0, n - (red ? 0 : 20)), noRugNorm = Math.round(noRug / 80 * 100);
-  return {score: n, scoreNoRug: noRugNorm, scoreNoRugRaw: noRug, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
+  return {score: n, scoreOld: Math.max(0, old), scoreNoRug: noRugNorm, scoreNoRugRaw: noRug, why: yes.join(', ') + (no.length ? ' | missing: ' + no.join(', ') : ''), lossPen: lossMin < 30};
 }
 // Owner (Dec 3, 1:24 PM CT): the "break-even" stop sits 1.5% above the buy price (was 0.5%), so a break-even exit
 // covers the swap fees and slippage instead of losing them (5 such exits lost $2.48 before this).
@@ -1217,7 +1228,7 @@ function cmpRecord(price, info, why, funded = false) {
   // (which already contains the buy-side cost), so paper and live can be compared trade by trade.
   if (funded && S.pos?.entry > 0) { const p = S.pos; plan = {...plan, live: true, effEntry: true, stopPct: p.stopFloor > 0 && p.stopFloor < p.entry ? Math.round((1 - p.stopFloor / p.entry) * 1e4) / 100 : plan.stopPct, arm: p.vp?.arm ?? plan.arm, tp1: p.vp?.tp1 ?? plan.tp1}; }
   const c2 = S.c2 || {}, tf = S.tfConf || {};
-  const scores = {v1: S.confidence ?? null, v1NoRug: S.confNoRug ?? null, v2: c2.score ?? null, v2best: c2.best ?? null, v3: S.v3?.score ?? null, v3type: S.v3?.type ?? null,
+  const scores = {v1: S.confidence ?? null, v1Old: S.confOld ?? null, up6h: (() => { const u = aboveLow6h(price); return u == null ? null : Math.round(u * 10) / 10; })(), lateBlock: (aboveLow6h(price) ?? 0) >= 25, v1NoRug: S.confNoRug ?? null, v2: c2.score ?? null, v2best: c2.best ?? null, v3: S.v3?.score ?? null, v3type: S.v3?.type ?? null,
     tfBest: tf.best ?? null, tf: tf.best ? tf[tf.best] ?? null : null, opp2: S.opp2?.primary ?? null, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null};
   const r = cmpNew({t: now(), price, plan, scores, meta: {coin: cfg.coinName, mint: MINT, src: 'bot', dem: info?.dem ? {...info.dem, ageS: Math.round((now() - info.dem.at) / 1000)} : null}});
   r.blocked = funded ? null : why ? why.split(/[(:0-9$]/)[0].trim().slice(0, 60) : 'none (all buy checks passed)'; r.funded = funded;
@@ -1308,7 +1319,17 @@ function entryQuality(price, info) {
   // Same data: 4 h blocks 9 of 268 moments that 3 h let through, never the reverse; -$0.48 vs -$1.87 over ~41 trades.
   const xs = S.hist.filter(([t]) => t >= now() - 4 * 3.6e6).map(x => x[1]);
   if (xs.length >= 30) { const avg = xs.reduce((a, b) => a + b, 0) / xs.length, ext = (price / avg - 1) * 100; if (ext >= 4) return 'Entry check: no chasing (' + ext.toFixed(1) + '% above its 4-hour average)'; }
+  // Owner (Dec 4, 7:08 AM CT, "fix this now"; rules 2026-12-04a): no buy 25%+ above the 6-hour low. Evidence: funded
+  // entries that far up lost -$0.71/trade (n 22) and -$1.05 per $10 on 1,712 skipped/shadow entries (MEMEBOT_REVIEW_FOLLOWUP_DEC4.md).
+  const up6 = aboveLow6h(price); if (up6 != null && up6 >= 25) return 'Entry check: late buy (' + up6.toFixed(0) + '% above the 6-hour low, limit 25%)';
   return null;
+}
+// % above the lowest price of the last 6 hours (hourly candle lows incl. the forming hour, plus the bot's own prices).
+// null when fewer than 4 hourly candles are loaded (then the rule does not block; it is recorded as unknown).
+function aboveLow6h(price) {
+  const h1 = (S.bars?.h1 || []).filter(b => b[0] >= now() - 6 * 3.6e6); if (h1.length < 4 || !(price > 0)) return null;
+  const own = S.hist.filter(([t]) => t >= now() - 6 * 3.6e6).map(x => x[1]);
+  const lo = Math.min(...h1.map(b => b[2]), ...(own.length ? own : [Infinity])); return lo > 0 ? (price / lo - 1) * 100 : null;
 }
 // MB-50 (ChatGPT 10:33 PM): a buy that memory pressure blocks is DEFERRED, never queued. The full rules run first; only a
 // buy that would otherwise go ahead is counted as deferred. Nothing is reserved or remembered: the next tick re-runs every
@@ -1743,7 +1764,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03m'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04a'; // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -1970,7 +1991,7 @@ async function step() {
     }
     S.waiting = S.pos ? 'Holding' : 'Just sold';
     if (S.pos && !S.exitPending) { // Dec 3 review fix: never add to a trade while its sell is failing
-      const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; S.lowConfSince = 0;
+      const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
       if (!exitBusy()) await maybeAdd(S.pos, px, info, C, T);
     }
@@ -2002,7 +2023,7 @@ async function step() {
     } catch (e) { S.adoptAt = now() - 8 * 60e3; log('Couldn\'t check the wallet for leftover ' + cfg.coinName + ' (' + String(e.message).slice(0, 80) + '). Trying again in 2 min.'); }
   }
   await refreshMarket();
-  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confNoRug = C0.scoreNoRug; S.confWhy = C0.why; S.strongBuy = null;
+  { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confOld = C0.scoreOld; S.confNoRug = C0.scoreNoRug; S.confWhy = C0.why; S.strongBuy = null;
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   // Confidence V3 (shadow only, no money): scored every tick while not holding, logs "would buy" moments and how they turned out.
@@ -2020,7 +2041,7 @@ async function step() {
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
-  const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
+  const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
   let pct = C.score >= 75 ? 25 : C.score >= 50 ? 15 : (cfg.buyPct ?? 10);
   if (cfg.kind === 'new') pct = Math.min(pct, 15);
   const halve = S.downMarket && C.score < 75;
