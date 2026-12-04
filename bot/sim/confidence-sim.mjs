@@ -114,6 +114,18 @@ function entries(coin, rule) {
 const half = arr => { const s = [...arr].sort((a, b) => a.at - b.at), m = s.length >> 1; return [s.slice(0, m), s.slice(m)]; };
 // rough 90% interval on expectancy (normal approx): shows how little 30-60 trades can prove
 const ci = rs => { const d = rs.filter(r => !r.open).map(r => r.pnl); if (d.length < 5) return null; const m = d.reduce((a, b) => a + b, 0) / d.length, sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / (d.length - 1)); return [+(m - 1.645 * sd / Math.sqrt(d.length)).toFixed(3), +(m + 1.645 * sd / Math.sqrt(d.length)).toFixed(3)]; };
+// EXIT_COMPARE=1: same entries, different profit locks (Dec 3 PQC review). Prints a table and writes exit-compare.json.
+if (process.env.EXIT_COMPARE) { const {M} = await import('./exit-sim.mjs'); const out = {};
+  const pick = ['A previous funded entry (momentum, hourly-up hard)', 'B4 same, 4-h average (as simulated)', 'V3 research score >= 70', 'C graduated proxy score >= 60 (risk fit hard)'];
+  const exits = Object.keys(M).filter(k => /^J |^W|^I3/.test(k));
+  for (const en of pick) { setSeed(12345); const E = coins.map(c => ({c, idx: entries(c, V[en])}));
+    for (const xn of exits) { const rs = E.flatMap(e => e.idx.map(({i, x}) => ({...simulate(e.c, i, M[xn], SCEN.typical), i, x}))), st = stats(rs);
+      const d = rs.filter(r => !r.open).map(r => r.pnl).sort((a, b) => b - a), m = a => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(3) : null;
+      const [h1, h2] = half(rs), stS = stats(E.flatMap(e => e.idx.map(({i}) => simulate(e.c, i, M[xn], SCEN.stressed))));
+      const cap = rs.filter(r => r.mfe >= 10 && !r.open), capAvg = cap.length ? +(cap.reduce((a, r) => a + (r.captured || 0), 0) / cap.length).toFixed(2) : null;
+      out[en + ' | ' + xn] = {n: st.complete, net: st.net, perTrade: st.expectancy, exTop1: m(d.slice(1)), exTop3: m(d.slice(3)), median: d.length ? +d[d.length >> 1].toFixed(3) : null, dev: stats(h1).expectancy, val: stats(h2).expectancy, stressedNet: stS.net, bigMoveCapture: capAvg, bigMoves: cap.length};
+      const o = out[en + ' | ' + xn]; console.log(en.slice(0, 22).padEnd(22), xn.slice(0, 44).padEnd(44), 'n', String(o.n).padStart(3), 'net', String(o.net).padStart(7), '/tr', String(o.perTrade).padStart(6), 'exTop1', String(o.exTop1).padStart(6), 'med', String(o.median).padStart(6), 'dev', String(o.dev).padStart(6), 'val', String(o.val).padStart(6), 'str', String(o.stressedNet).padStart(7), 'cap10+', o.bigMoveCapture, '(' + o.bigMoves + ')'); } }
+  fs.writeFileSync(OUT + '/exit-compare.json', JSON.stringify(out, null, 1)); process.exit(0); }
 const res = {at: new Date().toISOString(), candlesFrom: new Date(data.at).toISOString(), coins: coins.length, exitRules: 'J (live)', proxy: true, variants: {}}, rows = [];
 for (const [name, rule] of Object.entries(V)) {
   setSeed(12345);

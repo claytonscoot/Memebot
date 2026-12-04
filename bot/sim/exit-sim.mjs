@@ -56,6 +56,11 @@ M['J combined (live for new trades)'] = J;
 M['I1 J with 8% trail'] = {...J, trail: () => 8};
 M['I2 J with 16% trail'] = {...J, trail: () => 16};
 M['I3 J with volatility trail (3x hourly range, 6-20%)'] = {...J, trail: f => f.hrRange ? clamp(3 * f.hrRange, 6, 20) : 12};
+M['W1 J, swing lock 1.5x hourly swing'] = {...J, swingK: 1.5};
+M['W2 J, swing lock 2x hourly swing'] = {...J, swingK: 2};
+M['W3 J, swing lock 1.5x, only swing >= 4%'] = {...J, swingK: 1.5, swingMin: 4};
+M['W4 J, lock a third of the gain (not half)'] = {...J, lockFrac: 1 / 3};
+M['W5 J, swing lock 1x hourly swing'] = {...J, swingK: 1};
 M['K2 J, partial sale on % only (no $ minimum)'] = {...J, minGain: 'pct'};
 M['K3 J, partial sale if its own net profit >= $0.10'] = {...J, minGain: 'net'};
 M['K4 J, sell ALL when the partial would be too small'] = {...J, minGain: 'fullExit'};
@@ -76,7 +81,11 @@ function simulate(coin, i0, m, sc) {
     mfe = Math.max(mfe, (h / ent - 1) * 100); mae = Math.min(mae, (l / ent - 1) * 100);
     // stop level from what was known BEFORE this candle
     let lvl = stop;
-    if (peak >= ent * (1 + arm / 100)) { lvl = Math.max(lvl, ent * m.beFloor); if (m.halfLock) lvl = Math.max(lvl, ent * (1 + (peak / ent - 1) / 2), peak * (1 - trail / 100)); }
+    if (peak >= ent * (1 + arm / 100)) { lvl = Math.max(lvl, ent * m.beFloor); if (m.halfLock) { const lock = ent * (1 + (peak / ent - 1) * (m.lockFrac ?? 0.5));
+      // swing lock (Dec 3 PQC review): on coins that swing a lot, allow a pullback of k x the hourly swing from the peak
+      // instead of the half-gain lock, never under the break-even floor. Looser only when the swing is big.
+      const sw = m.swingK && f.hrRange && f.hrRange >= (m.swingMin ?? 0) ? peak * (1 - m.swingK * f.hrRange / 100) : null;
+      lvl = Math.max(lvl, sw != null ? Math.min(lock, sw) : lock, sw != null ? 0 : peak * (1 - trail / 100)); } }
     if (half) lvl = Math.max(lvl, ent * m.beFloor, peak * (1 - trail / 100));
     const tgt = ent * (1 + tp1 / 100), tHit = !half && h >= tgt * 1.003;
     if (l <= lvl) { if (tHit) amb++; sell(1, fillStop(i, lvl), i, lvl >= ent ? 'protective stop (gain locked)' : 'stop loss'); break; }
