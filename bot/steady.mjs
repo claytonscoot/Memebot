@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
+import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
@@ -1329,6 +1330,10 @@ const mcOrPx = v => { const m = mcapOf(v, info); return m ? k(m) + ' MC' : '$' +
 //  3. No chasing: skip when this hour's rise is over 0.6x the coin's normal hourly swing, or the price is 4%+ above its
 //     3-hour average (the sim used 4 h; the bot keeps 3 h of prices).
 // The normal hourly swing is the median of the last 20 hourly candles; without candles, the bot's own last 3 hours.
+// Job 1d (owner, Dec 4 ~12:07 PM CT, ceiling "Don't go past 18%"): for NEW buys the initial stop is the coin's normal
+// hourly swing + 3 points, never past -18%. A coin whose swing leaves under 2.5 points of cushion inside -18% (swing over
+// 15.5%) is still blocked by the swing-fit check. Replaces the flat -10% maximum initial stop for new buys only.
+const stopCap = p => p?.swStop?.pct ?? 10; // open trades from before swstop-v1 keep -10%
 function hourSwing() {
   const c = barRange('intraday'); if (c) return {pct: c, src: 'hourly candles'};
   const h = S.hist.filter(([t]) => t >= now() - 3 * 3.6e6); if (!h.length || now() - h[0][0] < 55 * 60e3) return null;
@@ -1343,7 +1348,7 @@ function entryQuality(price, info) {
   if (!sw) return 'Entry check: normal hourly swing not measured yet (needs hourly candles or 1 h of prices)';
   const s = sw.pct;
   S.entryQ = {swing: Math.round(s * 100) / 100, src: sw.src, at: now()};
-  if (s * 1.5 > 10) return 'Entry check: swings too much for the stop (normal hourly swing ' + s.toFixed(1) + '%, x1.5 is over the 10% stop cap)';
+  if (swingTooBig(s)) return 'Entry check: swings too much for the stop (normal hourly swing ' + s.toFixed(1) + '%; the stop is swing + 3 points but never past -' + SWSTOP_CEIL + '%)';
   if (s < 3) return 'Entry check: moves too little to beat trading costs (normal hourly swing ' + s.toFixed(1) + '%, needs 3%+)';
   if (info?.ch1h != null && info.ch1h > 0.6 * s) return 'Entry check: no chasing (up ' + info.ch1h.toFixed(1) + '% this hour, over 0.6x its normal ' + s.toFixed(1) + '% swing)';
   // Dec 3 6:25 PM CT: 4-hour average, the value the entry simulation tested (3 h was only the bot's memory length).
@@ -1691,7 +1696,7 @@ function setVolPlan(p, price) {
   // Owner + ChatGPT (Dec 3, 1:42 PM CT): an EXISTING open trade's stop is never widened (it can only move up).
   // A NEW trade (saved plan, under 10 min old) gets the swing-sized stop, still capped at -10%.
   const fresh = p.thesis && now() - p.at < 10 * 60e3;
-  if (!protectedNow && !(S.tune?.stopPct) && stop < price) p.stopFloor = fresh ? Math.max(stop, p.minStop || 0) : Math.max(p.stopFloor || 0, stop);
+  if (!protectedNow && !(S.tune?.stopPct) && !p.swStop && stop < price) p.stopFloor = fresh ? Math.max(stop, p.minStop || 0) : Math.max(p.stopFloor || 0, stop);
   log('Exit plan sized to ' + cfg.coinName + '\'s normal ' + cls + ' swing (' + p.vp.range + '% per bar): stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' + (old && Math.abs(old - p.stopFloor) > 1e-12 ? ', was ' + ((old / p.entry - 1) * 100).toFixed(1) + '%' : '') + '), profit lock from +' + p.vp.arm + '%, a third at +' + p.vp.tp1 + '%.');
   decide('vol_plan', {...p.vp, stopFloor: p.stopFloor, oldStop: old});
 }
@@ -1734,12 +1739,14 @@ function exitReason(p, price, prev, info) {
     // per-coin tuning from loss reviews (owner, Dec 3): a tuned stop replaces the support stop, never past -10%
     // Review fix 1 (Dec 3): a support stop that sits inside the coin's normal swing is moved down to 2.5x the swing
     // (still never wider than -10%), so ordinary noise doesn't stop the trade out.
-    const nz = noisePct(), noiseStop = nz ? p.entry * (1 - Math.min(10, 2.5 * nz) / 100) : 0;
+    const cap = stopCap(p), nz = noisePct(), noiseStop = nz ? p.entry * (1 - Math.min(cap, 2.5 * nz) / 100) : 0;
     const baseStop = supStop < price ? supStop : 0, sized = baseStop && noiseStop ? Math.min(baseStop, noiseStop) : (baseStop || noiseStop);
     p.noisePct = nz;
-    p.stopFloor = T.stopPct ? Math.max(p.entry * (1 - Math.min(10, T.stopPct) / 100), p.minStop || 0)
+    p.stopFloor = T.stopPct ? Math.max(p.entry * (1 - Math.min(cap, T.stopPct) / 100), p.minStop || 0)
+      : p.swStop ? Math.max(p.entry * (1 - p.swStop.pct / 100), p.minStop || 0) // swstop-v1: swing + 3 points, never past -18%
       : Math.max(p.entry * 0.9, sized, p.minStop || 0);
-    if (T.stopPct && p.stopFloor >= price) p.stopFloor = Math.max(p.entry * 0.9, supStop < price ? supStop : 0, p.minStop || 0);
+    if (T.stopPct && p.stopFloor >= price) p.stopFloor = Math.max(p.entry * (1 - cap / 100), supStop < price ? supStop : 0, p.minStop || 0);
+    if (p.swStop) decide('swing_stop', {...p.swStop, stopFloor: p.stopFloor, tuned: !!T.stopPct});
     log('New exit plan: stop ' + mcOrPx(p.stopFloor) + ' (' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%), a third at +' + (S.tune?.tp1 ?? 15) + '%, then a 12% trailing stop.' + (S.tune && (S.tune.stopPct || S.tune.tp1) ? ' (tuned for this coin)' : ''));
   }
   if (p.rules === 2 && !p.vp) setVolPlan(p, price);
@@ -1797,7 +1804,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04f'; // 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04g'; // 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -2248,7 +2255,7 @@ async function step() {
     const h24 = high24();
     if (r.rentSol) { S.rentLog = [...(S.rentLog || []), {at: now(), sig: r.sig, sol: r.rentSol, usd: r.rentUsd}].slice(-20); }
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin,
-      capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION,
+      capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, swStop: (() => { const sw = hourSwing(); return sw ? {v: SWSTOP_VERSION, swing: Math.round(sw.pct * 100) / 100, src: sw.src, pct: swingStopFor(sw.pct), ceil: SWSTOP_CEIL} : null; })(),
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
     if (stage) S.pos.stage = stage;
@@ -2279,7 +2286,7 @@ async function step() {
 function makeThesis(p, C, pct, total) {
   const tf = S.tfConf || null, cls = tf?.best || (S.bounceBuy ? 'intraday' : 'intraday');
   const res = S.levels?.resistance, sup = S.levels?.support;
-  const stopGuess = p.bounce?.stop || p.entry * 0.9, down = Math.min(10, Math.max(0, (1 - stopGuess / p.entry) * 100));
+  const stopGuess = p.bounce?.stop || p.entry * (1 - stopCap(p) / 100), down = Math.min(stopCap(p), Math.max(0, (1 - stopGuess / p.entry) * 100));
   const up = res && res > p.entry ? (res / p.entry - 1) * 100 : 15;
   return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, entryV3: S.v3?.score ?? null, opportunity: S.opp ? {type: S.opp.type, why: S.opp.why, v: S.opp.v} : null, opportunity2: S.opp2 ? {primary: S.opp2.primary, why: S.opp2.why, labels: S.opp2.labels, conflicts: S.opp2.conflicts, reliability: S.opp2.reliability, f: S.opp2.f, v: S.opp2.v} : null, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
     reason: S.bounceBuy ? 'Bounce at support: ' + S.bounceBuy.why : 'Buy rule passed', indicators: C.why, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) + '% of top coins rising this hour' + (S.downMarket ? ' (down market)' : '') : 'no market reading',
@@ -2332,7 +2339,7 @@ async function maybeAdd(p, px, info, C, T) {
   const room = PYR_CAP_USD - Math.max(p.cost, p.qty * px.coin);             // keep this coin at $20 or less (owner, 2:33 PM CT)
   let spend = Math.min(p.stage?.next?.length ? p.stage.max * p.stage.next[0] : base / 2 ** n, room, bal);
   { // worst case if the stop hits right after the add (2% slippage on the way out) must not lose more than the first buy risked
-    const first = p.capIn - (p.addLog || []).reduce((a, x) => a + (x.cost || 0), 0), risk = first * Math.min(10, p.thesis?.stopDistancePct ?? p.thesis?.expectedDownsidePct ?? 10) / 100;
+    const first = p.capIn - (p.addLog || []).reduce((a, x) => a + (x.cost || 0), 0), risk = first * Math.min(stopCap(p), p.thesis?.stopDistancePct ?? p.thesis?.expectedDownsidePct ?? stopCap(p)) / 100;
     const q2 = p.qty + spend / px.coin, avg2 = (p.cost + spend) / q2, floor2 = Math.max(p.stopFloor || 0, avg2 * BE_FLOOR, p.pbLow && p.pbLow * 0.98 > avg2 ? p.pbLow * 0.98 : 0);
     // ChatGPT #9/#12 (owner OK 1:45 PM CT): stress the exit at 5% slippage (our worst fills were 5-8%), and the add must
     // keep at least 80% of the profit the stop already protects.

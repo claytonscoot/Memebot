@@ -169,3 +169,9 @@ export const COIN_CAP_USD = 20;
 export function capFirstBuy(spend, cap = COIN_CAP_USD) { return Math.min(spend, cap); }
 export function countsAsLosingBuy(wholePnl) { return !(wholePnl > 0); }
 export function dailyBuyLimitHit(lossBuys, hasOpen, max) { return (lossBuys || 0) + (hasOpen ? 1 : 0) >= max; }
+
+// Job 1d (owner, Dec 4 ~12:07 PM CT; ceiling "Don't go past 18%"): initial stop for NEW buys = normal hourly swing + 3
+// points, never past -18%. The swing-fit buy check blocks a coin whose swing leaves under 2.5 points of cushion (over 15.5%).
+export const SWSTOP_VERSION = 'swstop-v1', SWSTOP_CUSHION = 3, SWSTOP_CEIL = 18, SWSTOP_MIN_CUSHION = 2.5;
+export const swingStopFor = sw => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(SWSTOP_CEIL, Math.max(3, sw) + SWSTOP_CUSHION) * 10) / 10;
+export const swingTooBig = sw => sw > SWSTOP_CEIL - SWSTOP_MIN_CUSHION;
