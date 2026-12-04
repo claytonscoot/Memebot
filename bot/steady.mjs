@@ -768,7 +768,7 @@ function levelsAt(price) {
   return {sup, res, next};
 }
 // LBUY: real-money switch for bot-side limit buys (owner's exact OK needed).
-const LBUY = true, LBUY_VERSION = 'lbuy-v1', LBUY_CONFIRM = false; // owner Dec 4 2:36 PM CT: "Yes" to "Yes, limit buys at the planned entry"
+const LBUY = true, LBUY_VERSION = 'lbuy-v1', LBUY_CONFIRM = true; // owner Dec 4 2:36 PM CT: "Yes" to "Yes, limit buys at the planned entry" // confirm: owner 2:39 PM CT "Yes confirm"
 // Bounce buy: price came down to a support line, held it, and is now bouncing up off it.
 function bounceCheck(price) {
   if (!S.levels) return {why: 'Loading the 1h/daily/weekly chart lines'};
