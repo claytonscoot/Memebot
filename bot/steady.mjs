@@ -852,6 +852,7 @@ function noteRug(info) {
 const rugAt = mins => { const t = now() - mins * 60e3; return (S.rug || []).filter(r => r[0] >= t); };
 const maxOf = (rows, i) => Math.max(...rows.map(r => r[i]).filter(Number.isFinite));
 const minOf = (rows, i) => Math.min(...rows.map(r => r[i]).filter(Number.isFinite));
+const RUG_CONFIRM = true, RUG_LIQ_CONFIRM_MIN = 3, RUG_CONFIRM_VERSION = 'rugc-v1';
 function rugFlags(info, holding) {
   if (!cfg.rugGuard || !info) return null;
   const f = [], h1 = rugAt(60), m10 = rugAt(10);
@@ -863,7 +864,13 @@ function rugFlags(info, holding) {
   // Dec 3 look-back on WARREN: both "liquidity pulled ~40%" sells were one bad reading (58K and 63K between 96-100K
   // readings). While holding, a liquidity drop now has to show on two readings in a row (about 15 sec) to count.
   const prevLiq = holding && S.rug?.length >= 2 ? S.rug[S.rug.length - 2][1] : null;
-  const liqLow = (lim) => info.liq < lim && (!holding || (Number.isFinite(prevLiq) && prevLiq < lim));
+  // Dec 4 (owner, RINGS sold on a likely false 38% reading, then spiked): while holding, a liquidity drop must stay
+  // under the limit for RUG_LIQ_CONFIRM_MIN minutes on every reading (rugc-v1). If the price is also 10%+ under its
+  // 10-min high, the old 2-readings rule still sells at once. Mint/freeze/dev/holder flags are unchanged.
+  const hs0 = S.hist.filter(([t]) => t >= now() - 10 * 60e3).map(x => x[1]), pxDrop10 = hs0.length ? (1 - hs0[hs0.length - 1] / Math.max(...hs0)) * 100 : 0;
+  const liqHeld = (lim) => { const w = (S.rug || []).filter(r => r[0] >= now() - RUG_LIQ_CONFIRM_MIN * 60e3);
+    return w.length >= 2 && w[0][0] <= now() - (RUG_LIQ_CONFIRM_MIN - 0.5) * 60e3 && w.every(r => !Number.isFinite(r[1]) || r[1] < lim); };
+  const liqLow = (lim) => info.liq < lim && (!holding || (Number.isFinite(prevLiq) && prevLiq < lim && (!RUG_CONFIRM || pxDrop10 >= 10 || liqHeld(lim))));
   if (Number.isFinite(info.liq) && Number.isFinite(liqHi) && liqLow(liqHi * (1 - (cfg.rugLiqDropPct ?? 30) / 100))) f.push('liquidity pulled ' + Math.round((1 - info.liq / liqHi) * 100) + '%');
   else if (Number.isFinite(info.liq) && Number.isFinite(liqHi10) && liqLow(liqHi10 * 0.8)) f.push('liquidity fell ' + Math.round((1 - info.liq / liqHi10) * 100) + '% in 10 min');
   if (!holding && Number.isFinite(info.top10) && info.top10 > (cfg.maxTop10Pct ?? 40)) f.push('top 10 wallets hold ' + Math.round(info.top10) + '%');
@@ -1896,7 +1903,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04h'; // 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04i'; // 04i (Dec 4 ~4 PM CT, owner): while holding, a liquidity-drop rug sell needs the drop held 3 min (rugc-v1) unless price is 10%+ under its 10-min high. 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
