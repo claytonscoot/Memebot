@@ -1764,6 +1764,8 @@ async function step() {
   { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confNoRug = C0.scoreNoRug; S.confWhy = C0.why; S.strongBuy = null;
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
+  // Confidence V3 (shadow only, no money): scored every tick while not holding, logs "would buy" moments and how they turned out.
+  try { S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
   trackRejects(px.coin, why);
@@ -1777,7 +1779,7 @@ async function step() {
   const total = Math.max(cash, (live && now() - (S.walletTotalAt || 0) < 15 * 60e3 ? S.walletTotalUsd : null) || 0, live ? cash + openTradesUsd() : 0); // Dec 3: was cash-only when the wallet read failed
   // Owner (Dec 3): size by confidence. High (75+) = 25% of the total balance, medium (50-74) = 15%, low = 10%.
   // A down market halves only low/medium buys. Brand-new coins top out at 15%.
-  const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; try { S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) {}
+  const C = confidence(px.coin, info); S.confidence = C.score; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
   let pct = C.score >= 75 ? 25 : C.score >= 50 ? 15 : (cfg.buyPct ?? 10);
   if (cfg.kind === 'new') pct = Math.min(pct, 15);
   const halve = S.downMarket && C.score < 75;
