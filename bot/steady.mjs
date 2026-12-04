@@ -1159,6 +1159,17 @@ function entryQuality(price, info) {
 }
 function canBuy(price, info) {
   if (S.pos) return 'Already holding';
+  // Re-entry after a WINNING sale (Dec 3 8:55 PM; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
+  // No waiting time (owner: no cooldowns). Evidence instead: buy again only when the price is back ABOVE the sale price
+  // (renewed strength), or after it has fallen at least 2x the coin's hourly swing under the sale (a new, separate move).
+  // Re-entry sim on real candles (3 entry sets): "price above the previous winning exit" was the only rule that improved
+  // total net AND drawdown in all three (after-win re-entries: -0.41 -> -0.35, -0.30 -> -0.15, -0.24 -> +0.22 per trade).
+  // After a LOSING sale the owner's existing rule (price back above the sell) still applies on its own.
+  if (S.lastWinExit) { const w = S.lastWinExit, sw = Math.max(2, (hourSwing()?.pct) || 3);
+    if (price > w.price) { decide('reentry_ok', {why: 'price back above the winning sale', price, exit: w.price}); S.lastWinExit = null; }
+    else if (price <= w.price * (1 - 2 * sw / 100)) { decide('reentry_ok', {why: 'new move: fell ' + (2 * sw).toFixed(1) + '%+ under the winning sale', price, exit: w.price}); S.lastWinExit = null; }
+    else return 'Re-entry after a winning sale: waiting for the price to go back above the sale (' + mcOrPx(w.price) + ') or a new setup at least ' + (2 * sw).toFixed(1) + '% lower';
+  }
   { const pz = live && buyPause(); if (pz) return 'Buying is PAUSED (' + pz + '). Open trades keep their stops.'; }
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
@@ -1439,7 +1450,13 @@ function setVolPlan(p, price) {
 }
 function exitReason(p, price, prev, info) {
   const ch = (price / p.entry - 1) * 100;
-  p.peak = Math.max(p.peak, price); p.low = Math.min(p.low ?? p.entry, price);
+  // Dec 3 8:55 PM (FLOAT 8:05 PM and PQC 6:24 PM): both profit locks were armed by ONE price spike that the next reading
+  // erased (FLOAT jumped +5.5% in one step, peak +7.1% -> lock +3.6% -> sold 3 s later). A jump of more than 4% in a single
+  // step now counts for the high only up to the coin's normal per-bar swing (1.5-4%) until the next reading confirms it (if the price stays up, the next step
+  // counts in full). The raw high is kept separately. Existing stops are never lowered; this only keeps a one-tick spike
+  // from arming a profit lock.
+  p.rawPeak = Math.max(p.rawPeak ?? p.peak, price);
+  { const cap = 1 + Math.max(1.5, Math.min(4, Number(p.vp?.range) || 4)) / 100; p.peak = Math.max(p.peak, prev ? Math.min(price, prev * cap) : price); } p.low = Math.min(p.low ?? p.entry, price);
   if (prev && price / prev - 1 <= -0.4) return ['Crashed ' + Math.round((1 - price / prev) * 100) + '% in 15 seconds (rug?)', true];
   if (info && info.freezeOff === false) return ['Freeze authority turned on (danger)', true];
   const red = rugFlags(info, Math.max(1, (now() - p.at) / 60e3));
@@ -1532,7 +1549,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-03j'; // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-03k'; // bump when buy/exit rules change, so results can be compared by version
 // Only the server copy holding the trading lock may send (the server renews a lease file every 10 s).
 // Only the copy holding a freshly confirmed lock may sign and send. Anything else: nothing is sent.
 function leaseProblem(kind) {
@@ -1609,6 +1626,7 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
     fill: p.qty > 0 ? out / p.qty : null, slipVsTriggerPct: p.qty > 0 && px.coin ? ((out / p.qty) / px.coin - 1) * 100 : null});
   if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
+  S.lastWinExit = pnl != null && pnl > 0 ? {price: px.coin, at: now(), why, conf: S.confidence ?? null, floor: p.stopFloor ?? null, pnl} : null;
   S.lastExitRug = /^Rug/.test(why); if (S.lastExitRug) S.rugBlockedAt = now();
   if (S.lastExitRug) { // remember it: the next buy of this coin has to pass a re-check (owner, Dec 3)
     const recent = (S.rugExits || []).filter(t => t >= now() - 2 * 3.6e6); recent.push(now()); S.rugExits = recent;
@@ -1944,7 +1962,7 @@ const save = () => { S.updated = now(); S.cfg = cfg; fs.writeFileSync(STATE_FILE
 
 live = await setupLive().catch(e => { log('LIVE setup refused: ' + e.message); S.lastError = e.message; return null; });
 if (live && S.mode !== 'live') { // first live run: start a clean record so paper results don't mix in
-  const keep = {log: S.log, liveHistory: S.liveHistory, needRecover: S.needRecover, lastStopPrice: S.lastStopPrice ?? S.liveHistory?.closed?.[0]?.exit};
+  const keep = {log: S.log, liveHistory: S.liveHistory, lastWinExit: S.lastWinExit, needRecover: S.needRecover, lastStopPrice: S.lastStopPrice ?? S.liveHistory?.closed?.[0]?.exit};
   S = fresh(); Object.assign(S, keep); S.mode = 'live';
   if (S.liveHistory) { S.totalPnl = S.liveHistory.totalPnl || 0; S.closed = S.liveHistory.closed || []; S.liveHistory = null; } // continue the real record
   log('LIVE trading switched on with bot wallet ' + live.addr);

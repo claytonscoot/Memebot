@@ -114,6 +114,45 @@ function entries(coin, rule) {
 const half = arr => { const s = [...arr].sort((a, b) => a.at - b.at), m = s.length >> 1; return [s.slice(0, m), s.slice(m)]; };
 // rough 90% interval on expectancy (normal approx): shows how little 30-60 trades can prove
 const ci = rs => { const d = rs.filter(r => !r.open).map(r => r.pnl); if (d.length < 5) return null; const m = d.reduce((a, b) => a + b, 0) / d.length, sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / (d.length - 1)); return [+(m - 1.645 * sd / Math.sqrt(d.length)).toFixed(3), +(m + 1.645 * sd / Math.sqrt(d.length)).toFixed(3)]; };
+// REENTRY=1 (Dec 3 FLOAT rebuy): trade each coin in sequence (one position at a time, no 12-h spacing). After a WINNING
+// exit, the next buy must also pass the re-entry rule being tested; after a LOSING exit every variant uses the owner's
+// live rule (price back above the sell). Same entry signal, same J exits, same costs for all variants.
+if (process.env.REENTRY) {
+  const sigOf = V[process.env.REENTRY_ENTRY || 'C graduated proxy score >= 60 (risk fit hard)'];
+  const COSTP = COST;
+  const R = {
+    'A unrestricted (live today)': () => true,
+    'B price above previous exit': (x, e) => x.c > e.exitPx,
+    'C fresh signal (signal switched off at least once since the exit)': (x, e) => e.signalOff,
+    'D recovery: dipped >= 1x hourly swing under the exit, now back above the lock level': (x, e) => e.dipped && x.c > e.lvl,
+    'E cost-aware: expected move (1.5x swing) >= 2x costs and score >= score at exit + 5': (x, e) => 1.5 * x.hrRange >= 2 * COSTP && x.sc >= e.scoreAtExit + 5,
+    'G B or D (renewed strength above the exit, or a real dip-and-recovery)': (x, e) => x.c > e.exitPx || (e.dipped && x.c > e.lvl),
+    'F C and (B or D) and E': (x, e) => e.signalOff && (x.c > e.exitPx || (e.dipped && x.c > e.lvl)) && 1.5 * x.hrRange >= 2 * COSTP && x.sc >= e.scoreAtExit + 5,
+  };
+  const out = {};
+  for (const [rn, rule] of Object.entries(R)) { setSeed(12345); const rs = [];
+    for (const c of coins) { const b = c.bars; let i = 300, ex = null;
+      while (i < b.length - 13) {
+        const x = look(b, i); const sc = score(x); x.sc = sc?.score ?? -1; x.rnd = rand();
+        const sig = sigOf(x);
+        if (ex && !sig) ex.signalOff = true;
+        if (ex && x.c <= ex.exitPx * (1 - (ex.swing || 3) / 100)) ex.dipped = true;
+        let ok = sig;
+        if (ok && ex) ok = ex.win ? rule(x, ex) : x.c > ex.exitPx;
+        if (!ok) { i++; continue; }
+        const r = simulate(c, i, J, SCEN.typical); rs.push({...r, reentry: !!ex, afterWin: !!ex?.win, gapMin: ex ? (b[i][0] - ex.at) / 60e3 : null});
+        if (r.open || r.endI == null) break;
+        const xe = look(b, r.endI); const se = score(xe);
+        ex = {win: r.pnl > 0, exitPx: b[r.endI][4], lvl: r.exitLvl || b[r.endI][4], at: b[r.endI][0], swing: x.hrRange, scoreAtExit: se?.score ?? x.sc, signalOff: false, dipped: false};
+        i = r.endI + 1; } }
+    const d = rs.filter(r => !r.open).map(r => r.pnl).sort((a, b) => b - a), m = a => a.length ? +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(3) : null, st = stats(rs);
+    const re = rs.filter(r => r.afterWin && !r.open), [h1, h2] = half(rs);
+    let peakEq = 0, eq = 0, dd = 0; for (const r of [...rs].sort((a, b) => a.at - b.at)) { if (r.open) continue; eq += r.pnl; peakEq = Math.max(peakEq, eq); dd = Math.min(dd, eq - peakEq); }
+    const gw = d.filter(v => v > 0).reduce((a, v) => a + v, 0), gl = -d.filter(v => v < 0).reduce((a, v) => a + v, 0);
+    out[rn] = {trades: st.complete, net: st.net, perTrade: st.expectancy, median: d.length ? +d[d.length >> 1].toFixed(3) : null, exTop1: m(d.slice(1)), profitFactor: gl ? +(gw / gl).toFixed(2) : null, maxDrawdown: +dd.toFixed(2), worst: d.length ? +d[d.length - 1].toFixed(2) : null,
+      costsPaid: +rs.reduce((a, r) => a + (r.costs || 0), 0).toFixed(2), reentriesAfterWin: re.length, reentryAfterWinNet: +re.reduce((a, r) => a + r.pnl, 0).toFixed(2), reentryAfterWinPerTrade: m(re.map(r => r.pnl)), quickReentries30m: re.filter(r => r.gapMin <= 30).length, dev: stats(h1).expectancy, val: stats(h2).expectancy};
+    const o = out[rn]; console.log(rn.slice(0, 60).padEnd(60), 'n', String(o.trades).padStart(4), 'net', String(o.net).padStart(8), '/tr', String(o.perTrade).padStart(6), 'PF', o.profitFactor, 'DD', o.maxDrawdown, 'costs', o.costsPaid, '| after-win re-entries', o.reentriesAfterWin, 'net', o.reentryAfterWinNet, '/tr', o.reentryAfterWinPerTrade, '<=30m', o.quickReentries30m, '| dev', o.dev, 'val', o.val); }
+  fs.writeFileSync(OUT + '/reentry-compare.json', JSON.stringify({entry: process.env.REENTRY_ENTRY || 'C graduated proxy score >= 60 (risk fit hard)', variants: out}, null, 1)); process.exit(0); }
 // EXIT_COMPARE=1: same entries, different profit locks (Dec 3 PQC review). Prints a table and writes exit-compare.json.
 if (process.env.EXIT_COMPARE) { const {M} = await import('./exit-sim.mjs'); const out = {};
   const pick = ['A previous funded entry (momentum, hourly-up hard)', 'B4 same, 4-h average (as simulated)', 'V3 research score >= 70', 'C graduated proxy score >= 60 (risk fit hard)'];

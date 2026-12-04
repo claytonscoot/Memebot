@@ -73,7 +73,7 @@ function simulate(coin, i0, m, sc) {
   const b = coin.bars, f = features(b, i0), ent = b[i0 + 1][1] * (1 + sc.slip); // buy at next candle's open
   const cost = SIZE + SIZE * FEE_SIDE + NET_FEE; let qty = SIZE / ent, out = 0, costs = SIZE * FEE_SIDE + NET_FEE;
   const stopPct = m.stopPct(f), arm = m.armPct(f), tp1 = m.tp1(f), trail = m.trail(f);
-  let stop = ent * (1 - stopPct / 100), peak = ent, half = false, reduced = false, mfe = 0, mae = 0, amb = 0, parts = 0, why = null, endI = null;
+  let lastLvl = null, stop = ent * (1 - stopPct / 100), peak = ent, half = false, reduced = false, mfe = 0, mae = 0, amb = 0, parts = 0, why = null, endI = null;
   const sell = (frac, px, i, w) => { const q = qty * frac, gross = q * px, fee = gross * FEE_SIDE + NET_FEE; out += gross - fee; costs += fee; qty -= q; parts++; if (qty <= 1e-12 || frac >= 1) { why = w; endI = i; } };
   const fillStop = (i, lvl) => { const bar = b[i]; let px = Math.min(lvl, bar[1]); if (sc.delay && b[i + 1]) px = Math.min(px, b[i + 1][1]); return px * (1 - sc.stopSlip); };
   for (let i = i0 + 1; i < Math.min(b.length, i0 + 1 + MAX_OBS); i++) {
@@ -88,6 +88,7 @@ function simulate(coin, i0, m, sc) {
       lvl = Math.max(lvl, sw != null ? Math.min(lock, sw) : lock, sw != null ? 0 : peak * (1 - trail / 100)); } }
     if (half) lvl = Math.max(lvl, ent * m.beFloor, peak * (1 - trail / 100));
     const tgt = ent * (1 + tp1 / 100), tHit = !half && h >= tgt * 1.003;
+    lastLvl = lvl;
     if (l <= lvl) { if (tHit) amb++; sell(1, fillStop(i, lvl), i, lvl >= ent ? 'protective stop (gain locked)' : 'stop loss'); break; }
     if (tHit) {
       const gainUsd = qty * tgt - SIZE - 0.1, third = qty / 3 * tgt, thirdNet = third * (1 - FEE_SIDE) - NET_FEE - (SIZE / 3 + costs / 3);
@@ -107,7 +108,7 @@ function simulate(coin, i0, m, sc) {
   const value = out + (open ? qty * lastC * (1 - FEE_SIDE) - (qty > 0 ? NET_FEE : 0) : 0);
   const pnl = value - SIZE - (SIZE * FEE_SIDE + NET_FEE);
   return {coin: coin.symbol, mint: coin.mint, at: b[i0][0], open, why: why || 'still open at end of window', pnl, mfe, mae, amb, parts, costs,
-    holdMin: ((endI ?? Math.min(b.length - 1, i0 + MAX_OBS)) - i0) * 5, stopPct, arm, tp1, trail, hrRange: f.hrRange, captured: mfe > 0 ? (pnl / SIZE * 100) / mfe : null};
+    endI: endI ?? null, exitLvl: why ? lastLvl : null, holdMin: ((endI ?? Math.min(b.length - 1, i0 + MAX_OBS)) - i0) * 5, stopPct, arm, tp1, trail, hrRange: f.hrRange, captured: mfe > 0 ? (pnl / SIZE * 100) / mfe : null};
 }
 function stats(rs) {
   const done = rs.filter(r => !r.open), w = done.filter(r => r.pnl > 0), l = done.filter(r => r.pnl <= 0), sum = a => a.reduce((s, r) => s + r.pnl, 0);
