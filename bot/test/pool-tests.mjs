@@ -13,11 +13,12 @@ test('does not park at 50+ confidence or before 10 min low', () => {
 test('parks sooner (5 min) under memory pressure', () => { ok(decide({hunt: [bot('a', {lowSince: T - 6 * M})], parked: {}, t: T, level: 1}).park.length === 1, 'not parked at level 1'); });
 test('keeps the thread when there is a setup sign (momentum, not near support)', () => {
   ok(decide({hunt: [bot('a', {sig: {score: 20, supportPts: 0, ch1h: 4.5}})], parked: {}, t: T}).park.length === 0, 'parked despite momentum'); });
-test('wake signals: score, support, momentum, daily strength', () => {
-  ok(wakeWhy({score: 52}) && wakeWhy({score: 41, supportPts: 10}) && wakeWhy({score: 10, ch1h: 3.2}) && wakeWhy({score: 10, ch24h: 9}), 'missing a wake'); ok(!wakeWhy({score: 30, supportPts: 0, ch1h: 1, ch24h: 2}), 'woke without signal');
+test('wake signals: score JUMP, momentum, daily strength; a high standing score alone does NOT block parking (v1 bug: nothing parked)', () => {
+  ok(wakeWhy({score: 10, f: {scoreJump: 12}}) && wakeWhy({score: 10, ch1h: 3.2}) && wakeWhy({score: 10, ch24h: 9}), 'missing a wake'); ok(!wakeWhy({score: 30, supportPts: 0, ch1h: 1, ch24h: 2}), 'woke without signal');
+  ok(!wakeWhy({score: 85, supportPts: 10, ch1h: 1, ch24h: 2}), 'standing score woke'); ok(decide({hunt: [bot('a', {sig: {score: 80, supportPts: 10, ch1h: 0, ch24h: 0}})], parked: {}, t: T}).park.length === 1, 'high-score weak coin not parked');
   return 'breakouts and daily strength wake a coin even far from support'; });
 test('wakes at most 3 per check, best first, and only with free slots', () => {
-  const parked = Object.fromEntries('abcde'.split('').map((k, i) => [k, {since: T - 60 * M, sig: {score: 50 + i}}]));
+  const parked = Object.fromEntries('abcde'.split('').map((k, i) => [k, {since: T - 60 * M, sig: {score: 50 + i, f: {scoreJump: 10 + i}}}]));
   const d = decide({hunt: [], parked, t: T, lastProbeAt: T}); ok(d.wake.length === 3 && d.wake[0].key === 'e', JSON.stringify(d.wake));
   ok(decide({hunt: [], parked, t: T, lastProbeAt: T, freeSlots: 1}).wake.length === 1, 'slot limit ignored');
   ok(decide({hunt: [], parked, t: T, level: 2}).wake.length === 0, 'woke at level 2'); });
@@ -44,7 +45,7 @@ test('confidence rising 5+ points in 5 min = developing: keeps the thread', () =
   ok(decide({hunt: [bot('a', {conf: 38, confHist})], parked: {}, t: T}).park.length === 0, 'parked a developing coin'); });
 test('replacement pressure: weak falling coin parks early (5 min) when a stronger parked coin waits for a slot', () => {
   const h = bot('a', {conf: 20, startedAt: T - 6 * M, lowSince: T - 6 * M, confHist: [[T - 5 * M, 25], [T - 2 * M, 22], [T, 20]]});
-  const parked = {p: {since: T - 60 * M, sig: {score: 60}}};
+  const parked = {p: {since: T - 60 * M, sig: {score: 60, f: {breakout: true}}}};
   const d = decide({hunt: [h], parked, t: T, level: 1, freeSlots: 0, lastProbeAt: T});
   ok(d.park.length === 1 && d.park[0].key === 'a' && d.wake.length === 1 && d.wake[0].key === 'p', JSON.stringify(d));
   ok(decide({hunt: [h], parked: {}, t: T, level: 1, freeSlots: 0}).park.length === 0, 'early park without a waiting coin');

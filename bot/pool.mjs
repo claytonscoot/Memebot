@@ -28,8 +28,6 @@ export const P = {
   fastParkMinRun: 5,   // replacement pressure: minimum run before an early park
   fastParkConf: 35,    // replacement pressure: only coins under this and not rising
   risingPts: 5,        // confidence up this many points over the last ~5 min = developing, keep the thread
-  wakeScore: 50,       // wake: discovery score at/above this
-  wakeSupportScore: 40,// wake: within reach of a support line (support part > 0) and score at/above this
   wakeMomentum: 3,     // wake: UP 3%+ vs the hourly close ~1 h ago (positive only)
   wakeDay: 8,          // wake: UP 8%+ vs the hourly close ~24 h ago (positive only)
   wakeScoreJump: 10,   // wake: discovery score up 10+ since the coin was parked
@@ -86,8 +84,9 @@ export function features({h1 = [], price = null, t = Date.now(), info = null, su
 // cls: 'momentum' | 'structure' | 'participation' | 'recovery check'. Every trigger that fires is listed (for the wake record).
 export function wakeWhy(s) {
   const tr = [], f = s.f || {};
-  if (s.score != null && s.score >= P.wakeScore) tr.push(['score', `discovery score ${s.score}`, 'structure']);
-  if (s.supportPts > 0 && s.score != null && s.score >= P.wakeSupportScore) tr.push(['support', `near support, score ${s.score}`, 'structure']);
+  // v1 woke (and refused to park) on a STATIC discovery score of 50+ or "near support with 40+". Live check 11:46 PM CT: every
+  // rotating coin had discovery 60-90 (that score is how it got promoted), so in 31 minutes not one coin parked. A coin's
+  // standing score is the reason it is on the hunt list, not a sign of a new setup; only a CHANGE in it wakes (scoreJump).
   if (f.scoreJump != null && f.scoreJump >= P.wakeScoreJump) tr.push(['scoreJump', `discovery score up ${f.scoreJump} since parked`, 'structure']);
   if (f.higherLow) tr.push(['higherLow', 'three rising hourly lows', 'structure']);
   if (f.breakout) tr.push(['breakout', 'price above the last 7 hourly highs', 'momentum']);

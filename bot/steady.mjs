@@ -88,7 +88,8 @@ catch (e) {
   if (bak) { S = bak; loadNote = 'State file was damaged (' + String(e.message).slice(0, 60) + '): loaded the last good copy'; try { fs.copyFileSync(STATE_FILE, STATE_FILE + '.bad'); } catch (e3) {} }
   else { S = fresh(); if (fs.existsSync(STATE_FILE)) { loadNote = 'State file was damaged and no good copy exists: started a clean record (wallet check will find any coins held)'; try { fs.copyFileSync(STATE_FILE, STATE_FILE + '.bad'); } catch (e3) {} } }
 }
-const log = msg => { if (S.log[0]?.[1] === msg) { S.log[0][0] = now(); return; } S.log.unshift([now(), msg]); S.log = S.log.slice(0, 300); console.log(new Date().toISOString().slice(11, 19), msg); };
+const QUIET = {on: false}; // PP2 shadow runs the buy rules silently
+const log = msg => { if (QUIET.on) return; if (S.log[0]?.[1] === msg) { S.log[0][0] = now(); return; } S.log.unshift([now(), msg]); S.log = S.log.slice(0, 300); console.log(new Date().toISOString().slice(11, 19), msg); };
 
 // ---------- market data ----------
 async function getJSON(url, opts = {}) {
@@ -1308,6 +1309,28 @@ function canBuy(price, info) {
   d.lastAt = Date.now();
   return 'Server memory is high: this buy is deferred (not queued); it is re-checked from scratch when memory recovers. Stops and sells keep running';
 }
+// PP2 shadow (ChatGPT 11:41 PM post-pump review, trimmed by the coordinator; RESEARCH ONLY, frozen as pp2-v1). When the
+// post-pump rule blocks a buy, re-run the remaining buy rules once WITHOUT it (bot state saved and restored around the
+// call, so nothing changes), and record (a) whether post-pump was the ONLY failing rule, and (b) whether PP2 (post-pump
+// as a 10-point confidence penalty instead of a block) would have bought. Outcomes settle like the skipped-buy tracker.
+// Never buys, never changes a trade.
+let PP_SKIP = false;
+const PP2 = {v: 'pp2-v1', penalty: 10, need: 70};
+function ppShadow(price, info, off) {
+  const L = S.pp2Log ||= [], last = L[L.length - 1];
+  if (last && now() - last.at < 30 * 60e3) return; // one per 30 min per coin (same episode)
+  const keep = ['rugBlockedAt', 'downMarket', 'buyAt', 'buyNow', 'bounceBuy', 'bounceWhy', 'needRecover', 'lastStopPrice', 'reviews', 'tune'], snap = {};
+  for (const k2 of keep) snap[k2] = S[k2] === undefined ? undefined : JSON.parse(JSON.stringify(S[k2]));
+  let other = null, C = null;
+  try { PP_SKIP = true; QUIET.on = true; other = canBuyRules(price, info); C = confidence(price, info); } catch (e) { other = 'shadow error: ' + e.message; }
+  finally { PP_SKIP = false; QUIET.on = false; for (const k2 of keep) { if (snap[k2] === undefined) delete S[k2]; else S[k2] = snap[k2]; } }
+  const conf = C?.score ?? null, pp2Buy = other == null && conf != null && conf - PP2.penalty >= PP2.need;
+  L.push({at: now(), v: PP2.v, price, off: +off.toFixed(1), ch24h: info.ch24h ?? null, ch1h: info.ch1h ?? null, conf, onlyRule: other == null, other: other ? String(other).split(/[(:0-9$]/)[0].trim().slice(0, 50) : null, pp2Buy, max: price, min: price, done: false});
+  S.pp2Log = L.filter(r => !r.done || now() - r.at < 72 * 3.6e6).slice(-40);
+}
+function ppSettle(price) { for (const r of S.pp2Log || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
+  if (!r.first && price >= r.price * 1.10) r.first = 'up10'; else if (!r.first && price <= r.price * 0.95) r.first = 'down5';
+  if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; } } }
 function canBuyRules(price, info) {
   if (S.pos) return 'Already holding';
   // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
@@ -1349,7 +1372,7 @@ function canBuyRules(price, info) {
     const hi = high24();
     if (hi) {
       const off = (1 - price / hi) * 100, h15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3), falling = h15.length >= 3 && price < h15[0][1];
-      if (falling && (off >= 35 || (off >= 20 && info.ch24h >= 100))) return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)';
+      if (falling && (off >= 35 || (off >= 20 && info.ch24h >= 100)) && !PP_SKIP) { ppShadow(price, info, off); return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)'; }
     }
   }
   if (S.tune?.needBuyers && !(info?.buy5m > info?.sell5m)) return 'Lesson from a loss on this coin: needs more buyers than sellers (5 min) first';
@@ -1965,7 +1988,7 @@ async function step() {
   try { S.opp = classifyOpp(px.coin, info); try { S.opp2 = classifyOpp2(px.coin, info); } catch (e) { S.opp2 = {v: 'opp-v2', primary: 'error', why: String(e.message).slice(0, 80)}; } S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
-  trackRejects(px.coin, why);
+  trackRejects(px.coin, why); ppSettle(px.coin);
   { const cat = (why || 'buy').split(/[(:0-9$]/)[0].trim().slice(0, 60); if (cat !== S.lastSkipCat) { S.lastSkipCat = cat; decide('reason', {why: why || 'all checks passed', price: px.coin, conf: S.confidence ?? null}); } }
   if (why) return;
   // Owner (Dec 2): no fixed dollar buys. Every buy is a share of the TOTAL balance (SOL + coins held in the bot wallet):

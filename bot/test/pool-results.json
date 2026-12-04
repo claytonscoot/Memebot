@@ -1,5 +1,5 @@
 {
- "at": "2026-12-04T05:44:45.354Z",
+ "at": "2026-12-04T05:48:16.488Z",
  "results": [
   {
    "name": "weak idle bot is parked",
@@ -27,7 +27,7 @@
    "notes": ""
   },
   {
-   "name": "wake signals: score, support, momentum, daily strength",
+   "name": "wake signals: score JUMP, momentum, daily strength; a high standing score alone does NOT block parking (v1 bug: nothing parked)",
    "ok": true,
    "notes": "breakouts and daily strength wake a coin even far from support"
   },
