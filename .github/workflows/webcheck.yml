@@ -12,7 +12,7 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          { echo "== history.json"; curl -s -m 30 "$S/audit-data/history.json" -o h.json; ls -l h.json; jq -c '{at, n, posN: (.positions|length), tradesN: (.trades|length)}' h.json
+          { echo "== history.json"; set +e; curl -s -m 30 "$S/state/audit-data/history.json" -o h.json; ls -l h.json; head -c 300 h.json; echo; jq -c '{at, n, posN: (.positions|length), tradesN: (.trades|length)}' h.json
             echo "== newest 12 trades"; jq -c '.trades[0:12][] | {coin, at: (.at/1000|strftime("%H:%M")), pnl, why}' h.json
             echo "== newest 12 positions"; jq -c '.positions[0:12][] | {coin, at: (.closedAt/1000|strftime("%H:%M")), pnl, why}' h.json
             echo "== raw head"; head -c 300 h.json; echo; } > check.txt 2>&1
