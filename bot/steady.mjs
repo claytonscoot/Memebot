@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION} from './xs.mjs';
+import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
 // so the sell gets the shared Jupiter/Solana request budget first.
@@ -1767,7 +1767,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04d'; // 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04e'; // 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -2065,6 +2065,7 @@ async function step() {
   // Owner (Dec 3, 1:32 PM CT, A): once the wallet is over $150, a buy is staged: 40% now, then 25% / 20% / 15% of the
   // planned size as adds, each needing the same fresh evidence as any add. Below $150 the later stages would fall under
   // the $3 minimum, so buys stay single.
+  const capped20 = spend > COIN_CAP_USD; spend = capFirstBuy(spend); // 04e: the $20 per-coin cap covers the first buy too (owner)
   let stage = null;
   if (total >= (cfg.stagedFromUsd ?? 150) && spend * 0.15 >= 3) { stage = {max: spend, next: [0.25, 0.20, 0.15]}; spend = spend * 0.4; }
   if (live) { const f = await fenceProblem('buy'); if (f) { S.waiting = 'Waiting: ' + f; return; } } // fencing before any cash is reserved
@@ -2072,7 +2073,7 @@ async function step() {
   if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
   if (sz >= 75) S.strongBuy = 'confidence ' + C.score + '/100' + (sz < C.score ? ', sized from ' + sz + ' (before demand points)' : '') + ' (' + C.why + ')';
   if (spend < 3) { if (live) releaseCash(0); if (rsvNote) { S.waiting = 'Cash on hand is reserved by other bots buying right now' + rsvNote; return; } S.waiting = bal < 3 ? 'Not enough cash in the wallet (' + usd(bal) + ' after the SOL kept for fees)' : 'Buy size ' + usd(spend) + ' (' + pct + '% of ' + usd(total) + (halve ? ', halved for the down market' : '') + ') is under the $3 minimum'; return; }
-  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + rsvNote + (stage ? ', first 40% of a staged ' + usd(stage.max) + ' position' : '') + ', confidence ' + C.score + '/100';
+  S.buyPlan = usd(spend) + ' = ' + pct + '% of the ' + usd(total) + ' balance' + (halve ? ', halved for the down market' : '') + (S.afterRug ? ', halved after a rug sell' : '') + (capped20 ? ', capped at the $20 per-coin limit' : '') + (!capped20 && spend < total * pct / 100 * (halve ? 0.5 : 1) - 0.01 ? ', capped by cash on hand' : '') + rsvNote + (stage ? ', first 40% of a staged ' + usd(stage.max) + ' position' : '') + ', confidence ' + C.score + '/100';
   try {
     // Limit buy: never pay more than the buy level, and never more than buySlippagePct over the price just checked.
     // Dec 3 fix: the cap used to be min(buy level, price + 1%), but the check compares the WORST fill (price + 1% slippage
@@ -2131,7 +2132,7 @@ function makeThesis(p, C, pct, total) {
 // (first buy, then 1/2, then 1/4 of it: at most 2 adds). One coin never goes over 28% of the account. After every add
 // the stop moves up so the whole position is at break-even or better (and under the pullback low that just held).
 // Owner (Dec 3, 2:33 PM CT): the per-coin cap is a flat $20 (money in, first buy + adds), not 28% of the account.
-const PYR_MAX_ADDS = 2, PYR_CAP_USD = 20;
+const PYR_MAX_ADDS = 2, PYR_CAP_USD = COIN_CAP_USD;
 function trackPullback(p, price) {
   p.hi = Math.max(p.hi || p.entry, price);
   if (price <= p.hi * 0.97) { p.pb = true; p.pbLow = Math.min(p.pbLow ?? price, price); p.pbHi = p.pbHi ?? p.hi; }

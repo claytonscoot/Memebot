@@ -164,5 +164,8 @@ export function sizePct(sz, buyPct) { return sz >= 75 ? 25 : sz >= 50 ? 15 : (bu
 // position closed with net profit after costs does not count; break-even, a loss or an unknown cost does. An open position
 // counts as one pending buy. The limit itself (maxBuysPerDay, 4 on the main bots) is unchanged.
 export const BUYLIM_VERSION = 'buylim-v1';
+// Rules 2026-12-04e (owner, Dec 4 8:57 AM CT): the $20 per-coin cap also applies to the FIRST buy (adds were already capped).
+export const COIN_CAP_USD = 20;
+export function capFirstBuy(spend, cap = COIN_CAP_USD) { return Math.min(spend, cap); }
 export function countsAsLosingBuy(wholePnl) { return !(wholePnl > 0); }
 export function dailyBuyLimitHit(lossBuys, hasOpen, max) { return (lossBuys || 0) + (hasOpen ? 1 : 0) >= max; }

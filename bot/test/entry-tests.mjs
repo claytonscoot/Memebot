@@ -71,3 +71,6 @@ t2('04d: 5 wins + 1 loss -> 1 counted, can still buy; 4 losses -> blocked; 3 los
   assert.equal(dailyBuyLimitHit(n, false, 4), false);
   assert.equal(dailyBuyLimitHit(4, false, 4), true); assert.equal(dailyBuyLimitHit(3, true, 4), true);
   assert.equal(dailyBuyLimitHit(3, false, 4), false); assert.equal(dailyBuyLimitHit(undefined, false, 4), false); });
+import {capFirstBuy, COIN_CAP_USD} from '../xs.mjs';
+t2('04e: first buy never over the $20 per-coin cap', () => {
+  assert.equal(COIN_CAP_USD, 20); assert.equal(capFirstBuy(0.25 * 120), 20); assert.equal(capFirstBuy(11.12), 11.12); assert.equal(capFirstBuy(20), 20); });
