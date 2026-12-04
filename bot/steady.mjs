@@ -918,7 +918,8 @@ function confidence(price, info) {
   if (lossMin < 30) { const pen = Math.round(25 * (1 - lossMin / 30)); n -= pen; no.push(`just lost on this coin (−${pen}, fades in ${Math.ceil(30 - lossMin)} min)`); }
   n = Math.max(0, n);
   // Owner (Dec 3 6:13 PM CT, "Yes to all"): the +20 for a clean rug check should not count as opportunity (rug safety is
-  // already a hard gate). SHADOW first: scoreNoRug is recorded beside the funded score; it goes live after ~20 buys compared.
+  // already a hard gate). SHADOW: scoreNoRug is recorded beside the funded score. The plan to switch funded buys to it after
+  // ~20 buys was RETIRED Dec 4 (owner-approved audit: 62.5 normalized picks exactly the same moments as V1 70). The field stays.
   // ChatGPT (6:20 PM): don't just subtract 20 and keep 70. Normalize the opportunity points (max 80 once rug points are
   // gone) back to 0-100. Today's funded bar (70 incl. 20 rug points = 50 of 80 opportunity points) equals 62.5 normalized.
   const noRug = Math.max(0, n - (red ? 0 : 20)), noRugNorm = Math.round(noRug / 80 * 100);
@@ -1245,7 +1246,10 @@ function trackRejects(price, why) {
   if (!cat) return;
   const last = R[R.length - 1];
   if (!last || last.cat !== cat || now() - last.at >= 30 * 60e3) { R.push({at: now(), cat, why: why.slice(0, 120), price, max: price, min: price, done: false}); }
-  S.rejects = R.filter(r => !r.done || now() - r.at < 48 * 3.6e6).slice(-60);
+  // Dec 4 (record-loss fix): the old cap (last 60 of all) dropped UNSETTLED rejects on busy bots (23 bots at the cap).
+  // Unsettled ones are now always kept (bounded: they settle within 6 h); settled ones fill the rest of 60 (they are
+  // already in the decision log and the hourly research archive).
+  { const keep = R.filter(r => !r.done).slice(-120), sett = R.filter(r => r.done && now() - r.at < 48 * 3.6e6); S.rejects = [...sett.slice(-Math.max(0, 60 - keep.length)), ...keep].sort((a, b) => a.at - b.at); }
 }
 // After a rug-warning sell (owner, Dec 3: "re-evaluate the position and adjust the limits", no long wait):
 // before buying the same coin again, liquidity has to have stopped draining, and the price has to be either clearly
@@ -1334,7 +1338,7 @@ function ppShadow(price, info, off) {
 }
 function ppSettle(price) { for (const r of S.pp2Log || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
   if (!r.first && price >= r.price * 1.10) r.first = 'up10'; else if (!r.first && price <= r.price * 0.95) r.first = 'down5';
-  if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; } } }
+  if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.maxPct = Math.round((r.max / r.price - 1) * 1000) / 10; r.minPct = Math.round((r.min / r.price - 1) * 1000) / 10; decide('pp2_result', r); } } } // Dec 4: copied to the decision log (S.pp2Log keeps 72 h)
 function canBuyRules(price, info) {
   if (S.pos) return 'Already holding';
   // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
@@ -1754,14 +1758,22 @@ function leaseProblem(kind) {
   } catch (e) { return 'trading lock unreadable'; }
 }
 // Decision history (review C): buys, skips (when the reason changes), exits, blind spots. Never truncated.
-let decFile = null;
+let decDir = null;
 function decide(type, d = {}) {
   const root = process.env.STATE_ROOT; if (!root) return;
   try {
-    if (!decFile) { fs.mkdirSync(root + '/decisions', {recursive: true}); decFile = root + '/decisions/' + STATE_FILE.split('/').slice(-2).join('-'); }
-    let a = []; try { a = JSON.parse(fs.readFileSync(decFile, 'utf8')); } catch (e) {}
-    a.push({at: now(), type, coin: cfg.coinName, rules: RULES_VERSION, ...d});
-    fs.writeFileSync(decFile, JSON.stringify(a));
+    // Dec 4 (record-loss fix): the old single file was read, parsed and rewritten whole on EVERY call (cost grew with
+    // history, size unmeasured). Now one file per bot per UTC day, kept valid JSON by appending in place ("…]" -> ",{…}]"),
+    // so a write costs only its own record. Cap 2 MB per bot per day (drops counted, never silent). The old file is kept.
+    const t0 = process.hrtime.bigint(), st = S.decStats ||= {v: 'dec-v2', writes: 0, bytes: 0, dropped: 0, maxUs: 0, sumUs: 0};
+    if (!decDir) { fs.mkdirSync(root + '/decisions', {recursive: true}); decDir = root + '/decisions/' + STATE_FILE.split('/').slice(-2).join('-').replace(/\.json$/, ''); }
+    const day = new Date(now()).toISOString().slice(0, 10), f = decDir + '-' + day + '.json';
+    const rec = JSON.stringify({at: now(), type, coin: cfg.coinName, rules: RULES_VERSION, ...d});
+    let size = 0; try { size = fs.statSync(f).size; } catch (e) {}
+    if (size + rec.length > 2e6) { st.dropped++; st.droppedAt = now(); return; }
+    if (size < 2) fs.writeFileSync(f, '[' + rec + ']');
+    else { const fd = fs.openSync(f, 'r+'); try { fs.writeSync(fd, ',' + rec + ']', size - 1); } finally { fs.closeSync(fd); } }
+    const us = Number(process.hrtime.bigint() - t0) / 1000; st.writes++; st.bytes += rec.length + 1; st.sumUs += us; st.maxUs = Math.max(st.maxUs, Math.round(us)); st.file = f.split('/').pop(); st.fileBytes = size + rec.length + 1;
   } catch (e) {}
 }
 // Complete-position tracking (review G): capital in (first buy + adds), money out (partials + final), best and worst
@@ -1990,7 +2002,7 @@ async function step() {
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   // Confidence V3 (shadow only, no money): scored every tick while not holding, logs "would buy" moments and how they turned out.
-  try { S.opp = classifyOpp(px.coin, info); try { S.opp2 = classifyOpp2(px.coin, info); } catch (e) { S.opp2 = {v: 'opp-v2', primary: 'error', why: String(e.message).slice(0, 80)}; } S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
+  try { S.opp = {type: 'retired', v: OPP_VERSION, why: 'opp-v1 retired Dec 4 (owner-approved); opp-v2 replaces it; history kept'}; try { S.opp2 = classifyOpp2(px.coin, info); } catch (e) { S.opp2 = {v: 'opp-v2', primary: 'error', why: String(e.message).slice(0, 80)}; } S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
   trackRejects(px.coin, why); ppSettle(px.coin); try { cmpRecord(px.coin, info, why); } catch (e) { S.cmpErr = String(e.message).slice(0, 80); }

@@ -1,8 +1,12 @@
 // Frozen exit policies (xs-v1), shared by the bot threads (funded-entry exit shadow + comparison log) and the server
 // (parked-coin comparison records). Moved here unchanged from steady.mjs on Dec 4 so the server can run the SAME
 // policies on parked coins. Paper only: nothing here sells anything.
-// Costs are MODELED: 1.5% per sale + $0.002 network (about the 3% round trip measured on funded trades).
-export const XS_VERSION = 'xs-v1', XS_COST = 0.015, XS_NET = 0.002, XS_HORIZON = 24 * 3.6e6;
+// ONE cost schedule (c1, Dec 4), measured on 52 funded round trips against 5-min market prices: 2.72% of capital
+// (median 2.0%); buy side alone median +1.11% above market. Schedule: 1.35% per SIDE (buy and sell) + $0.01 network
+// per transaction = 2.7% + $0.02 per round trip. A paper entry at a MARKET price pays the buy side (buyCost); an
+// entry at a real fill price (funded exit shadow) already contains it. Before Dec 4 (xs-v1) only 1.5% + $0.002 per
+// sale was charged, so paper entries at market prices were ~1.2% too cheap.
+export const XS_VERSION = 'xs-v1c', XS_COST = 0.0135, XS_NET = 0.01, XS_HORIZON = 24 * 3.6e6, COST_SCHEDULE = 'c1: 1.35%/side + $0.01/tx';
 export const XS_POL = {
   J: {},                                                        // live incumbent: half-gain lock from the arm level, a third at the target, then 12% trail
   W3: {swingK: 1.5, swingMin: 4},                               // lock may give back 1.5x hourly swing (never under break-even) when the swing is 4%+
@@ -12,7 +16,8 @@ export const XS_POL = {
   HYB1: {swingK: 1.5, swingMin: 4, confExit: 45, runnerMin: 7}, // W3 lock + CONF1 deterioration exit + runner (half) only if the position is $7+
 };
 export function xsNewPol(base) {
-  const pol = {}; for (const k of Object.keys(XS_POL)) pol[k] = {qty: base.size / base.entry, out: 0, costs: 0, peak: base.entry, stop: base.stop, half: false, done: false, sales: 0, why: null};
+  const pol = {}; const bc = base.buyCost ? base.size * base.buyCost + XS_NET : 0;
+  for (const k of Object.keys(XS_POL)) pol[k] = {qty: (base.size - bc) / base.entry, out: 0, costs: bc, peak: base.entry, stop: base.stop, half: false, done: false, sales: 0, why: null};
   return pol;
 }
 export function xsSell(x, frac, px, why, t) { const q = x.qty * frac, g = q * px, c = g * XS_COST + XS_NET; x.out += g - c; x.costs += c; x.qty -= q; x.sales++; if (frac >= 1 || x.qty <= 1e-12) { x.done = true; x.why = why; x.exitPx = px; x.exitAt = t; } }
@@ -46,9 +51,9 @@ export function xsClose(xs, price) {
 // One record per coin every 60 min (not while holding; 60 not 30 to keep the free 25 MiB store safe): every model's score at that SAME moment, then the SAME outcome
 // rules for all of them: price change at fixed horizons, a +10%-before-5% race, and the six frozen exit policies above
 // on a $10 paper position with the live J exit plan (stop/arm/target sized to the coin's swing, stop capped at -10%).
-export const CMP_VERSION = 'cmp-v1', CMP_EVERY = 60 * 60e3, CMP_SIZE = 10, CMP_H = [15, 30, 60, 240, 360, 720, 1440];
+export const CMP_VERSION = 'cmp-v1c', CMP_EVERY = 60 * 60e3, CMP_SIZE = 10, CMP_H = [15, 30, 60, 240, 360, 720, 1440];
 export function cmpNew({t, price, plan, scores, meta}) {
-  const base = {entry: price, size: CMP_SIZE, stop: price * (1 - plan.stopPct / 100), arm: plan.arm, tp1: plan.tp1, hr: plan.hr ?? null, cls: plan.cls || 'intraday'};
+  const base = {entry: price, size: CMP_SIZE, stop: price * (1 - plan.stopPct / 100), arm: plan.arm, tp1: plan.tp1, hr: plan.hr ?? null, cls: plan.cls || 'intraday', buyCost: XS_COST}; // entry is a market price: pays the buy side
   return {id: t + ':' + (meta.mint || '').slice(0, 6), v: CMP_VERSION, xsv: XS_VERSION, at: t, price, ...meta, scores, plan, ...base, pol: xsNewPol(base), h: {}, max: price, min: price, race: null, done: false};
 }
 export function cmpStep(r, price, prev, conf, t) {
