@@ -1412,12 +1412,14 @@ function momCheck(price, info) {
 // Paper record of every momentum signal (one per 30 min per coin), settled by the same trailing stop as the real trade (or after 48 h).
 function momShadow(price, M) {
   const L = S.momLog ||= [], last = L[L.length - 1]; if (last && now() - last.at < 30 * 60e3) return;
-  const r = {at: now(), v: MOM_VERSION, price, stop: M.stop, why: M.why, funded: MOM_FUNDED && !!live, max: price, min: price};
+  const r = {at: now(), v: MOM_VERSION, price, stop: M.stop, why: M.why, funded: MOM_FUNDED && !!live, max: price, min: price, conf: S.confidence ?? null};
   L.push(r); S.momLog = L.filter(x => !x.done || now() - x.at < 72 * 3.6e6).slice(-40); decide('mom_signal', r);
 }
 function momSettle(price) {
   for (const r of S.momLog || []) { if (r.done) continue;
     const st = momStopNow({entry: r.price, stop: r.stop, peak: r.max}); r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
+    // Owner (Dec 4 1:11 PM CT) asked to "let it run until the confidence number says to sell": record where that exit would have been (confidence under 40), to compare with the trail.
+    if (!r.confSell && S.confidence != null && S.confidence < 40 && now() - r.at > 60e3) r.confSell = {at: now(), conf: S.confidence, pct: Math.round((price / r.price - 1) * 1000) / 10};
     const how = price <= st ? (st > r.stop ? 'trail' : 'stop') : now() - r.at > 48 * 3.6e6 ? '48h' : null;
     if (how) { r.done = true; r.how = how; r.endPct = Math.round(((how === '48h' ? price : st) / r.price - 1) * 1000) / 10; r.netPct = Math.round((r.endPct - 2.7) * 10) / 10; decide('mom_result', r); } }
 }
