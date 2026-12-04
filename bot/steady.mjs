@@ -1325,7 +1325,7 @@ function ppShadow(price, info, off) {
   try { PP_SKIP = true; QUIET.on = true; other = canBuyRules(price, info); C = confidence(price, info); } catch (e) { other = 'shadow error: ' + e.message; }
   finally { PP_SKIP = false; QUIET.on = false; for (const k2 of keep) { if (snap[k2] === undefined) delete S[k2]; else S[k2] = snap[k2]; } }
   const conf = C?.score ?? null, pp2Buy = other == null && conf != null && conf - PP2.penalty >= PP2.need;
-  L.push({at: now(), v: PP2.v, price, off: +off.toFixed(1), ch24h: info.ch24h ?? null, ch1h: info.ch1h ?? null, conf, onlyRule: other == null, other: other ? String(other).split(/[(:0-9$]/)[0].trim().slice(0, 50) : null, pp2Buy, max: price, min: price, done: false});
+  L.push({at: now(), v: PP2.v, price, off: +off.toFixed(1), ch24h: info.ch24h ?? null, ch1h: info.ch1h ?? null, conf, adjConf: conf == null ? null : conf - PP2.penalty, onlyRule: other == null, other: other ? String(other).split(/[(:0-9$]/)[0].trim().slice(0, 50) : null, pp2Buy, max: price, min: price, done: false});
   S.pp2Log = L.filter(r => !r.done || now() - r.at < 72 * 3.6e6).slice(-40);
 }
 function ppSettle(price) { for (const r of S.pp2Log || []) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
