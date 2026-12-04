@@ -44,17 +44,23 @@ async function txRec(sig, t) {
   return {sig, t: tx.blockTime ?? t, payer: payer === W, payerKey: payer, wSigned: signers.includes(W), solD, fee: tx.meta.fee / 1e9, d, other, progs, logs};
 }
 if (phase === 'retry') {
+  const sigs = JSON.parse(fs.readFileSync('out/sigs.json'));
   const old = JSON.parse(fs.readFileSync('out/swaps.json'));
-  const keep = old.filter(x => !x.fail), todo = old.filter(x => x.fail);
-  // also re-fetch the no-payer token moves with the richer record
-  const redo = keep.filter(x => x.d && Object.keys(x.d).length);
-  const rest = keep.filter(x => !(x.d && Object.keys(x.d).length));
-  const out = [...rest]; let n = 0;
-  for (const x of [...todo, ...redo]) {
-    let r = null; try { r = await txRec(x.sig, x.t); } catch (e) { r = {sig: x.sig, t: x.t, fail: String(e).slice(0, 80)}; }
-    if (r) out.push(r); n++; await sleep(350);
-    if (n % 25 === 0) { console.log('retry', n, '/', todo.length + redo.length, JSON.stringify(stats)); fs.writeFileSync('out/swaps.json', JSON.stringify(out.sort((a, b) => a.t - b.t))); }
+  const seen = new Map(old.map(x => [x.sig, x]));
+  // keep: fetched records with no wallet token move (fee-only); refetch everything else (failed, missing, token moves)
+  const out = old.filter(x => !x.fail && !(x.d && Object.keys(x.d).length) && !x.other);
+  const okRich = old.filter(x => x.other && !x.fail); out.push(...okRich);
+  const done = new Set(out.map(x => x.sig));
+  const todo = sigs.filter(([sig]) => !done.has(sig) && !(seen.has(sig) && !seen.get(sig).fail && !(seen.get(sig).d && Object.keys(seen.get(sig).d).length)));
+  console.log('retry todo', todo.length, 'of', sigs.length);
+  let n = 0;
+  for (const [sig, t] of todo) {
+    let r = null; try { r = await txRec(sig, t); } catch (e) { r = {sig, t, fail: String(e).slice(0, 120)}; }
+    if (r && (r.fail || r.payer || r.wSigned || Object.keys(r.d).length)) out.push(r); else if (r) out.push({sig, t, skip: 1});
+    n++; await sleep(300);
+    if (n % 25 === 0) console.log('retry', n, '/', todo.length, JSON.stringify(stats));
   }
+  // never lose records: write only at the end, merged with every sig
   fs.writeFileSync('out/swaps.json', JSON.stringify(out.sort((a, b) => a.t - b.t)));
   console.log('retry done', out.filter(x => x.fail).length, 'still failed', JSON.stringify(stats));
 }
