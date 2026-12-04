@@ -36,7 +36,13 @@ const ageH = t => (Date.now() - Date.parse(t.firstPool?.createdAt || t.createdAt
 const all = [...pool.values()].filter(t => !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= MIN_LIQ);
 const byVol = [...all].sort((a, b) => vol(b) - vol(a));
 const newest = byVol.filter(t => ageH(t) < 72).slice(0, NEW_SLOTS);
-const picked = [...new Map([...newest, ...byVol].map(t => [t.id, t])).values()].slice(0, N);
+// Fair screening rotation (ChatGPT 11:00 PM #21-22): only the top 250 by volume were ever screened, so ~400 of the ~644
+// liquidity-qualified coins never reached the screen. Now: the 25 newest + the top 175 by volume every run, plus a ROTATING
+// slice of the rest (the slice moves every run, 30 min), so every liquidity-qualified coin is screened within a few hours.
+const TOP = N - NEW_SLOTS - 50, rest = byVol.slice(TOP), slot = Math.floor(Date.now() / (30 * 60e3)), RS = 50;
+const rot = rest.length ? Array.from({length: Math.min(RS, rest.length)}, (_, i) => rest[(slot * RS + i) % rest.length]) : [];
+const picked = [...new Map([...newest, ...byVol.slice(0, TOP), ...rot].map(t => [t.id, t])).values()].slice(0, N);
+console.log('screening', picked.length, 'of', all.length, 'liquidity-qualified: top', TOP, '+ newest', newest.length, '+ rotating slice', rot.length, 'of', rest.length, '(full cycle ~' + Math.ceil(rest.length / RS / 2) + ' h)');
 // The bots' "down market" reading (share of top coins rising this hour) keeps using the SAME 50 coins it always did
 // (old lists, $5K liquidity, 12 newest + top volume), so widening the screener doesn't change that rule.
 const oldAll = [...pool.values()].filter(t => oldIds.has(t.id) && !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= 5000).sort((a, b) => vol(b) - vol(a));
@@ -96,7 +102,7 @@ const save = () => {
   const nonStable = [...pool.values()].filter(t => !STABLE.test(t.symbol || '')), why = {};
   for (const t of nonStable) if ((t.liquidity || 0) < MIN_LIQ) why['Liquidity under $40K'] = (why['Liquidity under $40K'] || 0) + 1;
   for (const r of coins) for (const m of r.safeFails) why[m] = (why[m] || 0) + 1;
-  const tiers = {broad: pool.size, notStablecoin: nonStable.length, liquidityOk: all.length, listed: coins.length, passSafety: coins.filter(r => r.safe).length,
+  const tiers = {rotation: {top: TOP, newest: newest.length, rotating: rot.length, restPool: rest.length, cycleHours: Math.ceil(rest.length / RS / 2)}, broad: pool.size, notStablecoin: nonStable.length, liquidityOk: all.length, listed: coins.length, passSafety: coins.filter(r => r.safe).length,
     autoCandidates: coins.filter(r => r.safe && !r.isNew && r.holders >= 2000 && r.liq >= 50000 && (r.top10Pct ?? 100) <= 35).length};
   fs.writeFileSync(OUT, JSON.stringify({updated: Date.now(), lists: LISTS.length, scanned: pool.size, eligible: all.length, tiers, rejectReasons: why, note: 'Read-only screener. breadth = one of the 50 coins the down-market rule reads. Safety checks are marked in safeFails; flags come from 5m and 1h candles (chartAgeMin = minutes since the chart was refreshed).', coins}, null, 1));
 };
