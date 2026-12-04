@@ -22,6 +22,8 @@ export const P = {
   demoteConfMax: 60,
   reentryMin: 30,        // a demoted coin needs 30 min (or a score of 75+) before it can be promoted again (rotation only, not trading)
   reentryScore: 75,
+  reentryFloorMin: 10,   // Dec 4 churn fix: the 75+ override never applies within 10 min of a demotion ...
+  reentryHiChecks: 3,    // ... and needs 75+ on 3 minute checks in a row (CATE came back 2 min after demotion, Slingoor 4 min, on one-check spikes)
   swapsPerMin: 3,
 };
 
@@ -85,7 +87,7 @@ export function discoveryScore({price, levels, h1, ch1h, ch24h, liq}) {
 // Returns {promote: [cand], demote: [{bot, why}]}. Holding or buying bots are never demoted.
 export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
   const out = {promote: [], demote: []};
-  for (const c of cands) { const m = mem[c.mint] ||= {}; m.okChecks = c.score >= P.promoteMin ? (m.okChecks || 0) + 1 : 0; m.lastScore = c.score; }
+  for (const c of cands) { const m = mem[c.mint] ||= {}; m.okChecks = c.score >= P.promoteMin ? (m.okChecks || 0) + 1 : 0; m.hiChecks = c.score >= P.reentryScore ? (m.hiChecks || 0) + 1 : 0; m.lastScore = c.score; }
   for (const b of hunt) { const m = mem[b.mint] ||= {}; if (b.score != null && b.score < P.demoteBelow) m.lowSince ||= t; else m.lowSince = 0; m.lastScore = b.score; }
   const idle = b => !b.holding && !b.buying && t - (b.startedAt || 0) >= P.minStayMin * 60e3;
   // 1. demote: stays weak for 30 min on discovery score AND buy confidence is under 60
@@ -95,7 +97,7 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
       out.demote.push({bot: b, why: `discovery score ${b.score} under ${P.demoteBelow} for ${Math.round((t - m.lowSince) / 6e4)} min, buy confidence ${b.conf ?? '?'}`});
   }
   let free = slots - hunt.length + out.demote.length;
-  const ready = cands.filter(c => { const m = mem[c.mint]; return m.okChecks >= P.promoteChecks && (!m.demotedAt || t - m.demotedAt >= P.reentryMin * 60e3 || c.score >= P.reentryScore); })
+  const ready = cands.filter(c => { const m = mem[c.mint]; return m.okChecks >= P.promoteChecks && (!m.demotedAt || t - m.demotedAt >= P.reentryMin * 60e3 || (t - m.demotedAt >= P.reentryFloorMin * 60e3 && c.score >= P.reentryScore && (m.hiChecks || 0) >= P.reentryHiChecks)); })
     .sort((a, b) => b.score - a.score);
   let swaps = 0;
   for (const c of ready) {

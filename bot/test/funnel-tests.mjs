@@ -66,8 +66,17 @@ ok('a bot near a buy (confidence 60+) is not demoted', () => {
 ok('a demoted coin waits 30 min before coming back, unless it scores 75+', () => {
   const mem = {A: {okChecks: 5, demotedAt: T - 10 * M}};
   assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 70}], hunt: [], mem, slots: 3, t: T}).promote.length, 0);
-  const mem2 = {A: {okChecks: 5, demotedAt: T - 10 * M}};
+  const mem2 = {A: {okChecks: 5, hiChecks: 2, demotedAt: T - 10 * M}};
   assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 80}], hunt: [], mem: mem2, slots: 3, t: T}).promote.length, 1);
+});
+ok('churn fix: the 75+ override needs 10 min since demotion and 3 checks at 75+ in a row', () => {
+  const m1 = {A: {okChecks: 5, hiChecks: 9, demotedAt: T - 4 * M}};
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 90}], hunt: [], mem: m1, slots: 3, t: T}).promote.length, 0, 'too soon');
+  const m2 = {A: {okChecks: 5, hiChecks: 0, demotedAt: T - 12 * M}};
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 90}], hunt: [], mem: m2, slots: 3, t: T}).promote.length, 0, 'one-check spike');
+  const m3 = {A: {okChecks: 5, hiChecks: 1, demotedAt: T - 12 * M}};
+  assert.equal(rotate({cands: [{mint: 'A', symbol: 'A', score: 60}], hunt: [], mem: m3, slots: 3, t: T}).promote.length, 0, 'score fell under 75 resets');
+  assert.equal(m3.A.hiChecks, 0);
 });
 ok('at most 3 swaps a minute', () => {
   const cands = 'ABCDE'.split('').map(m => ({mint: m, symbol: m, score: 90})), mem = Object.fromEntries('ABCDE'.split('').map(m => [m, {okChecks: 5}]));
