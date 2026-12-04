@@ -175,6 +175,16 @@ function renderQuick(live, held, H, wallet, closed) {
     return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span></div><div class="r">${pctPill(ch)}<span class="sub">1h</span></div></div></div>`; }).join('')
     || `<div class="empty" style="padding:14px">No coin passes every buy check right now, so no buy is expected this minute. Tap "Show all tickers" to see why each one is waiting.</div>`;
   $('topBuy').innerHTML += cashNote;
+  // Dec 4 (owner): recent sales, newest first. Whole positions (first buy + adds, every partial sale) when the trade history
+  // has them, otherwise the bots' own sale records. Losses in red. Display only.
+  { const P = H && Array.isArray(H.positions) && H.positions.length ? H.positions.map(t => ({coin: t.coin, at: t.closedAt, pnl: t.pnl, cap: t.capIn, why: t.why}))
+      : (closed || []).filter(t => !t.partial).map(t => ({coin: t.coin, at: t.at, pnl: t.pnl, cap: t.cost, why: t.why}));
+    const S = P.filter(t => t.at).sort((a, b) => b.at - a.at).slice(0, 30), nm = c => esc(String(c || '').replace(/ \((auto-added|bounce watch)\)$/, ''));
+    const today = S.filter(t => t.at >= dayStart), lossT = today.filter(t => !(t.pnl > 0)).length;
+    if ($('salesNote')) $('salesNote').innerHTML = S.length ? `Today: ${today.length} sold, <b class="${lossT ? 'dn' : 'up'}">${lossT} loss${lossT === 1 ? '' : 'es'}</b> · newest first` : 'No sales yet';
+    if ($('qSales')) $('qSales').innerHTML = S.map(t => { const pct = t.pnl != null && t.cap ? t.pnl / t.cap * 100 : null, c = t.pnl == null ? '' : t.pnl > 0 ? 'up' : 'dn';
+      return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b class="${c === 'dn' ? 'dn' : ''}">${nm(t.coin)}</b><span class="sub">${esc(when(t.at))} · ${esc(t.why || '')}</span></div><div class="r" style="text-align:right"><b class="${c}">${t.pnl == null ? 'cost unknown' : sgn(t.pnl)}</b><span class="sub ${c}">${pct == null ? '' : (pct >= 0 ? '+' : '') + pct.toFixed(1) + '%'}</span></div></div></div>`; }).join('')
+      || '<div class="empty" style="padding:14px">No sales yet.</div>'; }
   $('qPos').innerHTML = held.map(b => { const S = b.S, p = S.pos, capIn = p.capIn ?? p.cost, pnl = (p.value ?? p.cost) + (p.outSoFar || 0) - capIn, ch = capIn ? pnl / capIn * 100 : 0;
     const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
     return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">bought ${mcOnly(S, p.entry)} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div></div></div>`; }).join('')
