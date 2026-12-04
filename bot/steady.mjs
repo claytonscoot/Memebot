@@ -1079,6 +1079,31 @@ function confV3(price, info) {
   const score = Math.round(Object.values(P).reduce((a, b) => a + b, 0));
   return {score, type: mom ? 'momentum' : rec ? 'recovery' : 'other', swing: Math.round(s * 100) / 100, ext4: Math.round(ext4 * 10) / 10, parts: Object.fromEntries(Object.entries(P).map(([k, v]) => [k, Math.round(v * 10) / 10])), at: now()};
 }
+// Opportunity classifier v1 (Dec 3 9 PM, ChatGPT 8:35 PM #14). Separate from the frozen V3 score: it only NAMES the setup
+// (what kind of opportunity this is), it never changes a score or a buy. Type is separate from holding time.
+// Checked in order; the first match wins. "unclassified" means the evidence doesn't fit any type.
+const OPP_VERSION = 'opp-v1';
+function classifyOpp(price, info) {
+  const h = S.hist.filter(([t]) => t >= now() - 4 * 3.6e6).map(x => x[1]); if (h.length < 30) return {type: 'unclassified', why: 'not enough price history yet', v: OPP_VERSION};
+  const avg = h.reduce((a, b) => a + b, 0) / h.length, ext4 = (price / avg - 1) * 100, hi4 = Math.max(...h.slice(0, -12)), lo4 = Math.min(...h);
+  const sw = hourSwing()?.pct ?? null, ch1h = info?.ch1h ?? 0, ch24h = info?.ch24h ?? 0, trend = uptrend1h(price) === true;
+  const lowOf = k => { const x = S.hist.filter(([t]) => t > now() - (k + 1) * 3.6e6 && t <= now() - k * 3.6e6).map(x => x[1]); return x.length >= 5 ? Math.min(...x) : null; };
+  const L = [lowOf(0), lowOf(1), lowOf(2)], higherLows = L.every(v => v != null) && L[0] > L[1] && L[1] > L[2];
+  const ago = m => { const x = S.hist.filter(([t]) => t <= now() - m * 60e3); return x.length ? x[x.length - 1][1] : null; };
+  const a5 = ago(5), a15 = ago(15), turning = a5 != null && a15 != null && price > a5 && a5 >= a15 * 0.998;
+  const buyers1h = info?.buy1h != null && info?.sell1h ? info.buy1h / info.sell1h : null;
+  const rel = S.market && !S.market.unknown && Number.isFinite(S.market.med1h) ? ch1h - S.market.med1h : null;
+  const T = (type, why) => ({type, why, v: OPP_VERSION, ext4: Math.round(ext4 * 10) / 10, swing: sw, at: now()});
+  if (price > hi4 * 1.005 && (buyers1h ?? 1) >= 1) return T('breakout', 'price above its 4-hour high with buyers in control');
+  if (trend && higherLows && ext4 > 0 && ext4 < 4) return T('trend continuation', '1-hour uptrend, higher lows, not stretched (' + ext4.toFixed(1) + '% over the 4-h average)');
+  if (higherLows && ext4 <= 0 && ext4 > -4 && turning) return T('pullback continuation', 'higher lows; pulled back to/below the 4-h average and turning up');
+  if (ch24h <= -10 && turning && price > lo4 * 1.02) return T('reversal', 'down ' + ch24h.toFixed(0) + '% on the day, turning up off the low');
+  if (ext4 <= -3 && turning) return T('support recovery', 'dipped ' + ext4.toFixed(1) + '% under the 4-h average and turning up');
+  if (rel != null && rel >= 2) return T('relative strength', 'up ' + rel.toFixed(1) + '% more than the typical coin this hour');
+  if (buyers1h != null && buyers1h >= 1.5 && Math.abs(ch1h) < 1.5) return T('accumulation', 'buying ' + buyers1h.toFixed(1) + 'x selling while price is flat');
+  if (sw != null && Math.abs(ext4) < 1.5 && (hi4 / lo4 - 1) * 100 < 3 * sw) return T('range', 'moving sideways inside its normal swing');
+  return T('unclassified', 'no clear setup');
+}
 function v3Shadow(price, info) {
   const V = S.v3Log ||= [];
   for (const r of V) { if (r.done) continue; r.max = Math.max(r.max, price); r.min = Math.min(r.min, price);
@@ -1086,7 +1111,7 @@ function v3Shadow(price, info) {
     if (r.first || now() - r.at > 6 * 3.6e6) { r.done = true; r.endPct = Math.round((price / r.price - 1) * 1000) / 10; r.result = r.first === 'up10' ? 'win' : r.first === 'down5' ? 'loss' : 'flat'; decide('v3_shadow_result', {at: r.at, score: r.score, type: r.type, result: r.result, endPct: r.endPct}); } }
   const v = S.v3, safe = info && !rugFlags(info, 0) && !chartFlags(price);
   if (v?.score >= 70 && safe && !S.pos) { const last = V[V.length - 1];
-    if (!last || now() - last.at >= 30 * 60e3) { V.push({at: now(), price, score: v.score, type: v.type, parts: v.parts, funded: S.confidence, fundedNoRug: S.confNoRug, max: price, min: price, done: false}); decide('v3_shadow_buy', {score: v.score, type: v.type, price}); } }
+    if (!last || now() - last.at >= 30 * 60e3) { V.push({at: now(), price, score: v.score, type: v.type, opp: S.opp?.type ?? null, parts: v.parts, funded: S.confidence, fundedNoRug: S.confNoRug, max: price, min: price, done: false}); decide('v3_shadow_buy', {score: v.score, type: v.type, price}); } }
   S.v3Log = V.filter(r => !r.done || now() - r.at < 72 * 3.6e6).slice(-60);
 }
 // Rejected-buy tracker (ChatGPT follow-up, Dec 3 1:55 PM CT; record only). Every 30 min while a coin is blocked from
@@ -1796,7 +1821,7 @@ async function step() {
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
   // Confidence V3 (shadow only, no money): scored every tick while not holding, logs "would buy" moments and how they turned out.
-  try { S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
+  try { S.opp = classifyOpp(px.coin, info); S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
   S.waiting = why || 'Buying';
   trackRejects(px.coin, why);
@@ -1874,7 +1899,7 @@ function makeThesis(p, C, pct, total) {
   const res = S.levels?.resistance, sup = S.levels?.support;
   const stopGuess = p.bounce?.stop || p.entry * 0.9, down = Math.min(10, Math.max(0, (1 - stopGuess / p.entry) * 100));
   const up = res && res > p.entry ? (res / p.entry - 1) * 100 : 15;
-  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, entryV3: S.v3?.score ?? null, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
+  return {at: now(), cls, clsBasis: tf ? 'highest experimental timeframe score at entry' : 'no timeframe data: default', expectedHold: TF_HOLD[cls], entryConf: C.score, entryConfNoRug: C.scoreNoRug, entryV3: S.v3?.score ?? null, opportunity: S.opp ? {type: S.opp.type, why: S.opp.why, v: S.opp.v} : null, tf: tf ? {scalp: tf.scalp, intraday: tf.intraday, day: tf.day, swing: tf.swing} : null,
     reason: S.bounceBuy ? 'Bounce at support: ' + S.bounceBuy.why : 'Buy rule passed', indicators: C.why, market: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) + '% of top coins rising this hour' + (S.downMarket ? ' (down market)' : '') : 'no market reading',
     // ChatGPT #3: a target is not an expected return. Win rates per timeframe aren't measured yet, so no expected return is claimed.
     targetPct: Math.round(up * 10) / 10, targetBasis: res && res > p.entry ? 'next resistance' : 'first sale at +15%', stopDistancePct: Math.round(down * 10) / 10,
