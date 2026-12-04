@@ -168,6 +168,23 @@ if (process.env.EXIT_COMPARE) { const {M} = await import('./exit-sim.mjs'); cons
       const cap = rs.filter(r => r.mfe >= 10 && !r.open), capAvg = cap.length ? +(cap.reduce((a, r) => a + (r.captured || 0), 0) / cap.length).toFixed(2) : null;
       out[en + ' | ' + xn] = {n: st.complete, net: st.net, perTrade: st.expectancy, exTop1: m(d.slice(1)), exTop3: m(d.slice(3)), median: d.length ? +d[d.length >> 1].toFixed(3) : null, dev: stats(h1).expectancy, val: stats(h2).expectancy, stressedNet: stS.net, bigMoveCapture: capAvg, bigMoves: cap.length};
       const o = out[en + ' | ' + xn]; console.log(en.slice(0, 22).padEnd(22), xn.slice(0, 44).padEnd(44), 'n', String(o.n).padStart(3), 'net', String(o.net).padStart(7), '/tr', String(o.perTrade).padStart(6), 'exTop1', String(o.exTop1).padStart(6), 'med', String(o.median).padStart(6), 'dev', String(o.dev).padStart(6), 'val', String(o.val).padStart(6), 'str', String(o.stressedNet).padStart(7), 'cap10+', o.bigMoveCapture, '(' + o.bigMoves + ')'); } }
+  // Paired differences (ChatGPT 9:05 PM #14, #15, #21): same entry, alternative minus J
+  const paired = {};
+  for (const [en, xn] of [['B4 same, 4-h average (as simulated)', 'W3 J, swing lock 1.5x, only swing >= 4%'], ['V3 research score >= 70', 'X2 J, runner: half at the target, rest on a 20% trail'], ['A previous funded entry (momentum, hourly-up hard)', 'W3 J, swing lock 1.5x, only swing >= 4%'], ['C graduated proxy score >= 60 (risk fit hard)', 'X2 J, runner: half at the target, rest on a 20% trail']]) {
+    setSeed(12345); const E = coins.map(c => ({c, idx: entries(c, V[en])}));
+    for (const sc of ['typical', 'stressed']) {
+      const rows = E.flatMap(e => e.idx.map(({i, x}) => { const j = simulate(e.c, i, M['J combined (live for new trades)'], SCEN[sc]), a = simulate(e.c, i, M[xn], SCEN[sc]); return {coin: j.coin, at: j.at, mkt: x.mkt1h, d: a.pnl - j.pnl, j: j.pnl, a: a.pnl, maeJ: j.mae, maeA: a.mae, extraSales: a.parts - j.parts, extraCosts: a.costs - j.costs}; }));
+      const st = rs => { const d = rs.map(r => r.d).sort((x, y) => x - y), n = d.length, m = n ? d.reduce((x, y) => x + y, 0) / n : null, sd = n > 1 ? Math.sqrt(d.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1)) : null;
+        return {n, meanDiff: m == null ? null : +m.toFixed(3), medianDiff: n ? +d[n >> 1].toFixed(3) : null, totalDiff: +d.reduce((x, y) => x + y, 0).toFixed(2), improved: rs.filter(r => r.d > 0.005).length, worse: rs.filter(r => r.d < -0.005).length, same: rs.filter(r => Math.abs(r.d) <= 0.005).length,
+          maxGain: n ? +d[n - 1].toFixed(2) : null, maxLoss: n ? +d[0].toFixed(2) : null, ci90: sd ? [+(m - 1.645 * sd / Math.sqrt(n)).toFixed(3), +(m + 1.645 * sd / Math.sqrt(n)).toFixed(3)] : null,
+          worstTradeJ: n ? +Math.min(...rs.map(r => r.j)).toFixed(2) : null, worstTradeAlt: n ? +Math.min(...rs.map(r => r.a)).toFixed(2) : null, avgMaeJ: n ? +(rs.reduce((x, r) => x + r.maeJ, 0) / n).toFixed(2) : null, avgMaeAlt: n ? +(rs.reduce((x, r) => x + r.maeA, 0) / n).toFixed(2) : null, extraSales: rs.reduce((x, r) => x + r.extraSales, 0), extraCosts: +rs.reduce((x, r) => x + r.extraCosts, 0).toFixed(2)}; };
+      const byCoin = {}; for (const r of rows) byCoin[r.coin] = (byCoin[r.coin] || 0) + r.d; const topCoin = Object.entries(byCoin).sort((a, b) => b[1] - a[1])[0];
+      const exTopDiff = [...rows].sort((a, b) => b.d - a.d);
+      paired[en.slice(0, 3) + ' ' + xn.slice(0, 2) + ' ' + sc] = {all: st(rows), exQTC: st(rows.filter(r => !/QTC/i.test(r.coin))), exTopCoin: {coin: topCoin?.[0], share: topCoin ? +topCoin[1].toFixed(2) : null, ...st(rows.filter(r => r.coin !== topCoin?.[0]))}, exTop1Diff: st(exTopDiff.slice(1)), exTop3Diff: st(exTopDiff.slice(3)),
+        marketUp: st(rows.filter(r => r.mkt > 1)), marketFlat: st(rows.filter(r => r.mkt != null && Math.abs(r.mkt) <= 1)), marketDown: st(rows.filter(r => r.mkt != null && r.mkt < -1)), coins: Object.keys(byCoin).length};
+      const P = paired[en.slice(0, 3) + ' ' + xn.slice(0, 2) + ' ' + sc]; console.log('PAIRED', en.slice(0, 3), xn.slice(0, 2), sc.padEnd(8), JSON.stringify({all: P.all, exQTC: P.exQTC.meanDiff, exTopCoin: [P.exTopCoin.coin, P.exTopCoin.meanDiff], exTop1: P.exTop1Diff.meanDiff, exTop3: P.exTop3Diff.meanDiff, up: [P.marketUp.n, P.marketUp.meanDiff], flat: [P.marketFlat.n, P.marketFlat.meanDiff], down: [P.marketDown.n, P.marketDown.meanDiff], coins: P.coins}));
+    } }
+  out._paired = paired;
   fs.writeFileSync(OUT + '/exit-compare.json', JSON.stringify(out, null, 1)); process.exit(0); }
 const res = {at: new Date().toISOString(), candlesFrom: new Date(data.at).toISOString(), coins: coins.length, exitRules: 'J (live)', proxy: true, variants: {}}, rows = [];
 for (const [name, rule] of Object.entries(V)) {
