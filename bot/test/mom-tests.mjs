@@ -2,7 +2,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {momBreakout, momStopNow} from '../xs.mjs';
-import {momLostToday} from '../xs.mjs';
+import {momLostToday, minMcBlocks} from '../xs.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), BOT = path.join(HERE, '..', 'steady.mjs');
 const results = []; const test = (name, fn) => { try { results.push({name, ok: true, notes: fn()}); } catch (e) { results.push({name, ok: false, notes: e.message}); } };
 const ok = (c, m) => { if (!c) throw new Error(m); };
@@ -31,6 +31,14 @@ test('No re-buy: losing momentum sale today blocks; a win, a non-momentum loss, 
   ok(!momLostToday([{mom: false, pnl: -1, at: T - 60e3}], DK, T), 'normal loss blocked');
   ok(!momLostToday([{mom: true, pnl: -2, at: T - 864e5}], DK, T), 'yesterday blocked');
   ok(!momLostToday(undefined, DK, T), 'empty'); return 'ok';
+});
+test('minmc-v1: under $1M blocks new buys when on; owner bots spared unless all; unknown MC never blocks', () => {
+  ok(minMcBlocks({on: true, all: false, screener: true, mcap: 409e3}), 'PQC $409K screener not blocked');
+  ok(!minMcBlocks({on: true, all: false, screener: false, mcap: 68e3}), 'STEADY blocked with all=false');
+  ok(minMcBlocks({on: true, all: true, screener: false, mcap: 68e3}), 'STEADY not blocked with all=true');
+  ok(!minMcBlocks({on: true, all: true, screener: true, mcap: 1.2e6}), '$1.2M blocked');
+  ok(!minMcBlocks({on: true, all: true, screener: true, mcap: NaN}), 'unknown blocked');
+  ok(!minMcBlocks({on: false, all: true, screener: true, mcap: 1e3}), 'off but blocked'); return 'ok';
 });
 function run(name, st, prices) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbmom-' + name + '-'));

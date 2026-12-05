@@ -230,3 +230,6 @@ export function momStopNow({entry, stop, peak}) {
 
 // mom-norebuy-v1 (Dec 4): true when this coin had a losing momentum sale on the same day (dayKey = the bot's own day).
 export function momLostToday(closed, dayKey, t) { const d = dayKey(t); return (closed || []).some(c => c && c.mom && c.pnl != null && c.pnl < 0 && dayKey(c.at) === d); }
+
+// minmc-v1 (Dec 4): block a NEW buy when market cap is known and under the minimum. all=false: only screener/bounce coins.
+export function minMcBlocks({on, all, screener, mcap, min = 1e6}) { return !!on && (!!all || !!screener) && Number.isFinite(mcap) && mcap < min; }

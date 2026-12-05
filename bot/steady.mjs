@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT, momLostToday} from './xs.mjs';
+import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT, momLostToday, minMcBlocks} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
@@ -66,6 +66,8 @@ const MAIN_WALLET = {start: '5k', end: 'fQ'};
 const HARD_CAP_USD = 25; // most real money one bot will ever put into one trade, and its total loss limit (wallet ~$84 since Dec 2 20:37, 6 bots) // owner's main Phantom wallet (5k…fQ): never trade with it
 
 const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+const SCREENER_BOT = /[\\/](auto|bounce)-data[\\/]/.test(String(CONFIG_FILE)); // auto-added or bounce-watch coin (not one of the owner's own bots)
+const MINMC_ON = false, MINMC_ALL = false, MINMC_USD = 1e6; // minmc-v1: off until the owner's exact yes
 cfg.buySize = Math.min(cfg.buySize, HARD_CAP_USD); cfg.budget = Math.min(cfg.budget, HARD_CAP_USD);
 cfg.totalLossLimit = Math.max(cfg.totalLossLimit, HARD_CAP_USD); // % sizing (Dec 2): per-bot loss stop at least $25
 const MINT = cfg.contract;
@@ -1504,6 +1506,9 @@ function canBuyRules(price, info) {
   if (!info) return 'Couldn\'t confirm the contract on Jupiter';
   if (info.mintOff !== true || info.freezeOff !== true) return 'Mint or freeze authority is on (unsafe)';
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
+  // minmc-v1 (Dec 4 ~6 PM CT, owner idea "stop buying coins less than 1 million"): new buys need market cap $1M+.
+  // MINMC_ALL=false spares the owner's own bots (STEADY, LEAN, WARREN...); only screener/bounce coins are gated. Open trades untouched.
+  if (minMcBlocks({on: MINMC_ON, all: MINMC_ALL, screener: SCREENER_BOT, mcap: info.mcap, min: MINMC_USD})) { decide('minmc_block', {mcap: info.mcap}); return 'Market cap ' + k(info.mcap) + ' is under the $1M minimum for new buys'; }
   // Owner (Dec 3, 4:12 AM CT): every bot needs the daily AND hourly trend up (daily may be flat), read from Jupiter's
   // own 24h/1h change so the daily reading is never missing. Real money also needs a coin with at least 1 full day of
   // trading history; younger coins are practice only.
