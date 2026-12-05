@@ -1867,7 +1867,11 @@ const MIN_LOSS_SELL = true, MIN_LOSS_SELL_USD = Number(process.env.MINLOSS_USD ?
   MINLOSS_VERSION = 'minloss-v1';
 const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority|suspicious|dev wallet selling/i;
 function exitReason(p, price, prev, info) {
-  const r = exitReasonRaw(p, price, prev, info);
+  const r0 = exitReasonRaw(p, price, prev, info);
+  // stepadd-v1: each $10 add keeps its own 20% trailing stop (sells only that add's coins). A whole-trade exit wins.
+  let r = r0;
+  if (!r && p.tranches?.length) for (const t of p.tranches) { t.peak = Math.max(t.peak || t.px, price);
+    if (price <= t.peak * (1 - STEPADD_TRAIL / 100) && t.qty > 0 && t.qty < p.qty * 0.999) return ['Add trail (' + STEPADD_TRAIL + '% under its best, sells that add only)', false, t.qty / p.qty]; }
   const whole = p.qty * price + (p.outSoFar || 0) - (p.capIn ?? p.cost) - 0.1; // after ~$0.10 sell costs
   if (MIN_PROFIT_SELL_USD > 0 && whole >= MIN_PROFIT_SELL_USD && !p.hit1) { p.hit1 = now(); decide('minprofit_reached', {pnl: whole}); } // owner: "once it hits $1 the normal selling rules kick in"
   if (!r || !MIN_LOSS_SELL) return r;
@@ -2221,7 +2225,9 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
     const part = p.cost * frac, pnl = p.costUnknown ? null : out - part;
     S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, mom: !!p.mom, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null});
     if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; }
-    p.cost -= part; p.qty -= soldQty; p.half = true; p.outSoFar += out; p.parts.push({at: now(), out, cost: part, qty: soldQty, why, sig});
+    const isAdd = /^Add trail/.test(why);
+    p.cost -= part; p.qty -= soldQty; if (!isAdd) p.half = true; p.outSoFar += out; p.parts.push({at: now(), out, cost: part, qty: soldQty, why, sig});
+    if (isAdd && p.tranches?.length) { const i = p.tranches.findIndex(t => Math.abs(t.qty - soldQty) / t.qty < 0.05) ; p.tranches.splice(i >= 0 ? i : 0, 1); }
     S.exitPending = null; S.alert = null;
     log('SOLD part of ' + cfg.coinName + ' (' + why + '): ' + (pnl == null ? usd(out) + ' (cost unknown)' : sgn(pnl)) + '. The rest rides with the stop at break-even or better.');
     decide('sell_part', {why, out, cost: part, sig});
@@ -2399,7 +2405,8 @@ async function step() {
     if (S.pos && !S.exitPending) { // Dec 3 review fix: never add to a trade while its sell is failing
       const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confAdj = C.adj; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
-      if (!exitBusy()) await maybeAdd(S.pos, px, info, C, T);
+      if (!exitBusy() && STEPADD) await stepAdd(S.pos, px, info, T);
+      if (!exitBusy() && S.pos) await maybeAdd(S.pos, px, info, C, T);
     }
     return;
   }
@@ -2540,6 +2547,42 @@ const ADD_NEEDS_CONF_RISE = false, ADD_MIN_CONF = 70; // addwin-v1/v2 (owner 10:
 function trackPullback(p, price) {
   p.hi = Math.max(p.hi || p.entry, price);
   if (price <= p.hi * 0.97) { p.pb = true; p.pbLow = Math.min(p.pbLow ?? price, price); p.pbHi = p.pbHi ?? p.hi; }
+}
+// stepadd-v1 (owner Dec 5 9:09 AM CT: "No max as long as the trailing stop is set"): a winning trade adds $10 at every
+// +15% step over its first buy price (+15%, +30%, +45%, ...), momentum trades included. Each add has its OWN 20% trailing
+// stop from that add's best price and sells only that add's coins; the main trade keeps its own stops (the first-buy price
+// stays the trade's entry, so no stop moves because of an add). No per-coin cap; limited by free cash, the owner's buy
+// pause, the loss limits and the 60% breaker. Replay (58 runner trades): +$81 on 49 adds, mostly from the second half.
+const STEPADD = process.env.STEPADD === 'on', STEPADD_USD = 10, STEPADD_STEP = 15, STEPADD_TRAIL = 20;
+async function stepAdd(p, px, info, T) {
+  if (!p || p.adopted || S.exitPending || p.forceExit) return;
+  p.e0 ??= p.entry; // the first-buy price (step adds never change p.entry)
+  const k = p.stepN || 0, lvl = p.e0 * (1 + STEPADD_STEP * (k + 1) / 100);
+  if (!(px.coin >= lvl)) return;
+  if (S.totalPnl <= -cfg.totalLossLimit || S.day.pnl <= -cfg.dailyLossLimit) return;
+  if (rugFlags(info, Math.max(1, (now() - p.at) / 60e3))) return;
+  if (live && buyPause()) return;
+  // a jump past several steps at once counts as one add; the next add waits for the next step above today's price
+  const reached = Math.floor((px.coin / p.e0 - 1) * 100 / STEPADD_STEP);
+  const cash = await T.balanceUsd(px.sol);
+  if (cash < STEPADD_USD) { if (now() - (p.stepSaid || 0) > 30 * 60e3) { p.stepSaid = now(); log('Step add skipped at +' + (reached * STEPADD_STEP) + '%: only ' + usd(cash) + ' free cash (needs ' + usd(STEPADD_USD) + ').'); } return; }
+  let spend = STEPADD_USD;
+  if (live) { try { spend = reserveCash(spend, cash, 'add').grant; } catch (e) { return; } }
+  if (spend < STEPADD_USD * 0.9) { if (live) releaseCash(0); return; }
+  p.stepN = reached; // set before the buy so a failure never retries the same step in a loop
+  try {
+    const limit = px.coin * (1 + (BUY_SLIP() + 1.5) / 100);
+    live?.setSwapLabel?.('add', 'step add +' + (reached * STEPADD_STEP) + '%', px.coin);
+    let r; try { r = await T.buy(spend, px.coin, info, px.sol, limit); } catch (e) { if (live) releaseCash(e.pending || e.unconfirmed ? 24 * 3.6e6 : 0); throw e; }
+    if (live) releaseCash(60e3);
+    S.pendingTx = null; initPosTrack(p);
+    p.capIn += r.cost; p.cost += r.cost; p.qty += r.qty; // p.entry stays the first-buy price: the main trade's stops don't move
+    p.addLog.push({at: now(), cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, step: reached * STEPADD_STEP, v: 'stepadd-v1'});
+    (p.tranches ||= []).push({qty: r.qty, cost: r.cost, px: r.entry, peak: Math.max(r.entry, px.coin), at: now(), step: reached * STEPADD_STEP});
+    p.adds = (p.adds || 0) + 1; p.added = true; S.day.buys++;
+    decide('step_add', {step: reached * STEPADD_STEP, cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig});
+    log('STEP ADD to ' + cfg.coinName + ' at +' + (reached * STEPADD_STEP) + '%: ' + usd(r.cost) + ' at ' + mcOrPx(r.entry) + '. This add has its own ' + STEPADD_TRAIL + '% trailing stop; next add at +' + ((reached + 1) * STEPADD_STEP) + '%.');
+  } catch (e) { log('Step add skipped: ' + e.message); }
 }
 async function maybeAdd(p, px, info, C, T) {
   if (p.mom) return; // momentum trades: no adds (no averaging down, one buy)
