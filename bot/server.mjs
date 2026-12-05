@@ -739,7 +739,7 @@ setInterval(() => {
   // set (cgroup), since Render enforces the container limit. Both are recorded.
   const rv = rssMiB(), C = RES.container(); MEM.container = C;
   const cw = C?.workingSetMiB ?? 0, v = Math.max(rv, cw), src = cw > rv ? 'container working set' : 'process RSS';
-  const t = Date.now(), r = RES.step(MEM, v, t, src), was = MEM.level;
+  const t = Date.now(), r = RES.step(MEM, v, t, src, {noPredict: process.uptime() < 600}), was = MEM.level;
   Object.assign(MEM, r);
   if (r.note) { say(`[memory] ${r.note}`); MEM.events.push({at: t, from: was, to: r.level, mib: Math.round(v), rssMib: Math.round(rv), containerMib: C ? Math.round(cw) : null, reason: r.reason, note: r.note}); MEM.events = MEM.events.slice(-30); }
   const lv = MEM.level;

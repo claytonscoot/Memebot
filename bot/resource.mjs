@@ -13,7 +13,7 @@ export const LIMIT_MIB = 2048;
 export const L = {
   start:  1240, // idle screener/rotating bots start only below this
   //        restrict at   resume below (must stay below for `hold` ms, then drops ONE level)
-  1: {at: 1383, resume: 1280, name: 'DISCOVERY LIMITED'},       // no new idle bots, no promotions or swaps
+  1: {at: 1383, resume: 1330, name: 'DISCOVERY LIMITED'},       // resume was 1280 (Dec 5: sat at ~1,290 for 20 min with 700 MiB free)       // no new idle bots, no promotions or swaps
   2: {at: 1621, resume: 1416, name: 'IDLE WORKLOAD REDUCED'},   // also pause one idle auto/bounce bot every 5 s
   3: {at: 1764, resume: 1508, name: 'NEW PURCHASES DEFERRED'},  // also new buys are deferred (re-checked fresh later)
   elevated: 1300, // NORMAL -> ELEVATED label only (no restriction)
@@ -36,10 +36,12 @@ const levelFor = v => v >= L[3].at ? 3 : v >= L[2].at ? 2 : v >= L[1].at ? 1 : 0
 // One step of the state machine. st = {level, since, belowSince, samples:[{t,v}], peak}. Returns the new state plus a note.
 // Restricting is immediate (actual or projected memory). Resuming is gradual: one level at a time, after `hold` ms below
 // that level's resume point. Growth only ever ESCALATES early; it never delays a resume by itself.
-export function step(st, rssMiB, t, src = 'process RSS') {
+export function step(st, rssMiB, t, src = 'process RSS', opts = {}) {
   const samples = st.samples.concat({t, v: rssMiB}).filter(x => t - x.t <= L.window);
   const slope = growth(samples, t);
-  const projected = slope > L.fastMiBPerMin ? rssMiB + slope : rssMiB; // where memory is heading in 60 s
+  // mem-startup (Dec 5): no prediction in the first 10 min after a start (our own bots loading look like a fast climb
+  // and froze the bot cap at its startup count); the absolute limits still apply.
+  const projected = !opts.noPredict && slope > L.fastMiBPerMin ? rssMiB + slope : rssMiB; // where memory is heading in 60 s
   const want = Math.max(levelFor(rssMiB), levelFor(projected));
   let {level, since, belowSince} = st, note = null;
   let reason = null;
