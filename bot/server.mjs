@@ -63,7 +63,7 @@ function branchDir(branch) {
 }
 // minmc-v1 (owner, Dec 4 6:39 PM CT: "get rid of the coin bots less than 1 million ... the ones on the watch list"):
 // auto-added and bounce watch-list coins under $1M market cap get no bot while they hold nothing. The owner's own bots
-// are never touched. Market cap = the bot's last reading, else the screener's. Unknown = kept.
+// were spared at first; since 6:45 PM CT (owner: "No get rid of them if they are under 1m") they follow the same rule. Market cap = the bot's last reading, else the screener's. Unknown = kept.
 const MINMC_USD = 1e6, MINMC_SAID = {};
 function smallIdle(dir, key, mint) {
   let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) {}
@@ -78,7 +78,7 @@ function coinList() {
   const out = [];
   for (const f of fs.readdirSync(ROOT + '/bot').filter(f => f.endsWith('-config.json') && f !== 'jimmy-config.json')) {
     const name = f.replace('-config.json', '');
-    try { const c = JSON.parse(fs.readFileSync(`${ROOT}/bot/${f}`, 'utf8')); if (c.contract && !c.paperOnly) out.push({id: name, cfg: `${ROOT}/bot/${f}`, branch: `${name}-data`, file: `${name}.json`}); } catch (e) {}
+    try { const c = JSON.parse(fs.readFileSync(`${ROOT}/bot/${f}`, 'utf8')); if (c.contract && !c.paperOnly) { if (started && smallIdle(branchDir(`${name}-data`), name, c.contract)) continue; out.push({id: name, cfg: `${ROOT}/bot/${f}`, branch: `${name}-data`, file: `${name}.json`}); } } catch (e) {}
   }
   const ad = branchDir('auto-data');
   // Dec 3 review fix (TERMINUS kept running after removal): the auto-adder deletes a removed coin's config file, but the
