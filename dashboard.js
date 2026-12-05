@@ -78,6 +78,11 @@ async function load() {
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
+  // Owner (Dec 5 12:46 PM CT, Rings "105 at buy -> 108 now"): the demand/volume bonus can push the raw score past 100.
+  // Show it on the 0-100 scale. Display only; buy size already uses the score without that bonus (sizeScore).
+  for (const b of bots) { const S = b.S, cap = v => Number.isFinite(v) ? Math.min(100, v) : v;
+    S.confidence = cap(S.confidence); if (S.pos?.thesis) S.pos.thesis.entryConf = cap(S.pos.thesis.entryConf); if (S.pos?.ctx) S.pos.ctx.conf = cap(S.pos.ctx.conf);
+    if (Array.isArray(S.confTrail)) S.confTrail = S.confTrail.map(x => Array.isArray(x) ? [x[0], cap(x[1]), ...x.slice(2)] : x); }
   const live = bots.filter(b => b.S.mode === 'live');
   // shared wallet: newest SOL reading + every live open position
   // whole-wallet value measured in one go by whichever bot checked most recently (SOL + every coin held)
