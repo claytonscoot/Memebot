@@ -120,7 +120,8 @@ async function load() {
   const shown = live.filter(b => (b.S.pos && b.S.pos.qty) || (Date.now() - (b.S.updated || 0) < 15 * 60e3 && !(mcOfS(b.S) > 0 && mcOfS(b.S) < 1e6)));
   renderQuick(shown, held, H, wallet, liveClosed);
   if (!ALL) return; // everything below lives in "Show all tickers and details"
-  if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
+  // Owner (Dec 5 7:53 AM CT): the experimental trade card is the main display. The older card is folded under it.
+  if ($('ticker')) { $('ticker').innerHTML = ''; $('ticker').hidden = true; }
   // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
   if ($('strip')) { const L = [...shown].sort((a, b) => stripRank(a.S) - stripRank(b.S) || (b.S.confidence ?? -1) - (a.S.confidence ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
   // Rejected-buy results (record only). ChatGPT dashboard review (Dec 3 6 PM): compact summary first, full table folded,
@@ -152,7 +153,7 @@ async function load() {
     $('rejects').innerHTML = rows.map(r => `<tr><td>${esc(r.k)}${r.lo != null ? ` <small>(${r.unit === 'confidence' ? 'scores ' + r.lo + '–' + r.hi : r.lo + '–' + r.hi + ' h old'})</small>` : ''}</td><td>${r.n}</td><td>${r.coins.size}</td><td>${Math.round(r.win / r.n * 100)}%</td><td>${pc(r.gross)}</td><td class="${r.net > 0 ? 'up' : 'dn'}">${pc(r.net)}</td><td>${ago(r.last)}</td></tr>`).join('');
   }
   { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
-  $('positions').innerHTML = held.map(posRow).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
+  $('positions').innerHTML = held.map(b => tickCard(b) + row('posold-' + b.key + '-' + b.S.pos.at, '<span class="sub">More details (older view)</span>', '', cardBody(b))).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
   const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
   $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
   $('bots').innerHTML = idle.map(botRow).join('') || '<div class="empty" style="padding:14px">No real-money bots running.</div>';
