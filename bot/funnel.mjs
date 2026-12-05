@@ -105,10 +105,13 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
     if (swaps >= P.swapsPerMin) break;
     // 2. swap: replace the weakest idle bot only when the newcomer is clearly better (no churn on small differences)
     const gone = new Set(out.demote.map(d => d.bot.mint));
-    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && !(b.conf >= P.demoteConfMax) && b.score != null).sort((a, b) => a.score - b.score)[0];
-    if (!weakest || c.score < weakest.score + P.swapMargin) break;
-    out.demote.push({bot: weakest, why: `swapped for ${c.symbol} (discovery ${c.score} vs ${weakest.score}, buy confidence ${weakest.conf ?? '?'})`});
-    out.promote.push({...c, why: `discovery score ${c.score} beat ${weakest.name} (${weakest.score}) by ${c.score - weakest.score}`});
+    // rot-stale (owner Dec 5 12:09 AM CT): an idle bot with no fresh reading counts as score 0, so a ready coin replaces it
+    // (before, stale bots could only be replaced by a 70+ coin and kept slots for hours).
+    const sc0 = b => b.score ?? 0;
+    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && !(b.conf >= P.demoteConfMax)).sort((a, b) => sc0(a) - sc0(b))[0];
+    if (!weakest || c.score < sc0(weakest) + P.swapMargin) break;
+    out.demote.push({bot: weakest, why: `swapped for ${c.symbol} (discovery ${c.score} vs ${weakest.score ?? 'no fresh reading'}, buy confidence ${weakest.conf ?? '?'})`});
+    out.promote.push({...c, why: `discovery score ${c.score} beat ${weakest.name} (${weakest.score ?? 'stale'}) by ${c.score - sc0(weakest)}`});
     swaps++;
   }
   // 3. Owner (Dec 4 1:35 PM CT, rot-hot-v1): a coin scoring HOT_SCORE+ gets a bot right away (no waiting checks, no

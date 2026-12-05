@@ -232,6 +232,7 @@ async function bounceWatch() {
     // being hidden, so 20 slots showed ~13-15 coins. Now it gives the slot back at once (never with a trade or a buy).
     { const mc = mcOf(a.cfg.contract, st); if (!(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') && mc > 0 && mc < MINMC_USD) {
       try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true;
+      { const fm = fmem[a.cfg.contract] ||= {}; fm.mcBlockUntil = now() + 60 * 60e3; fm.demotedAt = now(); } // no flip-flop (EXFIL came back 1 min later on a different size reading)
       rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: `market cap $${Math.round(mc / 1000)}K is under $1M`}); say(`[funnel] ${a.cfg.coinName} demoted: market cap $${Math.round(mc / 1000)}K is under $1M, slot freed (its learning is kept)`); continue; } }
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
     const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
@@ -245,7 +246,7 @@ async function bounceWatch() {
     // owner (Dec 4 1:35 PM CT): a coin at the hot score gets a bot even away from support (momentum mode can buy it)
     // A runner can't reach 70 on the discovery score (it is built for dips at support), so a safe screener coin that is up on
     // the hour and the day with a volume spike also counts as hot (score raised to 70).
-    { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD) continue; } // minmc-v1: no new watch-list bot under $1M (or of unknown size)
+    { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD || fmem[c.mint]?.mcBlockUntil > now()) continue; } // minmc-v1: no new watch-list bot under $1M (or of unknown size)
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || ''});
   }
