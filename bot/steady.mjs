@@ -456,12 +456,20 @@ async function setupLive() {
     tx.sign([kp]); S.lastTradeAt = now();
     return Buffer.from(tx.serialize()).toString('base64');
   };
+  // ltp-probe: describe a Jupiter transaction (signers, programs, every instruction's accounts) WITHOUT signing it.
+  const ltpDescribe = b64 => {
+    const tx = VersionedTransaction.deserialize(Buffer.from(b64, 'base64')), m = tx.message, keys = m.staticAccountKeys.map(k => k.toBase58());
+    const nSig = m.header.numRequiredSignatures, lut = (m.addressTableLookups || []).map(l => l.accountKey.toBase58());
+    return {nSig, signers: keys.slice(0, nSig), presigned: tx.signatures.map(sg => sg.some(b => b !== 0)), wallet: addr, lookupTables: lut,
+      ix: m.compiledInstructions.map(ix => ({prog: keys[ix.programIdIndex], acc: ix.accountKeyIndexes.map(i => i < keys.length ? keys[i] : 'lut#' + i), data: Buffer.from(ix.data).toString('hex').slice(0, 80)}))};
+  };
   const edKey = crypto.createPrivateKey({key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(kp.secretKey.slice(0, 32))]), format: 'der', type: 'pkcs8'});
   const ltp = process.env.JUP_API_KEY ? ltpClient({apiKey: process.env.JUP_API_KEY.trim(), wallet: addr, base: process.env.JUP_TRIGGER_API || undefined, log,
     signMessage: async u8 => new Uint8Array(crypto.sign(null, Buffer.from(u8), edKey)), signTx: b64 => ltpSignTx(b64, 'limit order')}) : null;
   return {
     addr,
     ltp,
+    ltpDescribe,
     resolveTx,
     setSwapLabel(kind, why, price) { swapKind = kind; swapWhy = why; swapUrgent = false; swapTiming = {kind, trigger: now(), decisionPrice: price ?? null, priceSrc: S.priceSrc || null}; },
     async buy(spendUsd, price, info, solPrice, limit) {
@@ -2037,6 +2045,23 @@ function positionRecord(p, finalOut, why, sig) {
 let ltpBusy = null;
 const LTP_WHY = 'Limit take-profit filled at +15%';
 const ltpLeft = L => BigInt(L.raw) - BigInt(L.usedRaw || '0');
+// ltp-probe (Dec 5): once a day per bot, while holding $10+, ask Jupiter to build (not sign) a limit-order deposit and record
+// what it does, so the 3-signer question can be answered from facts. Never signs, never sends.
+async function ltpProbe(p, info) {
+  if (!live?.ltp?.craftOnly || !live.ltpDescribe || !p || !(p.qty * (S.price || p.entry) >= 11)) return;
+  if (now() - (S.ltpProbeAt || 0) < 24 * 3.6e6) return;
+  S.ltpProbeAt = now(); save();
+  try {
+    const dec = info?.decimals ?? cfg.decimals; if (dec == null) return;
+    const raw = BigInt(Math.floor(p.qty * 0.9 * 10 ** dec));
+    const r = await live.ltp.craftOnly({mint: MINT, raw});
+    if (!r.tx) { log('Jupiter probe: no transaction returned (' + r.keys.join(',') + ')'); return; }
+    const d = live.ltpDescribe(r.tx);
+    decide('ltp_probe', {...d, vault: r.vault, raw: raw.toString()});
+    log('Jupiter probe (nothing signed): ' + d.nSig + ' signers [' + d.signers.map((x, i) => x.slice(0, 8) + (x === d.wallet ? '=bot' : '') + (d.presigned[i] ? ' pre-signed' : ' blank')).join(', ') + '], vault ' + JSON.stringify(r.vault).slice(0, 200));
+    for (const [i, ix] of d.ix.entries()) log('Jupiter probe ix' + i + ': ' + ix.prog + ' accounts ' + ix.acc.join(',') + ' data ' + ix.data);
+  } catch (e) { log('Jupiter probe failed: ' + e.message); }
+}
 async function ltpPlace(p, info) {
   if (!live?.ltp || p.ltp || p.ltpTried || S.pos !== p) return;
   p.ltpTried = true;
@@ -2244,6 +2269,7 @@ async function step() {
       if (p.unresolved) return;
     }
     if (process.env.MOCK_LIVE && p.testPlace && !p.ltpTried) { await ltpPlace(p, info); } // tests only: run the placement right after a booked buy
+    if (live && !p.ltp && !ltpBusy && live.ltp && now() - (S.ltpProbeAt || 0) > 24 * 3.6e6) { ltpBusy = ltpProbe(p, info).catch(() => {}).finally(() => { ltpBusy = null; }); } // ltp-probe: read-only, never signs
     if (live && p.ltp) { await ltpTick(p, px); if (S.pos !== p) return; if (p.ltp?.stuck) return; }
     const ex = exitReason(p, px.coin, prev, info);
     if (!ex && S.exitPending) { log('The sell reason cleared (' + S.exitPending.why + '), so the failed-sell retries stop.'); S.exitPending = null; }

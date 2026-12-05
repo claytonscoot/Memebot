@@ -80,6 +80,14 @@ export function ltpClient(o) {
       if (!r?.id) throw new Error('Jupiter accepted no order id');
       return {id: r.id, sig: r.txSignature || null, deposited: r.depositConfirmed ?? null};
     },
+    // ltp-probe (owner "Fix Jupiter", Dec 5): ask Jupiter to BUILD a deposit transaction and return it unsigned. Nothing
+    // is signed or sent, so no coins move; it shows exactly what Jupiter's 3-signer transaction does.
+    async craftOnly({mint, raw, sol = 'So11111111111111111111111111111111111111112'}) {
+      await vault();
+      const v = await call('/vault').catch(() => null);
+      const d = await call('/deposit/craft', {method: 'POST', body: {inputMint: mint, outputMint: sol, userAddress: o.wallet, amount: raw.toString(), orderType: 'price', orderSubType: 'single'}});
+      return {tx: d?.transaction || null, vault: v, keys: d ? Object.keys(d) : []};
+    },
     // Find an order of this coin (active first, then past).
     async find(mint, id) {
       for (const state of ['active', 'past']) {
