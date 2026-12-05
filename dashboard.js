@@ -276,7 +276,7 @@ function tickCard(b) {
 <div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
 <span>Hold</span><div>${esc(dur(Date.now() - p.at))}${th ? ' of ' + esc(th.expectedHold) + ' planned' : ''}</div>
 <span>Confidence</span><div>${th?.entryConf ?? p.ctx?.conf ?? '–'} at buy → ${cn ?? '–'} now${trend}</div>
-<span>Money in</span><div>${usd(first)} first${adds.length ? ' + ' + adds.map(x => usd(x.cost)).join(' + ') + ' added' : ''}${th?.maxAllocUsd ? ' · max ' + usd(th.maxAllocUsd) : ' · max $20 per coin'}</div>
+<span>Money in</span><div>${usd(first)} first${adds.length ? ' + ' + adds.map(x => usd(x.cost)).join(' + ') + ' added' : ''}${p.rulesVersion && p.rulesVersion < '2026-12-05e' && !(adds.length) ? ' · first buy max $20; adds $10 at every +15%, no coin max' : ' · adds $10 at every +15%, no coin max'}</div>
 <span>Whole trade</span><div><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${out ? ' (incl. ' + usd(out) + ' already sold)' : ''}</div>
 <span>Stop</span><div>${p.stopFloor ? mc(S, p.stopFloor) + ' (' + (stopPct >= 0 ? '+' : '') + stopPct.toFixed(1) + '%)' : '–'}</div>
 <span>Protection</span><div>${esc(prot)}</div>${p.vp ? `<span>Sized to</span><div>${esc(TFN[p.vp.cls] || p.vp.cls)} swing ${p.vp.range}%/bar: stop −${p.vp.stopPct}%, lock +${p.vp.arm}%, third +${p.vp.tp1}%</div>` : ''}${p.stage?.next?.length ? `<span>Staged</span><div>${p.stage.next.length} more stage${p.stage.next.length > 1 ? 's' : ''} of ${usd(p.stage.max)} plan</div>` : ''}</div>
