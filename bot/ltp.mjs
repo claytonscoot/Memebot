@@ -75,7 +75,7 @@ export function ltpClient(o) {
       const d = await call('/deposit/craft', {method: 'POST', body: {inputMint: mint, outputMint: sol, userAddress: o.wallet, amount: raw.toString(), orderType: 'price', orderSubType: 'single'}});
       if (!d?.transaction || !d?.requestId) throw new Error('Jupiter deposit not prepared');
       if (d.amount != null && String(d.amount) !== raw.toString()) throw new Error('Jupiter deposit amount ' + d.amount + ' differs from the order ' + raw);
-      const signed = await o.signTx(d.transaction);
+      const signed = await o.signTx(d.transaction, {kind: 'deposit', mint, raw});
       let r; try { r = await call('/orders/price', {method: 'POST', tries: 1, body: {orderType: 'single', depositRequestId: d.requestId, depositSignedTx: signed, userPubkey: o.wallet, inputMint: mint, inputAmount: raw.toString(), outputMint: sol, triggerMint: mint, triggerCondition: 'above', triggerPriceUsd: triggerUsd, slippageBps, expiresAt: now() + days * 864e5}}); } catch (e) { if (!(e.status >= 400 && e.status < 500)) e.sent = true; throw e; } // a 4xx means Jupiter refused it; anything else may have gone out
       if (!r?.id) throw new Error('Jupiter accepted no order id');
       return {id: r.id, sig: r.txSignature || null, deposited: r.depositConfirmed ?? null};
@@ -103,7 +103,7 @@ export function ltpClient(o) {
     async cancel(id) {
       const c = await call('/orders/price/cancel/' + id, {method: 'POST'});
       if (!c?.transaction || !c?.requestId) throw new Error('Jupiter cancel not prepared');
-      const signed = await o.signTx(c.transaction);
+      const signed = await o.signTx(c.transaction, {kind: 'cancel'});
       const r = await call('/orders/price/confirm-cancel/' + id, {method: 'POST', body: {signedTransaction: signed, cancelRequestId: c.requestId}});
       return {sig: r?.txSignature || null};
     },

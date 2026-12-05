@@ -22,6 +22,8 @@ import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
 import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, swCeilFor, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT, momLostToday, minMcBlocks, minLossHolds} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
+import {ltpCheck, LTPC_VERSION} from './ltpcheck.mjs';
+const LTP_COSIGN = process.env.LTP_COSIGN === 'on'; // OFF until the owner's exact OK
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
 // protect a position, lower-priority calls everywhere (entries, leftover checks, chart lines, wallet audits) hold back
@@ -429,11 +431,21 @@ async function setupLive() {
   // Job 1c (owner, Dec 4): Jupiter limit take-profit. Jupiter builds the deposit and cancel transactions; they are checked
   // like a swap before signing (our wallet pays, it is the only signer, no plain SOL sent to anyone else, priority fee
   // capped) and only the server copy holding the trading lock may sign. Needs the free JUP_API_KEY in the Render settings.
-  const ltpSignTx = async (b64, kind) => {
+  const ltpSignTx = async (b64, kind, ctx = {}) => {
     const tx = VersionedTransaction.deserialize(Buffer.from(b64, 'base64'));
     const m = tx.message, keys = m.staticAccountKeys.map(k => k.toBase58());
     if (keys[0] !== addr) throw new Error('Not signed: the fee payer of the Jupiter ' + kind + ' is not the bot wallet');
-    if (m.header.numRequiredSignatures !== 1) { // record who the other signers are and which programs it calls (facts for the owner's decision); still refused
+    // ltp-cosign-v1 (owner Dec 5): Jupiter's limit orders need 3 signers (bot, Jupiter vault, Jupiter order signer). With
+    // LTP_COSIGN on, the bot signs ONLY its own slot after ltpCheck proves the transaction can only move exactly the order
+    // amount of this coin (deposit) or nothing of ours (cancel), plus capped fee and account deposits. Jupiter adds the rest.
+    let cosign = false;
+    if (LTP_COSIGN && m.header.numRequiredSignatures > 1) {
+      const c = ltpCheck({keys, nSig: m.header.numRequiredSignatures, luts: (m.addressTableLookups || []).length, ix: m.compiledInstructions.map(ix => ({prog: keys[ix.programIdIndex], acc: ix.accountKeyIndexes.map(i => keys[i] ?? 'lut#' + i), data: Buffer.from(ix.data)}))}, addr, {kind: ctx.kind || 'deposit', mint: ctx.mint ?? null, raw: ctx.raw ?? null});
+      decide('ltp_cosign', {kind: ctx.kind, ok: c.ok, why: c.why || null, rent: c.rent ?? null, fee: c.fee ?? null, signers: keys.slice(0, m.header.numRequiredSignatures)});
+      if (!c.ok) throw new Error('Not signed: the Jupiter ' + kind + ' failed the safety check (' + c.why + ')');
+      cosign = true; log('Jupiter ' + (ctx.kind || kind) + ' passed the safety check: signing only the bot slot (account deposits ' + (c.rent / 1e9).toFixed(4) + ' SOL, fee ' + c.fee + ' lamports).');
+    }
+    if (!cosign && m.header.numRequiredSignatures !== 1) { // record who the other signers are and which programs it calls (facts for the owner's decision); still refused
       const progs = [...new Set(m.compiledInstructions.map(ix => keys[ix.programIdIndex]))];
       const pre = tx.signatures.slice(1).map(sg => sg.some(b => b !== 0) ? 'pre-signed' : 'blank');
       decide('ltp_signers', {kind, n: m.header.numRequiredSignatures, signers: keys.slice(0, m.header.numRequiredSignatures), pre, progs});
