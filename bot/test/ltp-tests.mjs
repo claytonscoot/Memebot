@@ -1,6 +1,7 @@
 // Job 1c tests: the $10 Jupiter limit take-profit. Run: node bot/test/ltp-tests.mjs
 // Part 1: the sizing rule and the Jupiter client against a fake Jupiter (no network, nothing signed).
 // Part 2: the real engine (bot/steady.mjs) in LIVE mode on the fake chain + fake Jupiter (bot/test/mock-live.mjs).
+process.env.STEPADD ??= 'off'; // these scenarios predate step adds (stepadd-tests.mjs covers them)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {ltpPlan, ltpClient, ltpRead, base58} from '../ltp.mjs';

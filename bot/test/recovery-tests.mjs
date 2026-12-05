@@ -2,6 +2,7 @@
 // The real engine (bot/steady.mjs) runs in LIVE mode against a FAKE chain (bot/test/mock-live.mjs) and a scripted price
 // feed (bot/test/mock-market.mjs). No key, no network, nothing signed. A "restart" is a second engine process reading
 // the same state file and the same fake chain.
+process.env.STEPADD ??= 'off'; // these scenarios predate step adds (stepadd-tests.mjs covers them)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), BOT = path.join(HERE, '..', 'steady.mjs');

@@ -1,4 +1,5 @@
 // Momentum mode tests (mom-v1). Run: node bot/test/mom-tests.mjs. Pure signal (bot/xs.mjs) + the real engine's exits.
+process.env.STEPADD ??= 'off'; // these scenarios predate step adds (stepadd-tests.mjs covers them)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {momBreakout, momStopNow} from '../xs.mjs';

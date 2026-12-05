@@ -1,6 +1,7 @@
 // Isolated tests of the exit/profit rules in bot/steady.mjs (run: node bot/test/profit-tests.mjs).
 // Each test starts the real bot engine in PAPER mode with a scripted price feed (bot/test/mock-market.mjs):
 // no wallet, no key, no network, nothing signed. Every live-trading variable is removed from the environment.
+process.env.STEPADD ??= 'off'; // these scenarios predate step adds (stepadd-tests.mjs covers them)
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), BOT = path.join(HERE, '..', 'steady.mjs');

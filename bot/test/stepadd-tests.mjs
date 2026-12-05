@@ -49,7 +49,14 @@ test('stepadd: a whole-trade exit sells the adds too', 'Add at +15%, then the pr
   () => { const S = run(setup('SA2', {cfg: {maxBuysPerDay: 10}, st: addState(10, 60), prices: [1, 1.1, 1.16, 1.2, 1.1, 1.0, 0.9, 0.85, 0.8]}));
     ok(!S.pos, 'position should be closed'); const cost = (S.closed || []).reduce((a, t) => a + t.cost, 0);
     ok(cost > 19, 'sold cost should include the $10 add: ' + cost.toFixed(2)); return 'sold cost ' + cost.toFixed(2); });
-test('stepadd: off without STEPADD', 'No env flag: no step add', () => { delete process.env.STEPADD; const S = run(setup('SA3', {cfg: {maxBuysPerDay: 10}, st: addState(10, 60), prices: [1, 1.1, 1.16, 1.2]}));
+test('wkstop: a trade bought under the weekly-low rule holds through its stop, sells at the weekly low', 'Stop at -10% is held; -31% breaks the -30% level and sells',
+  () => { process.env.STEPADD = 'off'; const st = addState(10, 60); st.pos.wkStop = {v: 'wkstop-v1', weekLow: 0.5, level: 0.7, byLow: false}; st.pos.stopFloor = 0.9;
+    const S = run(setup('WK1', {cfg: {maxBuysPerDay: 10}, st, prices: [1, 0.95, 0.88, 0.8, 0.75, 0.72]}));
+    ok(S.pos, 'should still hold at -28%: ' + JSON.stringify((S.closed || []).map(t => t.why)));
+    const S2 = run(setup('WK2', {cfg: {maxBuysPerDay: 10}, st, prices: [1, 0.88, 0.8, 0.69, 0.68]}));
+    ok(!S2.pos && /^Weekly-low stop/.test(S2.closed?.[0]?.why || ''), 'should sell at the weekly-low level: ' + JSON.stringify((S2.closed || []).map(t => t.why)));
+    return 'held at -28%, sold: ' + S2.closed[0].why; });
+test('stepadd: off with STEPADD=off', 'Switched off: no step add', () => { process.env.STEPADD = 'off'; const S = run(setup('SA3', {cfg: {maxBuysPerDay: 10}, st: addState(10, 60), prices: [1, 1.1, 1.16, 1.2]}));
     ok(!(S.pos?.addLog || []).some(a => a.v === 'stepadd-v1'), 'no step add expected'); return 'none'; });
 const pass = results.filter(r => r.ok).length;
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + '\n     ' + r.plain + '\n     -> ' + r.notes);
