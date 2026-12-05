@@ -54,5 +54,10 @@ test('minloss: freeze authority still sells at once while down only $1', () => {
   const {S, C} = run('ml-frz', state(pos({swStop: sw(15.3)})), [1, 0.97, 0.95, 0.95], undefined, {...M5, MOCK_FREEZE: '1'}); ok(firstSell(C) && /Freeze/.test(S.closed[0].why), 'not sold on freeze'); return 'sold: ' + S.closed[0].why; });
 test('minloss: a winning trailing-stop sale is never held', () => {
   const {C} = run('ml-win', state(pos({swStop: sw(15.3)})), [1, 1.04, 1.08, 1.1, 1.09, 1.06, 1.03, 1.01, 1.0], undefined, M5); const s = firstSell(C); ok(s && s.price >= 1.0, 'first sell ' + JSON.stringify(s)); return 'sold at ' + s.price; });
+test('minhold: a 30% drop 5 min after the buy is held; danger exit (freeze) still sells', () => {
+  const now0 = T0 - 4 * 60e3; const {C} = run('mh', state(pos({at: now0, swStop: sw(15.3)})), [1, 0.85, 0.75, 0.7, 0.7, 0.7], undefined, {MINHOLD_MIN: '30', MINLOSS_USD: '0'}); ok(!firstSell(C), 'sold ' + JSON.stringify(firstSell(C)));
+  const r2 = run('mh2', state(pos({at: now0, swStop: sw(15.3)})), [1, 0.97, 0.95, 0.95], undefined, {MINHOLD_MIN: '30', MOCK_FREEZE: '1'}); ok(firstSell(r2.C), 'freeze not sold'); return 'held the young loss; freeze sold'; });
+test('minhold: after 30 min the normal stop works', () => {
+  const {C} = run('mh3', state(pos({at: T0 - 40 * 60e3, swStop: sw(5)})), [1, 0.97, 0.93, 0.92, 0.91, 0.9], undefined, {MINHOLD_MIN: '30', MINLOSS_USD: '0'}); ok(firstSell(C), 'no sell'); return 'sold at ' + firstSell(C).price; });
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.notes ? ' | ' + r.notes : ''));
 const bad = results.filter(r => !r.ok).length; console.log(results.length - bad + '/' + results.length + ' passed'); process.exit(bad ? 1 : 0);
