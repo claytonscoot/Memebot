@@ -61,6 +61,18 @@ function branchDir(branch) {
   }
   return d;
 }
+// minmc-v1 (owner, Dec 4 6:39 PM CT: "get rid of the coin bots less than 1 million ... the ones on the watch list"):
+// auto-added and bounce watch-list coins under $1M market cap get no bot while they hold nothing. The owner's own bots
+// are never touched. Market cap = the bot's last reading, else the screener's. Unknown = kept.
+const MINMC_USD = 1e6, MINMC_SAID = {};
+function smallIdle(dir, key, mint) {
+  let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) {}
+  if (st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') return false;
+  const sr = (SCR?.coins || []).find(r => r.mint === mint), mc = st.info?.mcap ?? (st.price && st.info?.supply ? st.price * st.info.supply : null) ?? (sr?.mcap || null);
+  if (!(Number.isFinite(mc) && mc > 0 && mc < MINMC_USD)) return false;
+  if (now() - (MINMC_SAID[key] || 0) > 60 * 60e3) { MINMC_SAID[key] = now(); say(`[minmc] ${st.cfg?.coinName || key}: market cap $${Math.round(mc / 1000)}K is under $1M, so no bot (watch list rule)`); }
+  return true;
+}
 // The coins to run: manual bots (bot/<name>-config.json with a contract) + auto-added ones (auto-data/<key>-config.json)
 function coinList() {
   const out = [];
@@ -85,6 +97,7 @@ function coinList() {
         continue;
       }
     }
+    if (started) { let m = null; try { m = JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract; } catch (e) {} if (smallIdle(ad, key, m)) continue; }
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
   const bd = branchDir('bounce-data'); if (started) poolLoad(); // after the memory-store restore
@@ -96,6 +109,7 @@ function coinList() {
       if (!st.pos && !st.pendingTx && !st.exitPending && st.waiting !== 'Buying' && !(rv && rv.until > now())) continue;
       delete POOL.parked[key]; say(`[pool] ${key}: unparked because it holds a trade or has a transaction open`);
     }
+    if (started) { let m = null; try { m = JSON.parse(fs.readFileSync(`${bd}/${f}`, 'utf8')).contract; } catch (e) {} if (smallIdle(bd, key, m)) continue; }
     out.push({id: 'bounce-' + key, cfg: `${bd}/${f}`, branch: 'bounce-data', file: `${key}.json`});
   }
   // One purchase path per coin (bot/funnel.mjs onePerMint): a contract named by two configs runs ONE bot.
@@ -215,6 +229,7 @@ async function bounceWatch() {
     // owner (Dec 4 1:35 PM CT): a coin at the hot score gets a bot even away from support (momentum mode can buy it)
     // A runner can't reach 70 on the discovery score (it is built for dips at support), so a safe screener coin that is up on
     // the hour and the day with a volume spike also counts as hot (score raised to 70).
+    if (scrRow[c.mint]?.mcap > 0 && scrRow[c.mint].mcap < MINMC_USD) continue; // minmc-v1: no new watch-list bot under $1M
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || ''});
   }

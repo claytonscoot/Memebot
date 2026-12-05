@@ -67,7 +67,7 @@ const HARD_CAP_USD = 25; // most real money one bot will ever put into one trade
 
 const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
 const SCREENER_BOT = /[\\/](auto|bounce)-data[\\/]/.test(String(CONFIG_FILE)); // auto-added or bounce-watch coin (not one of the owner's own bots)
-const MINMC_ON = false, MINMC_ALL = false, MINMC_USD = 1e6; // minmc-v1: off until the owner's exact yes
+const MINMC_ON = true, MINMC_ALL = false, MINMC_USD = 1e6; // minmc-v1 ON for screener/bounce coins (owner Dec 4 6:39 PM CT); owner bots spared
 cfg.buySize = Math.min(cfg.buySize, HARD_CAP_USD); cfg.budget = Math.min(cfg.budget, HARD_CAP_USD);
 cfg.totalLossLimit = Math.max(cfg.totalLossLimit, HARD_CAP_USD); // % sizing (Dec 2): per-bot loss stop at least $25
 const MINT = cfg.contract;
