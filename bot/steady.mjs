@@ -1658,7 +1658,7 @@ function ruleCheck(price, info) {
 // lost and whether different settings would have made it green. Builds a per-coin record. It only SUGGESTS settings;
 // real-money settings change only when the owner says yes.
 const REVIEW_H = 4;
-const LOSSFIX = process.env.LOSSFIX !== 'off';
+const LOSSFIX = process.env.LOSSFIX === 'on'; // OFF until the owner's exact OK, then default on
 function startReview(t, p, why) {
   const kind = /^Rug/.test(why) ? 'rug' : /Crash|Freeze/.test(why) ? 'crash' : 'stop';
   S.reviews = (S.reviews || []).filter(r => !r.done || now() - r.at < 7 * 864e5).slice(-30);
