@@ -441,9 +441,9 @@ async function setupLive() {
     let cosign = false;
     if (LTP_COSIGN && m.header.numRequiredSignatures > 1) {
       const c = ltpCheck({keys, nSig: m.header.numRequiredSignatures, luts: (m.addressTableLookups || []).length, ix: m.compiledInstructions.map(ix => ({prog: keys[ix.programIdIndex], acc: ix.accountKeyIndexes.map(i => keys[i] ?? 'lut#' + i), data: Buffer.from(ix.data)}))}, addr, {kind: ctx.kind || 'deposit', mint: ctx.mint ?? null, raw: ctx.raw ?? null});
-      decide('ltp_cosign', {kind: ctx.kind, ok: c.ok, why: c.why || null, rent: c.rent ?? null, fee: c.fee ?? null, signers: keys.slice(0, m.header.numRequiredSignatures)});
+      decide('ltp_cosign', {kind: ctx.kind, ok: c.ok, why: c.why || null, rent: c.rent ?? null, closes: c.closes ?? null, fee: c.fee ?? null, signers: keys.slice(0, m.header.numRequiredSignatures)});
       if (!c.ok) throw new Error('Not signed: the Jupiter ' + kind + ' failed the safety check (' + c.why + ')');
-      cosign = true; log('Jupiter ' + (ctx.kind || kind) + ' passed the safety check: signing only the bot slot (account deposits ' + (c.rent / 1e9).toFixed(4) + ' SOL, fee ' + c.fee + ' lamports).');
+      cosign = true; log('Jupiter ' + (ctx.kind || kind) + ' passed the safety check: signing only the bot slot (account deposits ' + (c.rent / 1e9).toFixed(4) + ' SOL, fee ' + c.fee + ' lamports' + (c.closes?.length ? '; closes ' + c.closes.map(x => x[0].slice(0, 8) + ' -> rent to ' + x[2]).join(', ') : '; closes no account') + ').');
     }
     if (!cosign && m.header.numRequiredSignatures !== 1) { // record who the other signers are and which programs it calls (facts for the owner's decision); still refused
       const progs = [...new Set(m.compiledInstructions.map(ix => keys[ix.programIdIndex]))];

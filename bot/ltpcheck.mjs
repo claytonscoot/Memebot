@@ -18,7 +18,7 @@ export function ltpCheck(tx, wallet, {kind = 'deposit', mint = null, raw = null}
   if (!(tx.nSig >= 1 && tx.nSig <= 3)) return no(tx.nSig + ' signers (max 3)');
   if (tx.keys.slice(1, tx.nSig).includes(wallet)) return no('bot wallet in two signer slots');
   if (tx.luts) return no('uses address lookup tables (accounts not checkable)');
-  let rent = 0, cuPrice = 0, cuLimit = 1400000, ataN = 0, botTransfers = 0;
+  let rent = 0, cuPrice = 0, cuLimit = 1400000, ataN = 0, botTransfers = 0; const closes = []; // [account, rent goes to] for the owner's 'where does the deposit go' question
   for (const ix of tx.ix) {
     const d = ix.data, a = ix.acc, t = d.length ? d[0] : null;
     if (ix.prog === CB) { if (t === 3) cuPrice = Number(d.readBigUInt64LE(1)); else if (t === 2) cuLimit = d.readUInt32LE(1); else if (t !== 1) return no('unknown compute-budget step'); continue; }
@@ -44,6 +44,7 @@ export function ltpCheck(tx, wallet, {kind = 'deposit', mint = null, raw = null}
         if (++botTransfers > 1) return no('more than one coin transfer from the bot wallet');
         continue;
       }
+      if (t === 9) closes.push([a[0], a[1], a[1] === wallet ? 'bot' : 'not bot']);
       if (t === 9) { if (a[2] === wallet && a[1] !== wallet) return no('closes a bot account into someone else'); continue; } // CloseAccount: acc, dest, authority
       return no('token step ' + t + ' not allowed');
     }
@@ -52,5 +53,5 @@ export function ltpCheck(tx, wallet, {kind = 'deposit', mint = null, raw = null}
   if (kind === 'deposit' && botTransfers !== 1) return no('no coin transfer of the order amount');
   if (rent > LTPC_MAX_RENT) return no('bot would fund ' + (rent / 1e9).toFixed(4) + ' SOL of new accounts (max ' + LTPC_MAX_RENT / 1e9 + ')');
   if (Math.ceil(cuPrice * cuLimit / 1e6) > LTPC_MAX_FEE) return no('priority fee over the cap');
-  return {ok: true, rent, fee: Math.ceil(cuPrice * cuLimit / 1e6)};
+  return {ok: true, rent, closes, fee: Math.ceil(cuPrice * cuLimit / 1e6)};
 }
