@@ -854,7 +854,7 @@ function noteRug(info) {
 const rugAt = mins => { const t = now() - mins * 60e3; return (S.rug || []).filter(r => r[0] >= t); };
 const maxOf = (rows, i) => Math.max(...rows.map(r => r[i]).filter(Number.isFinite));
 const minOf = (rows, i) => Math.min(...rows.map(r => r[i]).filter(Number.isFinite));
-const RUG_CONFIRM = true, RUG_LIQ_CONFIRM_MIN = 3, RUG_CONFIRM_VERSION = 'rugc-v1';
+const RUG_CONFIRM = false, RUG_LIQ_CONFIRM_MIN = 3, RUG_CONFIRM_VERSION = 'rugc-v1';
 function rugFlags(info, holding) {
   if (!cfg.rugGuard || !info) return null;
   const f = [], h1 = rugAt(60), m10 = rugAt(10);
@@ -947,7 +947,7 @@ function othersHolding() {
 }
 // Owner (Dec 4 1:28 PM CT): momentum-only daily loss stop. Realized momentum losses today across ALL bots (their result
 // files sit together) of $10 or more pause new momentum buys until tomorrow. Open trades keep their own stops.
-const MOM_NO_REBUY = true; // mom-norebuy-v1
+const MOM_NO_REBUY = false; // mom-norebuy-v1
 const MOM_DAY_LOSS_USD = 10, MOM_MAX_RT_PCT = 2, MOM_FEE_USD = 0.02; // fees: network + priority, both sides (about $0.01 a swap)
 function momDayPnl() {
   const root = process.env.STATE_ROOT, today = dayKey(now()); let sum = 0;
@@ -1804,6 +1804,7 @@ function setVolPlan(p, price) {
 // minloss-v1 (Dec 4 ~6:05 PM CT, owner: "stop selling losses less than $5 ... we are losing money by not waiting"):
 // a sale that would book a loss is held back while the whole trade is down less than MIN_LOSS_SELL_USD. Always sells:
 // a 40%+ crash in 15 s, freeze authority, and rug flags for mint authority, freeze, Jupiter "suspicious", dev selling.
+const MIN_PROFIT_SELL_USD = Number(process.env.MINPROFIT_USD ?? 1); // env only for engine tests (MINPROFIT_USD=0)
 const MIN_HOLD_MIN = Number(process.env.MINHOLD_MIN ?? 30); // env only for engine tests (MINHOLD_MIN=0)
 const MIN_LOSS_SELL = true, MIN_LOSS_SELL_USD = Number(process.env.MINLOSS_USD ?? 5), // env only for engine tests of the old stops (MINLOSS_USD=0)
   MINLOSS_VERSION = 'minloss-v1';
@@ -1811,7 +1812,14 @@ const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority
 function exitReason(p, price, prev, info) {
   const r = exitReasonRaw(p, price, prev, info);
   if (!r || !MIN_LOSS_SELL) return r;
-  const whole = p.qty * price + (p.outSoFar || 0) - (p.capIn ?? p.cost);
+  const whole = p.qty * price + (p.outSoFar || 0) - (p.capIn ?? p.cost) - 0.1; // after ~$0.10 sell costs
+  // minprofit-v1 (owner, Dec 4 ~6:08 PM CT: "profit should wait until at least $1 before sells"): a sale that would
+  // book a gain under MIN_PROFIT_SELL_USD (after ~$0.10 sell costs) is held, protective locks included. If the price then
+  // falls, the loss rules below decide. Danger exits still sell at once.
+  if (MIN_PROFIT_SELL_USD > 0 && whole >= 0 && whole < MIN_PROFIT_SELL_USD && !HARD_EXIT_RE.test(String(r[0] || ''))) {
+    if (now() - (p.minProfSaid || 0) > 10 * 60e3) { p.minProfSaid = now(); log('Holding instead of selling (' + r[0] + '): the gain is only ' + usd(whole) + ' after costs; profit sales wait for $' + MIN_PROFIT_SELL_USD + '+.'); }
+    decide('minprofit_hold', {why: r[0], pnl: whole}); return null;
+  }
   // minhold-v1 (owner, Dec 4 ~6:07 PM CT: "don't sell for a minimum of like 30 minutes"): no loss-sale in the first
   // MIN_HOLD_MIN minutes after the buy (same danger exits still sell at once). Profit sales are not held back.
   const young = now() - p.at < MIN_HOLD_MIN * 60e3;
@@ -1936,7 +1944,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-04k'; // 04k (Dec 4 ~6:10 PM CT, owner): no loss-sale in the first 30 min after a buy (minhold-v1); no loss-sale while the whole trade is down less than $5 (minloss-v1); crash/freeze/mint/suspicious/dev-selling exits stay instant. 04j (Dec 4 ~5:45 PM CT, owner): no momentum re-buy of a coin after a losing momentum sale that day (mom-norebuy-v1); while holding, a liquidity-drop rug sell needs the drop held 3 min (rugc-v1) unless price is 10%+ under its 10-min high. 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-04k'; // LIVE Dec 4 ~6:10 PM CT (owner "Launch it now"): 04k only; 04j items (rugc-v1, mom-norebuy-v1) and minmc-v1 are built but OFF. 04k (Dec 4 ~6:10 PM CT, owner): no sale for a gain under $1 (minprofit-v1); no loss-sale in the first 30 min after a buy (minhold-v1); no loss-sale while the whole trade is down less than $5 (minloss-v1); crash/freeze/mint/suspicious/dev-selling exits stay instant. 04j (Dec 4 ~5:45 PM CT, owner): no momentum re-buy of a coin after a losing momentum sale that day (mom-norebuy-v1); while holding, a liquidity-drop rug sell needs the drop held 3 min (rugc-v1) unless price is 10%+ under its 10-min high. 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.

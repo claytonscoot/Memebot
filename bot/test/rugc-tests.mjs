@@ -31,10 +31,10 @@ const firstSell = C => C.sends.find(s => s.kind === 'sell');
 const flat = n => Array(n).fill(1);
 const L = (a, b, c) => [...Array(a).fill(500000), ...Array(b).fill(300000), ...Array(c).fill(500000)];
 const rugSell = (C, S) => S.closed.some(c => /liquidity/.test(c.reason || c.why || '')) || (S.log || []).some(l => /Rug warning.*liquidity/.test(l[1] || l));
-test('RINGS case: liquidity reads 40% low for 90 s, price flat -> no rug sell (old rule sold after 2 readings)', () => {
+if (process.env.RUGC_ON) test('RINGS case: liquidity reads 40% low for 90 s, price flat -> no rug sell (old rule sold after 2 readings)', () => {
   const {S, C} = run('blip', state(pos({swStop: sw(15.3)})), flat(30), L(8, 6, 16)); ok(!firstSell(C), 'sold: ' + JSON.stringify(firstSell(C)) + ' ' + JSON.stringify(S.closed)); return 'held';
 });
-test('Real pull: liquidity stays 40% low for 5 min -> sells after about 3 min', () => {
+if (process.env.RUGC_ON) test('Real pull: liquidity stays 40% low for 5 min -> sells after about 3 min', () => {
   const {S, C} = run('held', state(pos({swStop: sw(15.3)})), flat(40), L(8, 32, 0)); const s = firstSell(C); ok(s, 'no sell');
   const k = C.sends.indexOf(s); ok(rugSell(C, S), 'not a rug sell: ' + JSON.stringify(S.closed[0])); const at = C.sends.find(x => x.kind === 'sell'); return 'held ' + Math.round(S.closed[0].held / 1000) + ' s from buy (drop began ~180 s), ' + ((S.log||[]).map(l => l[1]||l).find(l => /Rug warning/.test(l)) || '').slice(0, 120);
 });
@@ -59,5 +59,11 @@ test('minhold: a 30% drop 5 min after the buy is held; danger exit (freeze) stil
   const r2 = run('mh2', state(pos({at: now0, swStop: sw(15.3)})), [1, 0.97, 0.95, 0.95], undefined, {MINHOLD_MIN: '30', MOCK_FREEZE: '1'}); ok(firstSell(r2.C), 'freeze not sold'); return 'held the young loss; freeze sold'; });
 test('minhold: after 30 min the normal stop works', () => {
   const {C} = run('mh3', state(pos({at: T0 - 40 * 60e3, swStop: sw(5)})), [1, 0.97, 0.93, 0.92, 0.91, 0.9], undefined, {MINHOLD_MIN: '30', MINLOSS_USD: '0'}); ok(firstSell(C), 'no sell'); return 'sold at ' + firstSell(C).price; });
+test('minprofit: break-even/lock sale at about +$0.20 is held; a +$2 lock sale goes through', () => {
+  const E = {MINPROFIT_USD: '1', MINLOSS_USD: '5', MINHOLD_MIN: '0'};
+  const a = run('mp1', state(pos({swStop: sw(15.3)})), [1, 1.04, 1.08, 1.1, 1.09, 1.06, 1.03, 1.01, 1.0, 1.0], undefined, E); const sa = firstSell(a.C);
+  ok(!sa || (sa.qty * sa.price - 20) >= 1.0, 'small gain sold ' + JSON.stringify(sa));
+  const b = run('mp2', state(pos({swStop: sw(15.3)})), [1, 1.1, 1.2, 1.3, 1.35, 1.3, 1.25, 1.2, 1.15, 1.1], undefined, E); const sb = firstSell(b.C); ok(sb && sb.price >= 1.1, 'big lock not sold ' + JSON.stringify(sb));
+  return 'small: ' + (sa ? 'sold at ' + sa.price : 'held') + '; big: sold at ' + sb.price; });
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.notes ? ' | ' + r.notes : ''));
 const bad = results.filter(r => !r.ok).length; console.log(results.length - bad + '/' + results.length + ' passed'); process.exit(bad ? 1 : 0);
