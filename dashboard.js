@@ -209,9 +209,13 @@ function renderQuick(live, held, H, wallet, closed) {
       || '<div class="empty" style="padding:14px">No sales yet.</div>'; }
   $('qPos').innerHTML = held.map(b => { const S = b.S, p = S.pos, capIn = p.capIn ?? p.cost, pnl = (p.value ?? p.cost) + (p.outSoFar || 0) - capIn, ch = capIn ? pnl / capIn * 100 : 0;
     const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
-    return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">bought ${mcOnly(S, p.entry)} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div></div></div>`; }).join('')
+    // owner (Dec 5 7:36 AM CT): tap a position to open its full trade card right here (no scrolling to "Show all tickers")
+    const k = 'qp-' + b.key + '-' + p.at, open = OPEN_POS.has(k) ? ' open' : '';
+    return `<details class="row fold" data-k="${esc(k)}"${open}><summary><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">bought ${mcOnly(S, p.entry)} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary><div class="more">${tickCard(b)}</div></details>`; }).join('')
     || '<div class="empty" style="padding:14px">No open trades right now.</div>';
 }
+const OPEN_POS = new Set(); // keeps a tapped position open across the 1-minute refresh
+document.addEventListener('toggle', e => { const k = e.target?.dataset?.k; if (k) { if (e.target.open) OPEN_POS.add(k); else OPEN_POS.delete(k); } }, true);
 document.addEventListener('toggle', e => { if (e.target && e.target.id === 'allDetails' && e.target.open) load(); }, true);
 // ---------- Buy pause (owner, Dec 3): one tap to stop all new buys; open trades keep their stops ----------
 function showPause(c) {
@@ -265,7 +269,7 @@ function tickCard(b) {
   const adds = (p.addLog || []), first = capIn - adds.reduce((a, x) => a + (x.cost || 0), 0);
   const stopPct = p.stopFloor ? (p.stopFloor / p.entry - 1) * 100 : null;
   const prot = p.half ? 'Third sold, rest trails 12%' : p.locked ? 'Half-gain lock ON (keeps half the best gain)' : p.stopFloor >= p.entry ? 'Stop at break-even +1.5%' : 'Not yet: lock starts at +' + (p.vp?.arm ?? 8) + '% (best so far ' + ((p.peak / p.entry - 1) * 100).toFixed(1) + '%)';
-  const dec = S.exitPending ? 'SELLING: ' + S.exitPending.why : 'HOLD. ' + (S.addWhy || 'Adds need confidence 75+ and a new high after a pullback');
+  const dec = S.exitPending ? 'SELLING: ' + S.exitPending.why : 'HOLD. ' + (S.addWhy || 'Adds need confidence 70+, the trade up 5%+, and a new high after a pullback');
   const warn = p.confCrash ? `<div class="dec dn">Warning (not selling on it): ${esc(TFN[p.confCrash.cls] || p.confCrash.cls)} confidence fell ${p.confCrash.from} → ${p.confCrash.to}</div>` : '';
   return `<div class="tk"><div class="h"><b>${esc(b.name)}</b>${pctPill(ch)}</div>
 <div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
