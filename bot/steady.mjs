@@ -1811,13 +1811,15 @@ const MIN_LOSS_SELL = true, MIN_LOSS_SELL_USD = Number(process.env.MINLOSS_USD ?
 const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority|suspicious|dev wallet selling/i;
 function exitReason(p, price, prev, info) {
   const r = exitReasonRaw(p, price, prev, info);
-  if (!r || !MIN_LOSS_SELL) return r;
   const whole = p.qty * price + (p.outSoFar || 0) - (p.capIn ?? p.cost) - 0.1; // after ~$0.10 sell costs
-  // minprofit-v1 (owner, Dec 4 ~6:08 PM CT: "profit should wait until at least $1 before sells"): a sale that would
+  if (MIN_PROFIT_SELL_USD > 0 && whole >= MIN_PROFIT_SELL_USD && !p.hit1) { p.hit1 = now(); decide('minprofit_reached', {pnl: whole}); } // owner: "once it hits $1 the normal selling rules kick in"
+  if (!r || !MIN_LOSS_SELL) return r;
+  // minprofit-v1 (owner 6:08 PM CT: "profit should wait until at least $1 before sells"; 6:09: "once it hits $1 then the selling
+  // rules normal will kick into place"): until the trade has once been up $1 after costs (p.hit1), a gain-sale is held. Old note: a sale that would
   // book a gain under MIN_PROFIT_SELL_USD (after ~$0.10 sell costs) is held, protective locks included. If the price then
   // falls, the loss rules below decide. Danger exits still sell at once.
-  if (MIN_PROFIT_SELL_USD > 0 && whole >= 0 && whole < MIN_PROFIT_SELL_USD && !HARD_EXIT_RE.test(String(r[0] || ''))) {
-    if (now() - (p.minProfSaid || 0) > 10 * 60e3) { p.minProfSaid = now(); log('Holding instead of selling (' + r[0] + '): the gain is only ' + usd(whole) + ' after costs; profit sales wait for $' + MIN_PROFIT_SELL_USD + '+.'); }
+  if (MIN_PROFIT_SELL_USD > 0 && !p.hit1 && whole >= 0 && !HARD_EXIT_RE.test(String(r[0] || ''))) {
+    if (now() - (p.minProfSaid || 0) > 10 * 60e3) { p.minProfSaid = now(); log('Holding instead of selling (' + r[0] + '): the gain is only ' + usd(whole) + ' after costs; profit sales start once the trade has been up $' + MIN_PROFIT_SELL_USD + '.'); }
     decide('minprofit_hold', {why: r[0], pnl: whole}); return null;
   }
   // minhold-v1 (owner, Dec 4 ~6:07 PM CT: "don't sell for a minimum of like 30 minutes"): no loss-sale in the first

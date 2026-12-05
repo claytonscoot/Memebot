@@ -59,11 +59,15 @@ test('minhold: a 30% drop 5 min after the buy is held; danger exit (freeze) stil
   const r2 = run('mh2', state(pos({at: now0, swStop: sw(15.3)})), [1, 0.97, 0.95, 0.95], undefined, {MINHOLD_MIN: '30', MOCK_FREEZE: '1'}); ok(firstSell(r2.C), 'freeze not sold'); return 'held the young loss; freeze sold'; });
 test('minhold: after 30 min the normal stop works', () => {
   const {C} = run('mh3', state(pos({at: T0 - 40 * 60e3, swStop: sw(5)})), [1, 0.97, 0.93, 0.92, 0.91, 0.9], undefined, {MINHOLD_MIN: '30', MINLOSS_USD: '0'}); ok(firstSell(C), 'no sell'); return 'sold at ' + firstSell(C).price; });
-test('minprofit: break-even/lock sale at about +$0.20 is held; a +$2 lock sale goes through', () => {
+test('minprofit: never up $1: a small-gain sale is held; a +$2 lock sale goes through', () => {
   const E = {MINPROFIT_USD: '1', MINLOSS_USD: '5', MINHOLD_MIN: '0'};
-  const a = run('mp1', state(pos({swStop: sw(15.3)})), [1, 1.04, 1.08, 1.1, 1.09, 1.06, 1.03, 1.01, 1.0, 1.0], undefined, E); const sa = firstSell(a.C);
+  const a = run('mp1', state(pos({swStop: sw(15.3)})), [1, 1.02, 1.04, 1.045, 1.04, 1.02, 1.01, 1.005, 1.0, 1.0], undefined, E); const sa = firstSell(a.C);
   ok(!sa || (sa.qty * sa.price - 20) >= 1.0, 'small gain sold ' + JSON.stringify(sa));
   const b = run('mp2', state(pos({swStop: sw(15.3)})), [1, 1.1, 1.2, 1.3, 1.35, 1.3, 1.25, 1.2, 1.15, 1.1], undefined, E); const sb = firstSell(b.C); ok(sb && sb.price >= 1.1, 'big lock not sold ' + JSON.stringify(sb));
   return 'small: ' + (sa ? 'sold at ' + sa.price : 'held') + '; big: sold at ' + sb.price; });
+test('minprofit: once up $1+, the normal lock sells even if the gain has slipped under $1', () => {
+  const E = {MINPROFIT_USD: '1', MINLOSS_USD: '5', MINHOLD_MIN: '0'};
+  const {C} = run('mp3', state(pos({swStop: sw(15.3)})), [1, 1.04, 1.08, 1.1, 1.09, 1.06, 1.03, 1.02, 1.0, 1.0], undefined, E); const s = firstSell(C);
+  ok(s && s.price >= 1.0 && s.price < 1.09, 'first sell ' + JSON.stringify(s)); return 'peak about +$2 -> sold at ' + s.price + ' by the normal lock'; });
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.notes ? ' | ' + r.notes : ''));
 const bad = results.filter(r => !r.ok).length; console.log(results.length - bad + '/' + results.length + ' passed'); process.exit(bad ? 1 : 0);
