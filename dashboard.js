@@ -176,7 +176,11 @@ function renderQuick(live, held, H, wallet, closed) {
   const cashNote = cashOnly.length ? `<div class="empty" style="padding:10px 14px">Blocked only by cash (not in the top 5): ${cashOnly.map(b => esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, '')) + ' (V1 ' + (b.S.confidence ?? '–') + ')').join(', ')}</div>` : '';
   $('topBuy').innerHTML = pass.map(b => { const S = b.S, ch = S.info?.ch1h;
     return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span></div><div class="r">${pctPill(ch)}<span class="sub">1h</span></div></div></div>`; }).join('')
-    || `<div class="empty" style="padding:14px">No coin passes every buy check right now, so no buy is expected this minute. Tap "Show all tickers" to see why each one is waiting.</div>`;
+    || (() => { // owner (Dec 5 12:11 AM CT): never a blank box. Show the 5 closest coins and what each is waiting on.
+      const near = live.filter(b => !b.S.pos && fresh(b)).sort(byV1).slice(0, 5);
+      if (!near.length) return `<div class="empty" style="padding:14px">No fresh coin readings yet (the bots may be restarting). This fills in within a few minutes.</div>`;
+      return `<div class="empty" style="padding:10px 14px">No coin passes every buy check right now. Closest coins and what each is waiting on:</div>` + near.map(b => { const S = b.S;
+        return `<div class="row"><div style="padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · confidence ${S.confidence ?? '–'} · waiting: ${esc(short(S.waiting || 'no reading yet', 80))}</span></div></div></div>`; }).join(''); })();
   $('topBuy').innerHTML += cashNote;
   // Dec 4 (owner): recent sales, newest first. Whole positions (first buy + adds, every partial sale) when the trade history
   // has them, otherwise the bots' own sale records. Losses in red. Display only.
