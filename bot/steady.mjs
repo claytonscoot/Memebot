@@ -933,12 +933,13 @@ function swingHigh1h() {
 }
 // ---------- whole-market check (owner: when the market is down, almost everything falls) ----------
 let mktAt = 0;
+const MKT_V2 = process.env.MKT_V2 === 'on'; // OFF until the owner's exact OK
 async function refreshMarket() {
   if (cfg.marketFilter === false || process.env.MOCK_MARKET || now() - mktAt < 5 * 60e3) return;
   mktAt = now();
   try {
     const j = await getJSON('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + now());
-    const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h) && c.breadth !== false); // same 50 coins as before the screener was widened (Dec 3)
+    const cs = (j.coins || []).filter(c => Number.isFinite(c.ch1h) && (MKT_V2 && (j.coins || []).some(x => x.breadth2) ? c.breadth2 === true : c.breadth !== false)); // mkt-v2: $1M+ memecoins only, once approved // same 50 coins as before the screener was widened (Dec 3)
     if (cs.length < 10 || now() - j.updated > 60 * 60e3) { S.market = {unknown: true, why: cs.length < 10 ? 'too few coins in the market reading' : 'market reading is over 1 hour old', at: now()}; return; }
     const v = cs.map(c => c.ch1h).sort((a, b) => a - b);
     S.market = {up1h: cs.filter(c => c.ch1h > 0).length / cs.length, med1h: v[v.length >> 1], n: cs.length, at: now()};

@@ -48,6 +48,11 @@ console.log('screening', picked.length, 'of', all.length, 'liquidity-qualified: 
 const oldAll = [...pool.values()].filter(t => oldIds.has(t.id) && !STABLE.test(t.symbol || '') && (t.liquidity || 0) >= 5000).sort((a, b) => vol(b) - vol(a));
 const breadthIds = new Set([...new Map([...oldAll.filter(t => ageH(t) < 72).slice(0, 12), ...oldAll].map(t => [t.id, t])).values()].slice(0, 50).map(t => t.id));
 for (const t of oldAll) if (breadthIds.has(t.id) && !picked.find(x => x.id === t.id)) picked.push(t); // a breadth coin under $40K still gets a row
+// mkt-v2 (owner Dec 5 8:04 AM CT "is it tracking the correct coins"): the old 50 held ~14 coins that never move like
+// memecoins (stablecoins at 0%, tokenized stocks like NVDAx/SPYx, staked/wrapped tokens) and ~11 coins under $1M. v2 =
+// every screened token worth $1M+ that is not a stablecoin, stock or staked/wrapped token. Marked breadth2; the bots
+// read it only once the owner approves (MKT_V2).
+const NOT_MEME = t => STABLE.test(t.symbol || '') || /usd|dollar|stable|xstock|tokenized|staked|wrapped|bridged/i.test((t.symbol || '') + ' ' + (t.name || '')) || /^[A-Z]{2,5}x$/.test(t.symbol || '');
 
 // 2. safety (marked, not dropped)
 function safety(t, twins) {
@@ -111,7 +116,7 @@ for (const t of picked) {
   const row = {mint: t.id, symbol: t.symbol, name: t.name, ageHours: Math.round(ageH(t)), mcap: Math.round(t.mcap || 0), liq: Math.round(t.liquidity || 0), holders: t.holderCount || 0,
     top10Pct: t.audit?.topHoldersPercentage != null ? +t.audit.topHoldersPercentage.toFixed(1) : null, vol24h: Math.round(vol(t)),
     ch5m: +(t.stats5m?.priceChange ?? 0).toFixed(1), ch1h: +(t.stats1h?.priceChange ?? 0).toFixed(1), ch24h: +(t.stats24h?.priceChange ?? 0).toFixed(1),
-    isNew: ageH(t) < 72, breadth: breadthIds.has(t.id), safe: false, safeFails: [], flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, spark5m: [], spark1h: [], spark1d: [], chartAgeMin: null};
+    isNew: ageH(t) < 72, breadth: breadthIds.has(t.id), breadth2: (t.mcap || 0) >= 1e6 && !NOT_MEME(t), safe: false, safeFails: [], flags: {uptrend1h: false, cupHandle: false, longHandle: false, volumeSpike: false}, handleMinutes: null, spark5m: [], spark1h: [], spark1d: [], chartAgeMin: null};
   let twins = false;
   // copycat check, cached 6 h per coin (3x more coins now; keeps Jupiter calls about where they were)
   const tc = twinCache[t.id];
