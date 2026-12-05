@@ -17,5 +17,5 @@ export default {
     const p = sc.prices[i++]; clock = T0 + i * 15e3; fs.writeFileSync(ptrF, String(i));
     return {coin: p, sol: 150, at: clock};
   },
-  async info() { return {...info, mcap: info.supply * (sc.prices[Math.max(0, i - 1)] || 1), ...(sc.liqs ? {liq: sc.liqs[Math.min(sc.liqs.length - 1, Math.max(0, i - 1))]} : {})}; }
+  async info() { return {...info, mcap: info.supply * (sc.prices[Math.max(0, i - 1)] || 1), ...(process.env.MOCK_FREEZE === '1' && i > 2 ? {freezeOff: false} : {}), ...(sc.liqs ? {liq: sc.liqs[Math.min(sc.liqs.length - 1, Math.max(0, i - 1))]} : {})}; }
 };

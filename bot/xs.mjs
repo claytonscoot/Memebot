@@ -233,3 +233,6 @@ export function momLostToday(closed, dayKey, t) { const d = dayKey(t); return (c
 
 // minmc-v1 (Dec 4): block a NEW buy when market cap is known and under the minimum. all=false: only screener/bounce coins.
 export function minMcBlocks({on, all, screener, mcap, min = 1e6}) { return !!on && (!!all || !!screener) && Number.isFinite(mcap) && mcap < min; }
+
+// minloss-v1 (Dec 4): hold back a sale that would book a loss smaller than minUsd, unless the reason is a hard danger exit.
+export function minLossHolds(wholePnl, why, minUsd, hardRe) { return Number.isFinite(wholePnl) && wholePnl < 0 && wholePnl > -minUsd && !hardRe.test(String(why || '')); }

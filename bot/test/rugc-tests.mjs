@@ -15,13 +15,13 @@ const pos = (extra = {}) => ({cost: 20, qty: 20, entry: 1, peak: 1, low: 1, last
   ctx: {conf: 81, rules: 'test'}, thesis: {cls: 'intraday', entryConf: 81, tf: {scalp: 60, intraday: 60, day: 60, swing: 60}, stopDistancePct: 10}, ...extra});
 const state = p => ({mode: 'live', coin: 'TST', mint: baseCfg.contract, cash: 100, pos: p, closed: [], positions: [], hist: [], curve: [], day: {key: '2026-12-03', pnl: 0, buys: 0},
   totalPnl: 0, fees: 0, slip: 0, lastLossAt: 0, log: [], started: T0, runs: 0, tick: 0, adoptAt: T0 + 864e5 * 30, readyNext: T0 + 864e5 * 30});
-function run(name, st, prices, liqs) {
+function run(name, st, prices, liqs, xenv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbrc-' + name + '-'));
   fs.writeFileSync(path.join(dir, 'cfg.json'), JSON.stringify(baseCfg)); fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(st));
   fs.writeFileSync(path.join(dir, 'script.json'), JSON.stringify({startAt: T0, prices, liqs})); fs.writeFileSync(path.join(dir, 'chain.json'), JSON.stringify({tok: 20, sol: 1, txs: {}, sends: [], buyMode: 'ok', sellMode: 'ok'}));
   const env = {...process.env}; for (const k of Object.keys(env)) if (/LIVE|PRIVATE|KEY|SECRET|HELIUS|RPC|STATE_ROOT|FEED|KV_/i.test(k)) delete env[k];
   Object.assign(env, {MOCK_MARKET: pathToFileURL(path.join(HERE, 'mock-market.mjs')).href, MOCK_SCRIPT: path.join(dir, 'script.json'), CONFIG_FILE: path.join(dir, 'cfg.json'),
-    MOCK_LIVE: pathToFileURL(path.join(HERE, 'mock-live.mjs')).href, MOCK_CHAIN: path.join(dir, 'chain.json'), RUN_SECONDS: String(30 * 86400), TICK_MS: '0'});
+    MOCK_LIVE: pathToFileURL(path.join(HERE, 'mock-live.mjs')).href, MOCK_CHAIN: path.join(dir, 'chain.json'), RUN_SECONDS: String(30 * 86400), TICK_MS: '0'}, xenv);
   const r = spawnSync('node', [BOT, path.join(dir, 'state.json')], {env, encoding: 'utf8', timeout: 120e3});
   if (r.status !== 0) throw new Error('engine exited ' + r.status + ': ' + (r.stderr || r.stdout).slice(-600));
   return {S: JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), C: JSON.parse(fs.readFileSync(path.join(dir, 'chain.json'), 'utf8')), out: r.stdout};
@@ -43,5 +43,16 @@ test('Liquidity drop + price 11% under 10-min high -> sells at once (no 3-min wa
   const {S, C} = run('fast', state(pos({swStop: sw(15.3)})), prices, L(10, 8, 0)); const s = firstSell(C); ok(s, 'no sell');
   ok(rugSell(C, S), 'not a rug sell: ' + JSON.stringify(S.closed[0])); return 'sold at ' + s.price + ', held ' + Math.round(S.closed[0].held / 1000) + ' s: ' + S.closed[0].why;
 });
+// minloss-v1 ($5 minimum loss before a loss-sale; $20 position, qty 20 at entry 1)
+const M5 = {MINLOSS_USD: '5'};
+test('minloss: -18% stop on $20 (= -$3.60) is held; sells once the loss reaches $5 (-25%)', () => {
+  const {S, C} = run('ml-stop', state(pos({swStop: sw(15.3)})), [1, 0.9, 0.85, 0.81, 0.8, 0.78, 0.76, 0.74, 0.74], undefined, M5); const s = firstSell(C); ok(s && s.price === 0.74, 'first sell ' + JSON.stringify(s));
+  return 'held at -19..-24%, sold at 0.74 (-$5.20): ' + S.closed[0].why; });
+test('minloss: liquidity rug while down $2 is held', () => {
+  const {C} = run('ml-rug', state(pos({swStop: sw(15.3)})), [...flat(8), 0.95, 0.92, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9], L(10, 8, 0), M5); ok(!firstSell(C), 'sold ' + JSON.stringify(firstSell(C))); return 'held'; });
+test('minloss: freeze authority still sells at once while down only $1', () => {
+  const {S, C} = run('ml-frz', state(pos({swStop: sw(15.3)})), [1, 0.97, 0.95, 0.95], undefined, {...M5, MOCK_FREEZE: '1'}); ok(firstSell(C) && /Freeze/.test(S.closed[0].why), 'not sold on freeze'); return 'sold: ' + S.closed[0].why; });
+test('minloss: a winning trailing-stop sale is never held', () => {
+  const {C} = run('ml-win', state(pos({swStop: sw(15.3)})), [1, 1.04, 1.08, 1.1, 1.09, 1.06, 1.03, 1.01, 1.0], undefined, M5); const s = firstSell(C); ok(s && s.price >= 1.0, 'first sell ' + JSON.stringify(s)); return 'sold at ' + s.price; });
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.notes ? ' | ' + r.notes : ''));
 const bad = results.filter(r => !r.ok).length; console.log(results.length - bad + '/' + results.length + ' passed'); process.exit(bad ? 1 : 0);
