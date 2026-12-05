@@ -93,7 +93,7 @@ test('An open trade\'s stop is never widened', 'An older trade with a -6.5% stop
 test('-10% stop cap on a new trade', 'A new trade on a wild coin gets the widest allowed stop, -10%, never more',
   () => { const st = state(pos(10, {at: T0 - 2 * 60e3, stopFloor: 0.95, thesis: thesis('intraday')}), {bars: {at: T0, h1: fixBars(13), d1: []}});
     const S = run(setup('G', {st, prices: [1, 0.97, 0.94, 0.92, 0.905, 0.899, 0.85]}));
-    const s = sales(S); ok(s.length === 1 && s[0].exit === 0.899 && /-10% max/.test(s[0].why), 'should sell at 0.899 with the -10% cap: ' + s.map(x => x.why + ' @' + x.exit).join(' | '));
+    const s = sales(S); ok(s.length === 1 && s[0].exit === 0.899 && /stop set at -10.0%/.test(s[0].why), 'should sell at 0.899 with the -10% cap: ' + s.map(x => x.why + ' @' + x.exit).join(' | '));
     ok(s[0].pnl > -1.3, 'loss should be about $1.0-1.2: ' + s[0].pnl);
     return 'sold at -10.1%, loss $' + f2(-s[0].pnl) + ' on $10'; });
 
