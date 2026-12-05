@@ -69,5 +69,12 @@ test('minprofit: once up $1+, the normal lock sells even if the gain has slipped
   const E = {MINPROFIT_USD: '1', MINLOSS_USD: '5', MINHOLD_MIN: '0'};
   const {C} = run('mp3', state(pos({swStop: sw(15.3)})), [1, 1.04, 1.08, 1.1, 1.09, 1.06, 1.03, 1.02, 1.0, 1.0], undefined, E); const s = firstSell(C);
   ok(s && s.price >= 1.0 && s.price < 1.09, 'first sell ' + JSON.stringify(s)); return 'peak about +$2 -> sold at ' + s.price + ' by the normal lock'; });
+test('rug10: liquidity warning for 5 min then clears -> held; warning for 12 min -> sells after 10', () => {
+  const E = {RUGWAIT_MIN: '10', MINLOSS_USD: '0', MINHOLD_MIN: '0', MINPROFIT_USD: '0'};
+  const a = run('rw1', state(pos({swStop: sw(15.3)})), flat(60), L(8, 20, 32), E); ok(!firstSell(a.C), 'blip sold ' + JSON.stringify(a.S.closed[0]));
+  const b = run('rw2', state(pos({swStop: sw(15.3)})), flat(70), L(8, 62, 0), E); ok(firstSell(b.C), 'not sold');
+  const why = b.S.closed[0].why; ok(/held 10 min/.test(why), why); return 'blip held; long one: ' + why + ' after ' + Math.round(b.S.closed[0].held / 60e3) + ' min'; });
+test('rug10: freeze authority still sells at once', () => {
+  const {S, C} = run('rw3', state(pos({swStop: sw(15.3)})), [1, 1, 1, 1], undefined, {RUGWAIT_MIN: '10', MOCK_FREEZE: '1'}); ok(firstSell(C) && /Freeze/.test(S.closed[0].why), 'not sold'); return S.closed[0].why; });
 for (const r of results) console.log((r.ok ? 'PASS ' : 'FAIL ') + r.name + (r.notes ? ' | ' + r.notes : ''));
 const bad = results.filter(r => !r.ok).length; console.log(results.length - bad + '/' + results.length + ' passed'); process.exit(bad ? 1 : 0);
