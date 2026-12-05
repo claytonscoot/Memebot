@@ -1,0 +1,3 @@
+const S='https://memebot-live-bots.onrender.com/state/bounce-data/';
+for (const k of ['GJAFwWjJ','bounce-GJAFwWjJ']) { try { const r=await fetch(S+k+'.json'); if(!r.ok){console.log(k,r.status);continue;} const j=await r.json();
+ const p=j.pos||{}; console.log(k, JSON.stringify({addWhy:j.addWhy, conf:j.confidence, entryConf:p.thesis?.entryConf??p.ctx?.conf, pb:p.pb, pbHi:p.pbHi, pbLow:p.pbLow, hi:p.hi, entry:p.entry, adds:p.adds, stopFloor:p.stopFloor, cost:p.cost, baseCost:p.baseCost, cls:p.thesis?.cls, tf:j.tfConf, trail:(j.confTrail||[]).slice(-12).map(x=>x[1])})); } catch(e){console.log(k,e.message);} }
