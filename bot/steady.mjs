@@ -1919,7 +1919,7 @@ function exitReasonRaw(p, price, prev, info) {
     if (p.half) p.stopFloor = Math.max(p.stopFloor, p.entry * BE_FLOOR, p.peak * 0.88);
     // Test fix (Dec 3, 2:10 PM CT): the label follows where the stop really is. A stop at the +1.5% floor is "break-even"
     // even after a partial sale (it used to say "locked in gain").
-    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even (+1.5%)') : (p.stopFloor > p.entry * 0.901 ? 'Stop loss (fell under support)' : 'Stop loss (-10% max)'), true];
+    if (price <= p.stopFloor) return [p.stopFloor >= p.entry ? (p.stopFloor > p.entry * (BE_FLOOR + 0.005) ? 'Trailing stop (locked in gain)' : 'Stop at break-even (+1.5%)') : `Stop loss (${((price / p.entry - 1) * 100).toFixed(1)}% at sale, stop set at ${((p.stopFloor / p.entry - 1) * 100).toFixed(1)}%)`, true];
     const tp1 = S.tune?.tp1 ?? p.vp?.tp1 ?? 15;
     if (!p.half && !p.ltp && ch >= tp1 && bigEnough) return ['Took a third off at +' + tp1 + '%', false, 1 / 3]; // Job 1c: skipped while the limit take-profit is open
     return null;

@@ -65,6 +65,13 @@ function branchDir(branch) {
 // auto-added and bounce watch-list coins under $1M market cap get no bot while they hold nothing. The owner's own bots
 // were spared at first; since 6:45 PM CT (owner: "No get rid of them if they are under 1m") they follow the same rule. Market cap = the bot's last reading, else the screener's. Unknown = kept.
 const MINMC_USD = 1e6, MINMC_SAID = {};
+// Market cap from what we already have: the bot's own reading, the shared Jupiter info feed, the watch-list info read, the screener.
+const listMc = {};
+function mcOf(mint, st = null) {
+  const sr = (SCR?.coins || []).find(r => r.mint === mint), inf = infos[mint] || listMc[mint];
+  const v = st?.info?.mcap ?? (st?.price && st?.info?.supply ? st.price * st.info.supply : null) ?? inf?.mcap ?? inf?.fdv ?? sr?.mcap ?? null;
+  return Number.isFinite(+v) && +v > 0 ? +v : null;
+}
 function smallIdle(dir, key, mint) {
   let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) {}
   if (st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') return false;
@@ -172,6 +179,10 @@ async function bounceWatch() {
   list = list.filter(c => !NEVER_MINTS.has(c.mint));
   const dir = branchDir('bounce-data'), running = new Set([...bots.values()].map(b => { try { return JSON.parse(b.cfgText).contract; } catch (e) { return null; } }));
   let fetches = 0, changed = false;
+  if (now() - (listMc._at || 0) > 10 * 60e3) { listMc._at = now(); // watch-list market caps (minmc-slots), 50 per call
+    const need = list.map(c => c.mint).filter(m => !infos[m]);
+    for (let i = 0; i < need.length; i += 50) { try { const r = await jupFetch(`/tokens/v2/search?query=${need.slice(i, i + 50).join(',')}`, 5, 'watch-list info'); if (r.ok) for (const t of await r.json()) { const id = t.id || t.address; if (id) listMc[id] = {mcap: t.mcap, fdv: t.fdv}; } } catch (e) {} }
+  }
   const wp = {}; // watch-list prices, once a minute (kept out of the 3-second feed to avoid rate limits)
   for (let i = 0; i < list.length; i += 50) {
     try { const r = await jupFetch(`/price/v3?ids=${list.slice(i, i + 50).map(c => c.mint).join(',')}`, 8, 'bounce prices'); if (r.ok) Object.assign(wp, await r.json()); } catch (e) {}
@@ -217,6 +228,11 @@ async function bounceWatch() {
   for (const a of active.slice(0, MAX_BOUNCE)) {
     if (!fs.existsSync(`${dir}/${a.f}`)) continue;
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
+    // minmc-slots (owner 7:43 PM CT "why only 15 coins"): an idle rotating bot under $1M used to keep its slot while
+    // being hidden, so 20 slots showed ~13-15 coins. Now it gives the slot back at once (never with a trade or a buy).
+    { const mc = mcOf(a.cfg.contract, st); if (!(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') && mc > 0 && mc < MINMC_USD) {
+      try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true;
+      rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: `market cap $${Math.round(mc / 1000)}K is under $1M`}); say(`[funnel] ${a.cfg.coinName} demoted: market cap $${Math.round(mc / 1000)}K is under $1M, slot freed (its learning is kept)`); continue; } }
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
     const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
     hunt.push({mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score});
@@ -229,7 +245,7 @@ async function bounceWatch() {
     // owner (Dec 4 1:35 PM CT): a coin at the hot score gets a bot even away from support (momentum mode can buy it)
     // A runner can't reach 70 on the discovery score (it is built for dips at support), so a safe screener coin that is up on
     // the hour and the day with a volume spike also counts as hot (score raised to 70).
-    if (scrRow[c.mint]?.mcap > 0 && scrRow[c.mint].mcap < MINMC_USD) continue; // minmc-v1: no new watch-list bot under $1M
+    { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD) continue; } // minmc-v1: no new watch-list bot under $1M (or of unknown size)
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || ''});
   }
