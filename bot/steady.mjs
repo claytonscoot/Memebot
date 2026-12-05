@@ -1853,6 +1853,16 @@ function setVolPlan(p, price) {
 const RUG_WAIT = true, RUG_WAIT_MIN = Number(process.env.RUGWAIT_MIN ?? 10); // rug10-v1 (env only for engine tests)
 const MIN_PROFIT_SELL_USD = Number(process.env.MINPROFIT_USD ?? 1); // env only for engine tests (MINPROFIT_USD=0)
 const MIN_HOLD_MIN = Number(process.env.MINHOLD_MIN ?? 15); // env only for engine tests (MINHOLD_MIN=0)
+// minloss-size-v1 (owner Dec 5 9:05 AM CT: "a purchase under five dollars DON'T sell it for a loss unless it's one dollar"):
+// MINLOSS_MODE flat = $5 for every trade (live until the owner picks); small = under $5 in -> $1, else $5;
+// scaled = 25% of the money in, at least $1, at most $5. Engine tests set MINLOSS_USD=0 (no hold at all).
+const MINLOSS_MODE = process.env.MINLOSS_MODE || 'flat';
+function minLossUsdFor(capIn) {
+  if (!(MIN_LOSS_SELL_USD > 0)) return 0;
+  if (MINLOSS_MODE === 'small') return capIn < 5 ? Math.min(1, MIN_LOSS_SELL_USD) : MIN_LOSS_SELL_USD;
+  if (MINLOSS_MODE === 'scaled') return Math.max(1, Math.min(MIN_LOSS_SELL_USD, 0.25 * (capIn || 0)));
+  return MIN_LOSS_SELL_USD;
+}
 const MIN_LOSS_SELL = true, MIN_LOSS_SELL_USD = Number(process.env.MINLOSS_USD ?? 5), // env only for engine tests of the old stops (MINLOSS_USD=0)
   MINLOSS_VERSION = 'minloss-v1';
 const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority|suspicious|dev wallet selling/i;
@@ -1876,8 +1886,9 @@ function exitReason(p, price, prev, info) {
     if (now() - (p.minHoldSaid || 0) > 10 * 60e3) { p.minHoldSaid = now(); log('Holding instead of selling (' + r[0] + '): the trade is only ' + Math.round((now() - p.at) / 60e3) + ' min old; loss-sales wait ' + MIN_HOLD_MIN + ' min after a buy.'); }
     decide('minhold_hold', {why: r[0], pnl: whole, ageMin: Math.round((now() - p.at) / 60e3)}); return null;
   }
-  if (minLossHolds(whole, r[0], MIN_LOSS_SELL_USD, HARD_EXIT_RE)) {
-    if (now() - (p.minLossSaid || 0) > 10 * 60e3) { p.minLossSaid = now(); log('Holding instead of selling (' + r[0] + '): the trade is down ' + usd(-whole) + ', under the $' + MIN_LOSS_SELL_USD + ' loss you set before a loss-sale.'); }
+  const minLossUsd = minLossUsdFor(p.capIn ?? p.cost);
+  if (minLossHolds(whole, r[0], minLossUsd, HARD_EXIT_RE)) {
+    if (now() - (p.minLossSaid || 0) > 10 * 60e3) { p.minLossSaid = now(); log('Holding instead of selling (' + r[0] + '): the trade is down ' + usd(-whole) + ', under the $' + minLossUsd.toFixed(2) + ' loss you set before a loss-sale.'); }
     decide('minloss_hold', {why: r[0], pnl: whole, v: MINLOSS_VERSION}); return null;
   }
   return r;
