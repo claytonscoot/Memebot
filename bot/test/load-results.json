@@ -1,76 +1,76 @@
 {
- "at": "2026-12-05T04:33:48.783Z",
+ "at": "2026-12-05T06:07:59.898Z",
  "node": "v22.23.5",
  "results": [
   {
    "name": "2 stops triggered at the same moment",
    "ok": true,
-   "notes": "2 of 2 sold exactly once; all done in 165 ms (engine start included); extra memory at peak 57.3 MiB (28.7 MiB per thread)",
-   "extraMiB": 57.3,
-   "perThreadMiB": 28.7,
-   "ms": 165
+   "notes": "2 of 2 sold exactly once; all done in 204 ms (engine start included); extra memory at peak 63.4 MiB (31.7 MiB per thread)",
+   "extraMiB": 63.4,
+   "perThreadMiB": 31.7,
+   "ms": 204
   },
   {
    "name": "10 stops triggered at the same moment",
    "ok": true,
-   "notes": "10 of 10 sold exactly once; all done in 559 ms (engine start included); extra memory at peak 229.4 MiB (22.9 MiB per thread)",
-   "extraMiB": 229.4,
+   "notes": "10 of 10 sold exactly once; all done in 476 ms (engine start included); extra memory at peak 229.3 MiB (22.9 MiB per thread)",
+   "extraMiB": 229.3,
    "perThreadMiB": 22.9,
-   "ms": 559
+   "ms": 476
   },
   {
    "name": "20 stops triggered at the same moment",
    "ok": true,
-   "notes": "20 of 20 sold exactly once; all done in 1068 ms (engine start included); extra memory at peak 451 MiB (22.5 MiB per thread)",
-   "extraMiB": 451,
+   "notes": "20 of 20 sold exactly once; all done in 996 ms (engine start included); extra memory at peak 450.6 MiB (22.5 MiB per thread)",
+   "extraMiB": 450.6,
    "perThreadMiB": 22.5,
-   "ms": 1068
+   "ms": 996
   },
   {
    "name": "Rotation churn: 20 idle threads started and stopped, 5 cycles",
    "ok": true,
-   "notes": "with 20 threads running: +383.6 / 383.9 / 384.7 / 390.1 / 394.6 MiB; after stopping: +4.1 / 6.8 / 6.6 / 10 / 13.9 MiB (drift over 5 cycles 9.8 MiB)",
+   "notes": "with 20 threads running: +386.3 / 386.4 / 388.8 / 393.1 / 397 MiB; after stopping: +-0.2 / 1.6 / 3.5 / 2.9 / 8.1 MiB (drift over 5 cycles 8.3 MiB)",
    "cycles": [
     {
-     "running": 383.6,
-     "afterStop": 4.1
+     "running": 386.3,
+     "afterStop": -0.2
     },
     {
-     "running": 383.9,
-     "afterStop": 6.8
+     "running": 386.4,
+     "afterStop": 1.6
     },
     {
-     "running": 384.7,
-     "afterStop": 6.6
+     "running": 388.8,
+     "afterStop": 3.5
     },
     {
-     "running": 390.1,
-     "afterStop": 10
+     "running": 393.1,
+     "afterStop": 2.9
     },
     {
-     "running": 394.6,
-     "afterStop": 13.9
+     "running": 397,
+     "afterStop": 8.1
     }
    ]
   },
   {
    "name": "Central discovery scoring of 1000 coins",
    "ok": true,
-   "notes": "1000 coins scored in 4 ms, rotation decision 1.5 ms, heap +2.7 MiB; promotions proposed 0 (capped by slots and the swap limit)",
-   "scoreMs": 4,
+   "notes": "1000 coins scored in 3 ms, rotation decision 1.5 ms, heap +2.7 MiB; promotions proposed 0 (capped by slots and the swap limit)",
+   "scoreMs": 3,
    "heapMiB": 2.7
   },
   {
    "name": "Central discovery scoring of 5000 coins",
    "ok": true,
-   "notes": "5000 coins scored in 14 ms, rotation decision 3.2 ms, heap +-2.7 MiB; promotions proposed 0 (capped by slots and the swap limit)",
-   "scoreMs": 14,
-   "heapMiB": -2.7
+   "notes": "5000 coins scored in 10 ms, rotation decision 2.9 ms, heap +4.1 MiB; promotions proposed 0 (capped by slots and the swap limit)",
+   "scoreMs": 10,
+   "heapMiB": 4.1
   },
   {
    "name": "Dashboard burst: 50 full-state requests at once",
    "ok": true,
-   "notes": "3.0 MiB state x 50 requests in 1421 ms; extra memory at peak 0 MiB or less. Requests are serialized on one event loop, so they do not stack"
+   "notes": "3.0 MiB state x 50 requests in 1429 ms; extra memory at peak 0 MiB or less. Requests are serialized on one event loop, so they do not stack"
   }
  ]
 }

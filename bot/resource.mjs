@@ -19,7 +19,7 @@ export const L = {
   elevated: 1300, // NORMAL -> ELEVATED label only (no restriction)
   hold: 30e3,     // gradual resume: 30 s below the resume point per level
   window: 60e3,   // growth measured over the last 60 s
-  fastMiBPerMin: 60, // growth faster than this counts as a climb: the level is chosen from the memory projected 60 s ahead
+  fastMiBPerMin: 120, // mem-trim (Dec 5): was 60; the normal garbage-collection sawtooth (61-67 MiB/min) kept tripping DISCOVERY LIMITED at ~1,320 MiB with 700 MiB free. Growth faster than this counts as a climb: the level is chosen from the memory projected 60 s ahead
 };
 export const mib = bytes => bytes / 1048576;
 
