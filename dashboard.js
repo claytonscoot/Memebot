@@ -105,11 +105,14 @@ async function load() {
   const liveSorted = [...live].sort((a, b) => (b.S.pos ? 1 : 0) - (a.S.pos ? 1 : 0) || (b.S.pos?.at || 0) - (a.S.pos?.at || 0));
   // Owner (Dec 3): Robinhood-style. One compact row per trade/bot with the % move; tap the row for every detail.
   const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
-  renderQuick(live, held, H, wallet, liveClosed);
+  // Owner (Dec 4 10:16 PM CT): coins under $1M (and bots the server stopped) take no space. A coin with a trade always shows.
+  const mcOfS = S => S?.info?.mcap ?? (S?.price && supplyOf(S) ? S.price * supplyOf(S) : null);
+  const shown = live.filter(b => (b.S.pos && b.S.pos.qty) || (Date.now() - (b.S.updated || 0) < 15 * 60e3 && !(mcOfS(b.S) > 0 && mcOfS(b.S) < 1e6)));
+  renderQuick(shown, held, H, wallet, liveClosed);
   if (!ALL) return; // everything below lives in "Show all tickers and details"
   if ($('ticker')) { $('ticker').innerHTML = held.map(tickCard).join(''); $('ticker').hidden = !held.length; }
   // Confidence v2 strip (ChatGPT #4/#17): every monitored coin, colored score, trend, trade type, status. Experimental, display only.
-  if ($('strip')) { const L = [...live].sort((a, b) => stripRank(a.S) - stripRank(b.S) || (b.S.confidence ?? -1) - (a.S.confidence ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
+  if ($('strip')) { const L = [...shown].sort((a, b) => stripRank(a.S) - stripRank(b.S) || (b.S.confidence ?? -1) - (a.S.confidence ?? -1)); $('strip').innerHTML = L.map(chip).join(''); $('strip').hidden = !L.length; }
   // Rejected-buy results (record only). ChatGPT dashboard review (Dec 3 6 PM): compact summary first, full table folded,
   // full rule names, the two rug labels merged, and an estimated NET expectancy (winner +10%, loser -5%, else the 6-h move,
   // minus ~3% round-trip costs) instead of only win/loss counts.

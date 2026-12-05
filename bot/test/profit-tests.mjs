@@ -120,9 +120,9 @@ test('No add that would shrink locked-in profit', 'A trade with profit already p
     ok(S.pos && !S.pos.adds, 'should not have added'); ok(/cut the protected profit/.test(S.addWhy || ''), 'reason should be protected profit: ' + S.addWhy);
     return '"' + S.addWhy + '"'; });
 
-test('No add unless confidence has risen since the buy', 'Bought at confidence 90, now 85: no add even though price made a new high',
+test('addwin-v1: confidence no longer has to rise since the buy', 'Bought at confidence 90, now 85 (still 75+): the add is allowed after a held pullback and a new high',
   () => { const S = run(setup('J3', {cfg: {maxBuysPerDay: 10}, st: addState(10, 90), prices: [1, 1.03, 1.06, 1.08, 1.07, 1.05, 1.045, 1.06, 1.085, 1.09, 1.095]}));
-    ok(S.pos && !S.pos.adds, 'should not have added'); ok(/has not risen/.test(S.addWhy || ''), 'reason: ' + S.addWhy);
+    ok(!/has not risen/.test(S.addWhy || ''), 'confidence-rise check should be off: ' + S.addWhy); ok(S.pos && S.pos.adds >= 1, 'should have added: ' + S.addWhy);
     return '"' + S.addWhy + '"'; });
 
 // ---- Dec 3 rules k/l: single-tick spike vs real moves (profit-lock high) ----
