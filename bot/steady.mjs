@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import {BroadcastChannel} from 'node:worker_threads';
 import {perfMeter} from './perfmeter.mjs';
 import {fenceProblem as fenceProblemX} from './fence.mjs';
-import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT, momLostToday, minMcBlocks, minLossHolds} from './xs.mjs';
+import {SWSTOP_VERSION, SWSTOP_CEIL, swingStopFor, swingTooBig, swCeilFor, momSignal, momBreakout, momStopNow, MOM_VERSION, MOM_TRAIL_PCT, MOM_TRAIL_AT, MOM_BE_PCT, momLostToday, minMcBlocks, minLossHolds} from './xs.mjs';
 import {ltpClient, ltpPlan, ltpRead, LTP_VERSION} from './ltp.mjs';
 import {XS_VERSION, XS_COST, XS_NET, XS_HORIZON, XS_POL, xsNewPol, xsStepPure, CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap, demandAdj, aboveLow6hPure, low6hInfo, sizeScore, sizePct, VC_VERSION, countsAsLosingBuy, dailyBuyLimitHit, BUYLIM_VERSION, capFirstBuy, COIN_CAP_USD} from './xs.mjs';
 // Review (Dec 3, request priority): every bot thread and the server share one channel. While any bot is selling to
@@ -1414,7 +1414,7 @@ function entryQuality(price, info) {
   if (!sw) return 'Entry check: normal hourly swing not measured yet (needs hourly candles or 1 h of prices)';
   const s = sw.pct;
   S.entryQ = {swing: Math.round(s * 100) / 100, src: sw.src, at: now()};
-  if (swingTooBig(s)) return 'Entry check: swings too much for the stop (normal hourly swing ' + s.toFixed(1) + '%; the stop is swing + 3 points but never past -' + SWSTOP_CEIL + '%)';
+  if (swingTooBig(s, swCeilFor(cfg.contract))) return 'Entry check: swings too much for the stop (normal hourly swing ' + s.toFixed(1) + '%; the stop is swing + 3 points but never past -' + swCeilFor(cfg.contract) + '%)';
   if (s < 3) return 'Entry check: moves too little to beat trading costs (normal hourly swing ' + s.toFixed(1) + '%, needs 3%+)';
   if (info?.ch1h != null && info.ch1h > 0.6 * s) return 'Entry check: no chasing (up ' + info.ch1h.toFixed(1) + '% this hour, over 0.6x its normal ' + s.toFixed(1) + '% swing)';
   // Dec 3 6:25 PM CT: 4-hour average, the value the entry simulation tested (3 h was only the bot's memory length).
@@ -2411,7 +2411,7 @@ async function step() {
     const h24 = high24();
     if (r.rentSol) { S.rentLog = [...(S.rentLog || []), {at: now(), sig: r.sig, sol: r.rentSol, usd: r.rentUsd}].slice(-20); }
     S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin,
-      capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, swStop: (() => { const sw = hourSwing(); return sw ? {v: SWSTOP_VERSION, swing: Math.round(sw.pct * 100) / 100, src: sw.src, pct: swingStopFor(sw.pct), ceil: SWSTOP_CEIL} : null; })(),
+      capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, swStop: (() => { const sw = hourSwing(); return sw ? {v: SWSTOP_VERSION, swing: Math.round(sw.pct * 100) / 100, src: sw.src, pct: swingStopFor(sw.pct, swCeilFor(cfg.contract)), ceil: swCeilFor(cfg.contract)} : null; })(),
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
     if (stage) S.pos.stage = stage;
