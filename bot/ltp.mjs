@@ -39,7 +39,7 @@ export function ltpClient(o) {
       const txt = await r.text(); let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) {}
       if (r.ok) return j;
       if (r.status === 401 && auth && i + 1 < tries) { tok = tok?.refresh ? await refresh().catch(() => null) : null; continue; }
-      if (r.status === 429 && i + 1 < tries) { stats.limited++; await sleep(2000 * 2 ** i); continue; }
+      if (r.status === 429 && i + 1 < Math.max(tries, 5)) { /* free key shared with the swap queue: wait 2-16 s */ stats.limited++; await sleep(2000 * 2 ** i); continue; }
       if (r.status >= 500 && i + 1 < tries) { stats.err++; await sleep(1500 * (i + 1)); continue; }
       stats.err++;
       const err = new Error('Jupiter limit orders ' + r.status + ': ' + String(j?.error || j?.message || txt).slice(0, 160)); err.status = r.status; throw err;
