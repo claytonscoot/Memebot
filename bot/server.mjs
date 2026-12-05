@@ -396,6 +396,11 @@ setInterval(() => { try { funnelSnap(); } catch (e) { say('[funnel] snapshot: ' 
 // 5 position management, 6 adds, 7 new buys, 8 discovery/info, 9 research (readiness dry runs). A "too many requests"
 // answer pauses EVERYONE (doubling backoff), and a request that waited past its limit is refused instead of being sent
 // late (a stale quote is never handed back to be signed: the bot re-quotes).
+// jup-key (Dec 4 10:40 PM CT): the public lite-api was refusing ~80% of calls ("too many requests"), so sell checks and
+// the coin-info feed timed out. With the free JUP_API_KEY set (already in Render for limit orders), every queued call
+// uses api.jup.ag with the key (its own rate limit); a refused key falls back to lite-api automatically.
+const JUP_KEYED = 'https://api.jup.ag', JUP_KEY = (process.env.JUP_API_KEY || '').trim(); let JUP_KEY_BAD = false;
+if (JUP_KEY) console.log('Jupiter calls go through api.jup.ag with the free API key (lite-api as backup).');
 const JQ_GAP = +(process.env.JUP_GAP_MS || 150), JQ_CONC = +(process.env.JUP_CONC || 3);
 const JQ = {q: [], active: 0, lastAt: 0, backoffUntil: 0, backoffMs: 0, seq: 0, timer: null,
   stats: {since: Date.now(), byPrio: {}, limited: 0, timeouts: 0, errors: 0}};
@@ -443,9 +448,11 @@ function jqPump() {
   if (wait > 0) { JQ.timer = setTimeout(jqPump, Math.max(5, Math.min(wait, Math.min(...JQ.q.map(x => x.until)) - t + 1))); return; } // wake for the next send or the next expiry
   JQ.q.shift(); JQ.active++; JQ.lastAt = t; head.tries++;
   const st = jqStat(head.prio), ks = jqKs(head.kind), waited = t - head.at, t1 = Date.now(); ks.attempts++;
-  fetch(JUP + head.path, {method: head.method, body: head.body, headers: {accept: 'application/json', ...(head.body ? {'content-type': 'application/json'} : {})}, signal: AbortSignal.timeout(Math.max(3000, Math.min(15000, head.until - Date.now() + 5000)))})
+  const keyed = JUP_KEY && !JUP_KEY_BAD;
+  fetch((keyed ? JUP_KEYED : JUP) + head.path, {method: head.method, body: head.body, headers: {accept: 'application/json', ...(keyed ? {'x-api-key': JUP_KEY} : {}), ...(head.body ? {'content-type': 'application/json'} : {})}, signal: AbortSignal.timeout(Math.max(3000, Math.min(15000, head.until - Date.now() + 5000)))})
     .then(async r => {
       const text = await r.text();
+      if (keyed && (r.status === 401 || r.status === 403)) { JUP_KEY_BAD = true; say('[jupiter] the API key was refused (HTTP ' + r.status + '); back to the public lite-api'); if (Date.now() < head.until) { JQ.q.push(head); return; } }
       if (r.status === 429) {
         JQ.stats.limited++; st.limited++; ks.attempts429++;
         JQ.backoffMs = Math.min(5e3, JQ.backoffMs ? JQ.backoffMs * 2 : 1000); JQ.backoffUntil = Date.now() + JQ.backoffMs; // short: prices and sells can't wait long
