@@ -224,8 +224,13 @@ export function momBreakout({price, hiPrev1h, low15, up6, ch1h, ch24h, buy5m, se
 }
 // Trailing exit for a momentum trade. Returns the stop level now: the starting stop, raised to break-even (+1.5%) once the
 // peak reached +10%, and to 20% under the peak once the peak reached +20%. It never goes down.
-export function momStopNow({entry, stop, peak}) {
+// momkeep-v1 (owner Dec 5 10:42 PM CT, "Yes do it"): once a momentum trade's peak is +15% or more, the floor also keeps 40%
+// of the peak gain (entry + 0.4 x (peak - entry)). Break-even and the 20% trail are unchanged; the highest level wins.
+export const MOMKEEP_VERSION = 'momkeep-v1', MOM_KEEP_AT = 15, MOM_KEEP_FRAC = 0.4;
+export function momKeepLevel({entry, peak, on = true}) { return on && peak >= entry * (1 + MOM_KEEP_AT / 100) ? entry + MOM_KEEP_FRAC * (peak - entry) : 0; }
+export function momStopNow({entry, stop, peak, keep = true}) {
   let s = stop;
+  s = Math.max(s, momKeepLevel({entry, peak, on: keep}));
   if (peak >= entry * (1 + MOM_BE_PCT / 100)) s = Math.max(s, entry * 1.015);
   if (peak >= entry * (1 + MOM_TRAIL_AT / 100)) s = Math.max(s, peak * (1 - MOM_TRAIL_PCT / 100));
   return s;

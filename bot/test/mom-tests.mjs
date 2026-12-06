@@ -18,7 +18,7 @@ test('Stop never past -18% and at least 4% under entry', () => {
   const deep = momBreakout({...base, low15: 0.7}); ok(deep.ok && Math.abs(deep.stopPct - 18) < 1e-9, 'deep ' + deep.stopPct);
   const tight = momBreakout({...base, low15: 1.04}); ok(tight.ok && Math.abs(tight.stopPct - 4) < 1e-9, 'tight ' + tight.stopPct); return 'deep -18%, tight -4%'; });
 test('Trailing stop: start, break-even at +10%, 20% under the peak from +20%, never down', () => {
-  const s0 = momStopNow({entry: 1, stop: 0.9, peak: 1.05}), s1 = momStopNow({entry: 1, stop: 0.9, peak: 1.12}), s2 = momStopNow({entry: 1, stop: 0.9, peak: 1.2}), s3 = momStopNow({entry: 1, stop: 0.9, peak: 3});
+  const s0 = momStopNow({entry: 1, stop: 0.9, peak: 1.05}), s1 = momStopNow({entry: 1, stop: 0.9, peak: 1.12}), s2 = momStopNow({entry: 1, stop: 0.9, peak: 1.2, keep: false}), s3 = momStopNow({entry: 1, stop: 0.9, peak: 3});
   ok(s0 === 0.9 && s1 === 1.015 && Math.abs(s2 - 1.015) < 1e-9 && Math.abs(s3 - 2.4) < 1e-9, [s0, s1, s2, s3].join()); return '0.9, 1.015, 1.015, 2.4 (peak 3x)'; });
 const T0 = Date.parse('2026-12-03T12:00:00Z');
 const baseCfg = {coinName: 'TST', contract: 'TestMint1111111111111111111111111111111111', pool: '', budget: 25, buySize: 10, dipFromHighPct: 15, takeProfitPct: 20, stopLossPct: 20, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, maxSlippagePct: 2, maxPriceImpactPct: 3, dailyLossLimit: 25, totalLossLimit: 25, maxBuysPerDay: 0, minLiquidity: 40000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''};
