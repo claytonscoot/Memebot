@@ -11,7 +11,7 @@
 // The DISCOVERY score ranks coins that have no bot yet. It is NOT buy confidence and never buys anything: a promoted
 // coin's own bot still has to reach 70+ buy confidence through every normal rule. It is conservative by design:
 // 100 needs every part ideal, and missing data scores 0 for that part (never a guess).
-export const FUNNEL_VERSION = 'funnel-v1';
+export const FUNNEL_VERSION = 'funnel-v1+rot-flat-v1';
 export const P = {
   promoteMin: 55,        // discovery score a coin must hold to get a bot
   promoteChecks: 2,      // ... on this many minute checks in a row
@@ -25,6 +25,7 @@ export const P = {
   reentryFloorMin: 10,   // Dec 4 churn fix: the 75+ override never applies within 10 min of a demotion ...
   reentryHiChecks: 3,    // ... and needs 75+ on 3 minute checks in a row (CATE came back 2 min after demotion, Slingoor 4 min, on one-check spikes)
   swapsPerMin: 3,
+  flatSwing: 3,          // rot-flat-v1 (owner Dec 6): a coin whose normal hourly swing is under 3% can never pass the bots' swing check
 };
 
 // Ticker bands (owner): PRIME 95+, STRONG 85-94, DEVELOPING 70-84, WEAK 50-69, POOR <50, gray when stale
@@ -90,6 +91,12 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
   for (const c of cands) { const m = mem[c.mint] ||= {}; m.okChecks = c.score >= P.promoteMin ? (m.okChecks || 0) + 1 : 0; m.hiChecks = c.score >= P.reentryScore ? (m.hiChecks || 0) + 1 : 0; m.lastScore = c.score; }
   for (const b of hunt) { const m = mem[b.mint] ||= {}; if (b.score != null && b.score < P.demoteBelow) m.lowSince ||= t; else m.lowSince = 0; m.lastScore = b.score; }
   const idle = b => !b.holding && !b.buying && t - (b.startedAt || 0) >= P.minStayMin * 60e3;
+  // rot-flat-v1 (owner Dec 6 2:56 PM CT "do they need to be swapped out"): calm coins (normal hourly swing under 3%) scored
+  // 80-100 on discovery and buy confidence but could never pass the swing check, and confidence 60/70+ protected them from
+  // swaps, so ~10 of 30 slots sat on coins that can't be bought. Now: a calm coin is not promoted (unless it is a hot runner),
+  // and a calm idle bot loses its confidence protection and is the first one swapped out.
+  const flat = b => b.swing != null && b.swing < P.flatSwing;
+  cands = cands.filter(c => c.hot || !flat(c));
   // 1. demote: stays weak for 30 min on discovery score AND buy confidence is under 60
   for (const b of hunt) {
     const m = mem[b.mint];
@@ -108,9 +115,9 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
     // rot-stale (owner Dec 5 12:09 AM CT): an idle bot with no fresh reading counts as score 0, so a ready coin replaces it
     // (before, stale bots could only be replaced by a 70+ coin and kept slots for hours).
     const sc0 = b => b.score ?? 0;
-    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && !(b.conf >= P.demoteConfMax)).sort((a, b) => sc0(a) - sc0(b))[0];
-    if (!weakest || c.score < sc0(weakest) + P.swapMargin) break;
-    out.demote.push({bot: weakest, why: `swapped for ${c.symbol} (discovery ${c.score} vs ${weakest.score ?? 'no fresh reading'}, buy confidence ${weakest.conf ?? '?'})`});
+    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && (flat(b) || !(b.conf >= P.demoteConfMax))).sort((a, b) => flat(b) - flat(a) || sc0(a) - sc0(b))[0];
+    if (!weakest || (!flat(weakest) && c.score < sc0(weakest) + P.swapMargin)) break;
+    out.demote.push({bot: weakest, why: flat(weakest) ? `swapped for ${c.symbol}: moves too little to buy (normal hourly swing ${weakest.swing.toFixed(1)}%, needs ${P.flatSwing}%+)` : `swapped for ${c.symbol} (discovery ${c.score} vs ${weakest.score ?? 'no fresh reading'}, buy confidence ${weakest.conf ?? '?'})`});
     out.promote.push({...c, why: `discovery score ${c.score} beat ${weakest.name} (${weakest.score ?? 'stale'}) by ${c.score - sc0(weakest)}`});
     swaps++;
   }
@@ -123,8 +130,8 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
     if (free > 0) { out.promote.push({...c, why: `hot: discovery score ${c.score} (${HOT_SCORE}+)`}); free--; continue; }
     if (swaps >= P.swapsPerMin) break;
     const gone = new Set(out.demote.map(d => d.bot.mint)), cf = b => b.conf ?? -1;
-    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && !(b.conf >= HOT_SCORE))
-      .sort((a, b) => (b.score == null) - (a.score == null) || cf(a) - cf(b) || (a.score ?? -1) - (b.score ?? -1))[0];
+    const weakest = hunt.filter(b => idle(b) && !gone.has(b.mint) && (flat(b) || !(b.conf >= HOT_SCORE)))
+      .sort((a, b) => flat(b) - flat(a) || (b.score == null) - (a.score == null) || cf(a) - cf(b) || (a.score ?? -1) - (b.score ?? -1))[0];
     if (!weakest) break;
     out.demote.push({bot: weakest, why: `replaced by hot ${c.symbol} (discovery ${c.score}); it had ${weakest.score == null ? 'no fresh reading' : 'discovery ' + weakest.score}, buy confidence ${weakest.conf ?? '?'}`});
     out.promote.push({...c, why: `hot: discovery score ${c.score} replaced ${weakest.name}`});
