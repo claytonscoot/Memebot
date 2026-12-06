@@ -1,0 +1,10 @@
+const S='https://memebot-live-bots.onrender.com/state/';
+const j=async u=>{try{const r=await fetch(S+u);return r.ok?await r.json():null;}catch(e){return null;}};
+const H=await j('audit-data/history.json'); const s=await j('job-data/job.json'); const sup=s?.info?.supply; const mc=x=>x&&sup?+(x*sup/1e6).toFixed(2):null;
+const P=(H?.positions||[]).filter(p=>p.coin==='JOB'||/job/i.test(p.file||'')).sort((a,b)=>a.openedAt-b.openedAt);
+console.log('N positions',P.length);
+for(const p of P) console.log('P',JSON.stringify({open:new Date(p.openedAt-6*3.6e6).toISOString().slice(5,16),heldMin:Math.round(p.held/6e4),capIn:+p.capIn.toFixed(2),pnl:+p.pnl.toFixed(2),entryMC:mc(p.entry),highMC:mc(p.high),lowMC:mc(p.low),mfe:p.mfePct&&+p.mfePct.toFixed(1),mae:p.maePct&&+p.maePct.toFixed(1),why:(p.why||'').slice(0,60),conf:p.ctx?.conf,ch1h:p.ctx?.ch1h&&+p.ctx.ch1h.toFixed(1),ch24h:p.ctx?.ch24h&&+p.ctx.ch24h.toFixed(1),from24hi:p.ctx?.fromHigh24,mktUp:p.ctx?.mktUp,bounce:p.ctx?.bounce,mom:!!p.thesis?.mom||/Momentum/.test(p.why||''),partials:(p.partials||[]).length,adds:(p.adds||[]).length,rules:p.rules,adopted:p.adopted}));
+const T=(H?.trades||[]).filter(t=>t.coin==='JOB'); console.log('sells',T.length,'sum',T.reduce((a,t)=>a+(t.pnl||0),0).toFixed(2));
+for(const t of T.slice().reverse()) console.log('T',new Date(t.at-6*3.6e6).toISOString().slice(5,16),(t.pnl||0).toFixed(2),mc(t.entry),mc(t.exit),(t.why||'').slice(0,70));
+console.log('TUNE',JSON.stringify(s?.tune)); console.log('LEVELS',JSON.stringify(s?.levels&&{sup:mc(s.levels.support),res:mc(s.levels.resistance)}),'now',mc(s?.price),'swing',JSON.stringify(s?.entryQ));
+for(const r of (s?.reviews||[])) console.log('R',new Date(r.at-6*3.6e6).toISOString().slice(5,16),r.done,(r.text||'').slice(0,300),JSON.stringify(r.fix));
