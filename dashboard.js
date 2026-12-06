@@ -220,7 +220,7 @@ function renderQuick(live, held, H, wallet, closed) {
     const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
     // owner (Dec 5 7:36 AM CT): tap a position to open its full trade card right here (no scrolling to "Show all tickers")
     const k = 'qp-' + b.key + '-' + p.at, open = OPEN_POS.has(k) ? ' open' : '';
-    return `<details class="row fold" data-k="${esc(k)}"${open}><summary><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub money">${usd(capIn)} in → worth ${usd(p.value ?? p.cost)} now${p.outSoFar ? ' + ' + usd(p.outSoFar) + ' already sold' : ''}</span><span class="sub">bought ${mcOnly(S, buyPx(p))} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary><div class="more">${tickCard(b)}</div></details>`; }).join('')
+    return `<details class="row fold" data-k="${esc(k)}"${open}><summary><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub money">${usd(capIn)} in → worth ${usd(p.value ?? p.cost)} now${p.outSoFar ? ' + ' + usd(p.outSoFar) + ' already sold' : ''}</span><span class="sub">${addsWithQty(p).length ? 'avg buy ' : 'bought '}${mcOnly(S, buyPx(p))} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary><div class="more">${tickCard(b)}</div></details>`; }).join('')
     || '<div class="empty" style="padding:14px">No open trades right now.</div>';
 }
 const OPEN_POS = new Set(); // keeps a tapped position open across the 1-minute refresh
@@ -272,7 +272,12 @@ const TFN = {scalp: 'Scalp', intraday: 'Intraday', day: 'Day hold', swing: 'Swin
 const dur = ms => ms < 3.6e6 ? Math.round(ms / 60e3) + ' min' : ms < 864e5 ? (ms / 3.6e6).toFixed(1) + ' h' : (ms / 864e5).toFixed(1) + ' days';
 // Dec 6 (owner, JOB): a trade re-found in the wallet after a restart keeps its real cost but its stop counts from the price
 // when it was found; show the REAL average buy price (cost / coins) so "bought" matches the money in.
-const buyPx = p => p.adopted && !p.costUnknown && p.qty > 0 ? (p.capIn ?? p.cost) / p.qty : p.entry;
+// Dec 6 (owner, STONK): with $10 step adds the first-buy price alone made "bought → now" disagree with the P&L, so show
+// the AVERAGE buy price over the first buy and every add (money in / coins bought).
+const addsWithQty = p => (p.addLog || []).filter(a => a.qty > 0 && a.cost > 0);
+const avgBuyPx = p => { const A = addsWithQty(p); if (!A.length) return null; const e0 = p.e0 || p.entry, ac = A.reduce((s, a) => s + a.cost, 0), first = (p.capIn ?? p.cost) - ac;
+  return first > 0 && e0 > 0 ? (first + ac) / (first / e0 + A.reduce((s, a) => s + a.qty, 0)) : null; };
+const buyPx = p => p.adopted && !p.costUnknown && p.qty > 0 ? (p.capIn ?? p.cost) / p.qty : avgBuyPx(p) ?? p.entry;
 function tickCard(b) {
   const S = b.S, p = S.pos, th = p.thesis || null, tf = S.tfConf || null, v = p.value ?? p.cost;
   const capIn = p.capIn ?? p.cost, out = p.outSoFar || 0, pnl = v + out - capIn, ch = capIn ? pnl / capIn * 100 : 0;
@@ -288,7 +293,7 @@ function tickCard(b) {
 <div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : p.adopted ? '<span class="sub">re-found in the wallet after a restart (' + esc(when(p.at)) + '): real cost kept, bought at ' + mcOnly(S, buyPx(p)) + '; its stop counts from ' + mcOnly(S, p.entry) + ', the price when it was found</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
 <span>Hold</span><div>${esc(dur(Date.now() - p.at))}${th ? ' of ' + esc(th.expectedHold) + ' planned' : ''}</div>
 <span>Confidence</span><div>${th?.entryConf ?? p.ctx?.conf ?? '–'} at buy → ${cn ?? '–'} now${trend}</div>
-<span>Money in</span><div>${usd(first)} first${adds.length ? ' + ' + adds.map(x => usd(x.cost)).join(' + ') + ' added' : ''}${p.rulesVersion && p.rulesVersion < '2026-12-05e' && !(adds.length) ? ' · first buy max $20; adds $10 at every +15%, no coin max' : ' · adds $10 at every +15%, no coin max'}</div>
+<span>Money in</span><div>${usd(first)} first${adds.length ? ' at ' + mcOnly(S, p.e0 || p.entry) + ' + ' + adds.map(x => usd(x.cost) + (x.entry ? ' at ' + mcOnly(S, x.entry) : '')).join(' + ') + ' added (average ' + mcOnly(S, buyPx(p)) + ')' : ''}${p.rulesVersion && p.rulesVersion < '2026-12-05e' && !(adds.length) ? ' · first buy max $20; adds $10 at every +15%, no coin max' : ' · adds $10 at every +15%, no coin max'}</div>
 <span>Whole trade</span><div><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${out ? ' (incl. ' + usd(out) + ' already sold)' : ''}</div>
 <span>Stop</span><div>${p.wkStop && !(p.stopFloor >= p.entry) ? mc(S, p.wkStop.level) + ' (' + ((p.wkStop.level / p.entry - 1) * 100).toFixed(0) + '%: ' + (p.wkStop.byLow ? '7-day low' : '−30% limit') + '; holds through ordinary dips)' : p.stopFloor ? mc(S, p.stopFloor) + ' (' + (stopPct >= 0 ? '+' : '') + stopPct.toFixed(1) + '%)' : '–'}</div>
 <span>Protection</span><div>${esc(prot)}</div>${p.vp ? `<span>Sized to</span><div>${esc(TFN[p.vp.cls] || p.vp.cls)} swing ${p.vp.range}%/bar: stop −${p.vp.stopPct}%, lock +${p.vp.arm}%, third +${p.vp.tp1}%</div>` : ''}${p.stage?.next?.length ? `<span>Staged</span><div>${p.stage.next.length} more stage${p.stage.next.length > 1 ? 's' : ''} of ${usd(p.stage.max)} plan</div>` : ''}</div>
