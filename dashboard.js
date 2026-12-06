@@ -159,7 +159,8 @@ async function load() {
   }
   { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
   $('positions').innerHTML = held.map(b => tickCard(b) + row('posold-' + b.key + '-' + b.S.pos.at, '<span class="sub">More details (older view)</span>', '', cardBody(b))).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
-  const idle = liveSorted.filter(b => !held.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
+  // Owner (Dec 6 4:22 PM CT, DOOMSDAY): stopped bots (no reading in 15 min, e.g. under $1M) no longer show as "watching"
+  const idle = liveSorted.filter(b => !held.includes(b) && shown.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
   $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
   $('bots').innerHTML = idle.map(botRow).join('') || '<div class="empty" style="padding:14px">No real-money bots running.</div>';
   $('testBots').innerHTML = bots.filter(b => b.S.mode !== 'live').map(card).join('') || '<div class="empty">No practice bots.</div>';
