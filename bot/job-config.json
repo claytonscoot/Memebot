@@ -2,6 +2,8 @@
   "_note": "Rules for the JOB dip bot (engine bot/steady.mjs). Shares the bot wallet with STEADY: $9 each (wallet about $18). $20 hard cap is in the code. REAL MONEY: $8 a buy (Dec 2 2026 20:38 UTC, after the owner added $65; wallet about $84 shared by 6 bots).",
   "_history": "Picked Dec 2 2026 by the backtest thread: safest of 18 screened coins ($3.9M mcap, $116K liquidity, top 10 hold 7%). 'Buy 30% under 24h high, +30%, -20% stop' made +$18 out of sample on $20 trades (5 trades, 4 wins).",
   "coinName": "JOB",
+  "lockAtSwing": true,
+  "_lockNote": "runlock-v1 (owner Dec 6 4:31 PM CT): profit lock / break-even wait until JOB is up its normal hourly swing (~13%, max 20%).",
   "contract": "9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
   "pool": "",
   "budget": 8,
