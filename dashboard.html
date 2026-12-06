@@ -127,7 +127,8 @@ h2.sec{font-size:18px;margin:26px 0 8px;display:flex;gap:8px;align-items:baselin
 .tk .tf{margin-top:5px;color:var(--mute);font-size:12px}.tk .dec{margin-top:5px;border-top:1px solid var(--rule);padding-top:5px}
 details.row{border-bottom:1px solid var(--rule)}
 details.row:last-child{border-bottom:0}
-details.fold{margin-top:26px;background:var(--panel);border:1px solid var(--rule);border-radius:12px}
+details.fold{margin-top:16px;background:var(--panel);border:1px solid var(--rule);border-radius:12px}
+#allMore details.fold{margin-top:8px}
 details.row>summary{font-weight:400;list-style:none;display:grid;grid-template-columns:minmax(0,1fr) auto 22px;gap:10px;align-items:center;padding:12px 12px 12px 14px;min-height:60px;cursor:pointer}
 details.row>summary::-webkit-details-marker{display:none}
 .row .l b{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -179,7 +180,8 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <details class="row fold" id="allDetails"><summary><div class="l"><b>Show all tickers and details</b><span class="sub" id="allNote">Every coin watched, full trade cards, hunt board, skipped buys, history</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more" id="allMore">
 <div class="strip" id="strip" hidden></div>
-<section class="hero">
+<details class="row fold"><summary><div class="l"><b>Account details</b><span class="sub">Wallet total, closed vs open results, win rate, server health</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><section class="hero">
   <div class="tiny"><span class="tag">REAL MONEY</span> Bot wallet total</div>
   <div class="big" id="wallet">–</div>
   <div class="delta" id="allTime">&nbsp;</div>
@@ -196,24 +198,25 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <div id="healthBox" class="now sub" style="margin:6px 0;font-size:13px"></div>
   <div class="bar"><i id="prog" style="width:0"></i></div>
   <p class="note" id="progT" style="margin-top:6px"></p>
-</section>
-<h2 class="sec">Open trades</h2>
-<div class="ticker" id="ticker" hidden></div>
-<div class="list" id="positions"></div>
-<h2 class="sec">Hunt board <span class="sub">(which coins the bots are hunting, and why)</span></h2>
-<div id="huntBoard"></div>
-<h2 class="sec">Bots watching <span class="sub" id="nWatch"></span></h2>
-<div class="list" id="bots"></div>
+</section></div></details>
+
+<details class="row fold"><summary><div class="l"><b>Open trades (older view)</b><span class="sub">Same trades as Current positions at the top</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="ticker" id="ticker" hidden></div>
+<div class="list" id="positions"></div></div></details>
+<details class="row fold"><summary><div class="l"><b>Hunt board</b><span class="sub">Which coins the bots are hunting, and why</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div id="huntBoard"></div></div></details>
+<details class="row fold"><summary><div class="l"><b>Bots watching <span class="sub" id="nWatch" style="display:inline"></span></b><span class="sub">Every coin a bot is watching right now</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="list" id="bots"></div></div></details>
 <details class="row fold"><summary><div class="l"><b>Skipped buys, checked afterwards</b><span class="sub" id="rejSum">Research only. Loading…</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
   <div class="more"><div class="scroll"><table><thead><tr><th>Rule that blocked the buy</th><th>Settled</th><th>Coins</th><th>Hit +10% first</th><th>Avg move (gross)</th><th>After ~3% costs</th><th>Last seen</th></tr></thead><tbody id="rejects"></tbody></table></div>
   <p class="note">Each skipped buy is followed for up to 6 h: +10% first counts +10%, −5% first counts −5%, otherwise its move at 6 h. "After costs" takes off about 3% for a round trip. Positive after costs means the rule may be blocking good buys; negative means it is saving money. Same coin within 30 min counts once. Kept for 48 h. Research only: it never changes a trade.</p></div>
 </details>
-<h2 class="sec">Whole trades <span class="sub">(first buy, adds and every sell counted together)</span></h2>
-<div class="list" id="wholeTrades"></div>
-<div class="empty" id="wholeE">No whole trades closed yet. They start counting from Dec 3.</div>
-<h2 class="sec">History <span class="sub">(each sell)</span></h2>
-<div class="list" id="trades"></div>
-<div class="empty" id="tradesE">No trades yet.</div>
+<details class="row fold"><summary><div class="l"><b>Whole trades</b><span class="sub">First buy, adds and every sell counted together</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="list" id="wholeTrades"></div>
+<div class="empty" id="wholeE">No whole trades closed yet. They start counting from Dec 3.</div></div></details>
+<details class="row fold"><summary><div class="l"><b>History</b><span class="sub">Each sell, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="list" id="trades"></div>
+<div class="empty" id="tradesE">No trades yet.</div></div></details>
 <details class="row fold"><summary><div class="l"><b>Where the money went</b><span class="sub">Deposits, SOL price, fees, trades</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
   <div class="more"><div class="scroll"><table><tbody id="money"></tbody></table></div><p class="note" id="moneyNote">Loading the wallet history…</p>
   <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits.</p></div></details>
