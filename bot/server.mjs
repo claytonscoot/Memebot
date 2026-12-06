@@ -6,6 +6,7 @@
 //  - runs the auto-adder (bot/auto.mjs) every 5 minutes
 // Secrets come only from environment variables: BOT_PRIVATE_KEY (the bot wallet passphrase), GH_TOKEN (push access), RPC_URL.
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import http from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {createClient} from 'redis';
@@ -1090,7 +1091,7 @@ function handle(req, res) {
     if (!started) { // a new copy is waiting to take over: serve the trading copy's latest saved results from memory
       if (!kv) { res.writeHead(404, hdr); return res.end('{}'); }
       if (!m) { res.writeHead(503, hdr); return res.end(JSON.stringify({switching: true})); }
-      kv.get('f:' + m[1] + '/' + m[2]).then(t => { if (t) { res.writeHead(200, hdr); res.end(t); } else { res.writeHead(404, hdr); res.end('{}'); } }).catch(() => { try { res.writeHead(404, hdr); res.end('{}'); } catch (e) {} });
+      kv.get('f:' + m[1] + '/' + m[2]).then(async t => { if (!t) { const z = await kv.get('z:' + m[1] + '/' + m[2]); if (z) t = zUnpack(z); } if (t) { res.writeHead(200, hdr); res.end(t); } else { res.writeHead(404, hdr); res.end('{}'); } }).catch(() => { try { res.writeHead(404, hdr); res.end('{}'); } catch (e) {} });
       return;
     }
     if (m) { let body; try { body = fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } res.writeHead(200, hdr); return res.end(body); }
@@ -1158,22 +1159,45 @@ async function kvStats() {
   const was = KVS.skipDecisions; KVS.skipDecisions = KVS.pct != null ? (was ? KVS.pct > 65 : KVS.pct > 70) : was; // Render's container for the store ran ~7 MiB above used_memory (22.1 vs 15.2), so act at 70%
   if (KVS.skipDecisions !== was) say(`[kv] store at ${KVS.pct}% of ${Math.round(KVS.max / 1048576)} MiB: decision logs ${KVS.skipDecisions ? 'no longer copied to the store (kept on local disk)' : 'copied again'}`);
 }
+// kv-z (Dec 6 12:55 AM CT): the free store hit its 25 MiB limit and refused every save from ~Dec 5 evening, so the
+// 10:44 PM restart brought back an old JOB file (its trade was re-found at that moment's price). Files are now stored
+// gzip-compressed under 'z:' (about 6x smaller); an old plain 'f:' copy is deleted once its compressed copy is written.
+// Restore prefers a plain 'f:' copy when one exists (only an older server version writes those, and it writes them after
+// any conversion), else the compressed one.
+const zPack = t => zlib.gzipSync(Buffer.from(t, 'utf8')).toString('base64'), zUnpack = b => zlib.gunzipSync(Buffer.from(b, 'base64')).toString('utf8');
+// Before taking the lock: shrink the store so the old copy's handover save fits. Each plain file is read, deleted, then
+// written back compressed (delete first: a full store refuses writes but always allows deletes). Nothing is dropped.
+async function compactKV() {
+  if (!kv || !LIVE) return;
+  let n = 0, before = 0, after = 0, failed = 0;
+  for (const key of await kv.keys('f:*')) {
+    try { const t = await kv.get(key); if (t == null) continue; const z = zPack(t), k = key.slice(2);
+      const cur = await kv.get('z:' + k); if (cur != null) { /* an older compressed copy: the plain one is newer */ await kv.del('z:' + k); }
+      await kv.del(key); await kv.set('z:' + k, z); n++; before += t.length; after += z.length;
+      // a plain copy the old server wrote meanwhile stays (it is newer); restore prefers it
+    } catch (e) { failed++; say('memory compact: ' + key + ' ' + String(e.message).slice(0, 80)); }
+  }
+  if (n || failed) say(`[kv] compressed ${n} saved files (${(before / 1048576).toFixed(1)} -> ${(after / 1048576).toFixed(1)} MiB)${failed ? ', ' + failed + ' failed' : ''}`);
+}
 async function saveKV() {
   if (!kv || !LIVE || !started) return;
   try {
-    await kv.set('mode', 'live');
+    try { await kv.set('mode', 'live'); } catch (e) {}
     await kvStats();
     for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size + ':' + st.ino; // inode: atomic saves (rename) change it
       if (cache[k] === mark) continue;
       if (KVS.skipDecisions && k.startsWith('decisions/')) continue; const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
-      await kv.set('f:' + k, t); cache[k] = mark; }
+      try { await kv.set('z:' + k, zPack(t)); } catch (e) { await kv.del('f:' + k); await kv.set('z:' + k, zPack(t)); } // full store: drop the plain copy first
+      await kv.del('f:' + k); cache[k] = mark; }
   } catch (e) { say('memory save failed: ' + e.message); }
 }
 async function restoreKV() {
   if (!kv || !LIVE || (await kv.get('mode')) !== 'live') return say('No saved memory to restore (first live start): using the last results from GitHub.');
-  let n = 0;
-  for (const key of await kv.keys('f:*')) {
-    const [b, f] = key.slice(2).split('/'), t = await kv.get(key);
+  let n = 0; const plain = new Set((await kv.keys('f:*')).map(k => k.slice(2)));
+  for (const key of [...plain].map(k => 'f:' + k).concat((await kv.keys('z:*')).filter(k => !plain.has(k.slice(2))))) {
+    const [b, f] = key.slice(2).split('/'); let t = await kv.get(key); if (t == null) continue;
+    if (key.startsWith('z:')) { try { t = zUnpack(t); } catch (e) { say('memory restore: ' + key + ' unreadable'); continue; } }
+    try { JSON.parse(t); } catch (e) { continue; }
     if (!/^[a-z0-9-]+$/.test(b) || !/^[A-Za-z0-9_-]+\.json$/.test(f)) continue;
     fs.writeFileSync(`${branchDir(b)}/${f}`, t); { const st = fs.statSync(`${branchDir(b)}/${f}`); cache[`${b}/${f}`] = st.mtimeMs + ':' + st.size + ':' + st.ino; } n++;
   }
@@ -1280,6 +1304,7 @@ say(`Bots starting. Live trading: ${LIVE ? 'ON' : 'off (practice)'}. Memory: ${p
 priceLoop();
 if (LIVE && !process.env.KV_URL) say('WARNING: live with no memory store, a restart would forget open trades.');
 if (process.env.KV_URL) { kv = createClient({url: process.env.KV_URL}); kv.on('error', e => say('memory error: ' + e.message)); await kv.connect(); }
+try { await compactKV(); } catch (e) { say('memory compact failed: ' + e.message); }
 await takeLock();
 if (kv && !LIVE && (await kv.get('mode')) === 'live') { await kv.del('mode'); say('Live trading is off here, so saved memory was cleared (GitHub results are used next time it goes live).'); }
 for (const b of ['auto-data', 'bounce-data', 'audit-data']) branchDir(b);

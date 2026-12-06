@@ -220,7 +220,7 @@ function renderQuick(live, held, H, wallet, closed) {
     const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
     // owner (Dec 5 7:36 AM CT): tap a position to open its full trade card right here (no scrolling to "Show all tickers")
     const k = 'qp-' + b.key + '-' + p.at, open = OPEN_POS.has(k) ? ' open' : '';
-    return `<details class="row fold" data-k="${esc(k)}"${open}><summary><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub money">${usd(capIn)} in → worth ${usd(p.value ?? p.cost)} now${p.outSoFar ? ' + ' + usd(p.outSoFar) + ' already sold' : ''}</span><span class="sub">bought ${mcOnly(S, p.entry)} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary><div class="more">${tickCard(b)}</div></details>`; }).join('')
+    return `<details class="row fold" data-k="${esc(k)}"${open}><summary><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub money">${usd(capIn)} in → worth ${usd(p.value ?? p.cost)} now${p.outSoFar ? ' + ' + usd(p.outSoFar) + ' already sold' : ''}</span><span class="sub">bought ${mcOnly(S, buyPx(p))} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary><div class="more">${tickCard(b)}</div></details>`; }).join('')
     || '<div class="empty" style="padding:14px">No open trades right now.</div>';
 }
 const OPEN_POS = new Set(); // keeps a tapped position open across the 1-minute refresh
@@ -270,6 +270,9 @@ function chip(b) {
 // ---------- Ticker (Dec 3 timeframe assignment): one swipeable card per open trade ----------
 const TFN = {scalp: 'Scalp', intraday: 'Intraday', day: 'Day hold', swing: 'Swing'};
 const dur = ms => ms < 3.6e6 ? Math.round(ms / 60e3) + ' min' : ms < 864e5 ? (ms / 3.6e6).toFixed(1) + ' h' : (ms / 864e5).toFixed(1) + ' days';
+// Dec 6 (owner, JOB): a trade re-found in the wallet after a restart keeps its real cost but its stop counts from the price
+// when it was found; show the REAL average buy price (cost / coins) so "bought" matches the money in.
+const buyPx = p => p.adopted && !p.costUnknown && p.qty > 0 ? (p.capIn ?? p.cost) / p.qty : p.entry;
 function tickCard(b) {
   const S = b.S, p = S.pos, th = p.thesis || null, tf = S.tfConf || null, v = p.value ?? p.cost;
   const capIn = p.capIn ?? p.cost, out = p.outSoFar || 0, pnl = v + out - capIn, ch = capIn ? pnl / capIn * 100 : 0;
@@ -282,7 +285,7 @@ function tickCard(b) {
   const dec = S.exitPending ? 'SELLING: ' + S.exitPending.why : 'HOLD. Next $10 add at ' + mcOnly(S, nextAdd) + ' (+' + Math.round((nextAdd / e0 - 1) * 100) + '% over the first buy), with its own 20% trailing stop.';
   const warn = p.confCrash ? `<div class="dec dn">Warning (not selling on it): ${esc(TFN[p.confCrash.cls] || p.confCrash.cls)} confidence fell ${p.confCrash.from} → ${p.confCrash.to}</div>` : '';
   return `<div class="tk"><div class="h"><b>${esc(b.name)}</b>${pctPill(ch)}</div>
-<div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
+<div class="g"><span>Type</span><div>${th ? esc(TFN[th.cls] || th.cls) + ' <span class="tag">experimental</span>' : p.adopted ? '<span class="sub">re-found in the wallet after a restart (' + esc(when(p.at)) + '): real cost kept, bought at ' + mcOnly(S, buyPx(p)) + '; its stop counts from ' + mcOnly(S, p.entry) + ', the price when it was found</span>' : '<span class="sub">not recorded (bought before Dec 3, 1:30 PM)</span>'}</div>
 <span>Hold</span><div>${esc(dur(Date.now() - p.at))}${th ? ' of ' + esc(th.expectedHold) + ' planned' : ''}</div>
 <span>Confidence</span><div>${th?.entryConf ?? p.ctx?.conf ?? '–'} at buy → ${cn ?? '–'} now${trend}</div>
 <span>Money in</span><div>${usd(first)} first${adds.length ? ' + ' + adds.map(x => usd(x.cost)).join(' + ') + ' added' : ''}${p.rulesVersion && p.rulesVersion < '2026-12-05e' && !(adds.length) ? ' · first buy max $20; adds $10 at every +15%, no coin max' : ' · adds $10 at every +15%, no coin max'}</div>
