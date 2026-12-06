@@ -229,7 +229,19 @@ document.addEventListener('toggle', e => { if (e.target && e.target.id === 'allD
 // ---------- Buy pause (owner, Dec 3): one tap to stop all new buys; open trades keep their stops ----------
 function showPause(c) {
   const box = $('pauseBox'); if (!box) return;
-  if (c && c.paused) { box.innerHTML = `<div class="on"><b class="dn">Buying is PAUSED</b> since ${esc(when(c.at))}: ${esc(c.why)}.<br>No new buys or adds. Open trades keep their stop losses and can still sell. To turn buying back on, ask Claude.</div>`; return; }
+  if (c && c.paused) {
+    if (box.dataset.state === 'busy') return;
+    const mine = c.by === 'owner';
+    box.innerHTML = `<div class="on"><b class="dn">Buying is PAUSED</b> since ${esc(when(c.at))}: ${esc(c.why)}.<br>No new buys or adds. Open trades keep their stop losses and can still sell.${mine ? '' : ' The 60% loss stop did this, so ask Claude to turn buying back on.'}</div>${mine ? '<button id="resumeBtn" type="button">Turn buying back on</button>' : ''}`;
+    if (mine) $('resumeBtn').onclick = async e => {
+      const b = e.currentTarget;
+      if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Tap again to turn buying back on'; setTimeout(() => { if (b.isConnected) { b.classList.remove('arm'); b.textContent = 'Turn buying back on'; } }, 6000); return; }
+      box.dataset.state = 'busy'; b.disabled = true; b.textContent = 'Turning buying back on…';
+      try { const r = await fetch(LIVESRV.replace('/state/', '/resume'), {method: 'POST', signal: AbortSignal.timeout(10000)}); const j = await r.json(); box.dataset.state = ''; showPause(r.ok ? j : c); if (!r.ok && $('resumeBtn')) $('resumeBtn').textContent = 'Could not reach the bots. Try again.'; }
+      catch (err) { box.dataset.state = ''; b.disabled = false; b.classList.remove('arm'); b.textContent = 'Could not reach the bots. Try again.'; }
+    };
+    return;
+  }
   if (box.dataset.state === 'busy') return;
   box.innerHTML = `<button id="pauseBtn" type="button">Pause all buying</button>`;
   $('pauseBtn').onclick = async e => {

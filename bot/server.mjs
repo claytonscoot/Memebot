@@ -1040,6 +1040,15 @@ function handle(req, res) {
     const c = setPause('you pressed Pause on the dashboard', 'owner');
     res.writeHead(200, hdr); return res.end(JSON.stringify(c));
   }
+  if (u.pathname === '/resume') { // Dec 6 (owner): the dashboard can turn buying back on after the owner's own Pause tap.
+    // A pause from the 60% one-day loss stop is NOT lifted here (that still needs the owner through Claude).
+    const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
+    if (req.method !== 'POST' || !LIVE || !started) { res.writeHead(req.method === 'POST' ? 503 : 405, hdr); return res.end('{}'); }
+    const c = readCtl();
+    if (c.paused && c.by !== 'owner') { res.writeHead(409, hdr); return res.end(JSON.stringify({...c, refused: 'the 60% loss stop paused buying; ask Claude to resume'})); }
+    if (c.paused) { const n = {paused: false, resumedAt: now(), note: 'resumed from the dashboard by the owner', lastPause: c}; fs.writeFileSync(ctlFile(), JSON.stringify(n)); say('Buying RESUMED from the dashboard'); res.writeHead(200, hdr); return res.end(JSON.stringify(n)); }
+    res.writeHead(200, hdr); return res.end(JSON.stringify(c));
+  }
   if (u.pathname === '/own') { const id = u.searchParams.get('id'), gen = u.searchParams.get('gen'), mint = u.searchParams.get('mint'), why = fenceCheck(id, gen, mint); if (!why) claim(CLAIMS, mint, id, gen, now()); res.writeHead(200, {'content-type': 'application/json'}); return res.end(JSON.stringify({ok: !why, why})); }
   if (u.pathname === '/jupq') { // bot threads' Jupiter calls (MB-48 queue)
     const path = u.searchParams.get('path') || '', prio = Math.max(1, Math.min(9, +u.searchParams.get('p') || 8));
