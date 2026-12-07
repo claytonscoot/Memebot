@@ -1,0 +1,79 @@
+22:14:35 skipping 53 coins our bots already watch or hold
+22:14:36 scan 309 coins: none pass
+22:14:36 lists {"toptrending/5m":100,"toporganicscore/5m":100,"toptraded/5m":100,"toptrending/1h":100,"recent":30}
+22:15:36 scan 303 coins: none pass
+22:16:36 scan 307 coins: TOP 5 AMC $49K 5m+25% buy/sell 5.2x age 0.2h low | AMC $77K 5m+25% buy/sell 7.5x age 0h low
+22:16:51 PAPER BUY AMC at $49K MC (5m +25%, buyers 5.2x, liq $12K, 147 holders, age 0.2h, low, from toptrending/5m)
+22:16:51 PAPER BUY AMC at $77K MC (5m +25%, buyers 7.5x, liq $69K, 114 holders, age 0h, low, from recent)
+22:17:37 scan 305 coins: TOP 5 AMC $52K 5m+32% buy/sell 6.9x age 0.2h low
+22:18:37 scan 295 coins: TOP 5 AMC $55K 5m+31% buy/sell 3.6x age 0.3h low
+22:19:38 scan 297 coins: TOP 5 AMC $52K 5m+11% buy/sell 1.8x age 0.3h low
+22:20:38 scan 295 coins: TOP 5 AMC $51K 5m+7% buy/sell 1.4x age 0.3h low
+22:21:39 scan 285 coins: TOP 5 SAT $149K 5m+26% buy/sell 1.5x age 5.6h medium | NIO $808K 5m+5% buy/sell 2.0x age 1282h medium
+22:21:54 PAPER BUY SAT at $149K MC (5m +26%, buyers 1.5x, liq $14K, 640 holders, age 5.6h, medium, from toptrending/5m)
+22:21:54 PAPER BUY NIO at $808K MC (5m +5%, buyers 2.0x, liq $178K, 22127 holders, age 1282h, medium, from toptrending/5m)
+22:22:39 scan 290 coins: TOP 5 SAT $153K 5m+28% buy/sell 1.8x age 5.6h medium | NIO $808K 5m+8% buy/sell 1.9x age 1282h medium
+22:23:40 scan 291 coins: TOP 5 SAT $143K 5m+11% buy/sell 1.7x age 5.6h medium | NIO $810K 5m+6% buy/sell 1.9x age 1282.1h medium
+22:24:40 scan 296 coins: TOP 5 NIO $805K 5m+5% buy/sell 1.9x age 1282.1h medium
+22:25:41 scan 285 coins: none pass
+22:26:11 PAPER SELL SAT: -4.5% ($-0.45) after 4 min, best +15.1%, worst -5.9% - break-even after +15%
+22:26:41 scan 280 coins: TOP 5 SAT $160K 5m+6% buy/sell 1.2x age 5.6h medium
+22:27:41 scan 287 coins: TOP 5 SAT $161K 5m+7% buy/sell 1.3x age 5.7h medium
+22:28:42 scan 282 coins: TOP 5 SAT $168K 5m+25% buy/sell 1.3x age 5.7h medium
+22:29:42 scan 283 coins: none pass
+22:30:43 scan 289 coins: none pass
+22:30:58 PAPER SELL AMC: -21.2% ($-2.12) after 14 min, best +13.9%, worst -18.2% - stop −18%
+22:31:43 scan 287 coins: none pass
+22:32:44 scan 285 coins: none pass
+22:33:44 scan 273 coins: none pass
+22:34:45 scan 275 coins: none pass
+22:35:45 scan 273 coins: none pass
+22:36:45 scan 275 coins: none pass
+22:37:46 scan 276 coins: none pass
+22:38:46 scan 274 coins: none pass
+22:39:47 scan 277 coins: none pass
+22:40:47 scan 284 coins: none pass
+22:41:48 scan 286 coins: none pass
+22:42:48 scan 285 coins: none pass
+22:43:49 scan 278 coins: none pass
+22:44:49 scan 278 coins: TOP 5 AMD $193K 5m+29% buy/sell 3.8x age 799.4h low
+22:45:04 PAPER BUY AMD at $193K MC (5m +29%, buyers 3.8x, liq $38K, 3702 holders, age 799.4h, low, from toptrending/5m)
+22:45:50 scan 264 coins: TOP 5 AMD $199K 5m+36% buy/sell 3.6x age 799.4h low
+22:46:50 scan 255 coins: none pass
+22:47:51 scan 256 coins: none pass
+22:48:51 scan 259 coins: none pass
+22:49:52 scan 264 coins: none pass
+22:50:52 scan 268 coins: none pass
+22:51:53 scan 268 coins: none pass
+22:52:53 scan 281 coins: none pass
+22:53:54 scan 282 coins: TOP 5 LCAI $77K 5m+20% buy/sell 1.3x age 0h low
+22:54:09 PAPER BUY LCAI at $77K MC (5m +20%, buyers 1.3x, liq $69K, 109 holders, age 0h, low, from recent)
+22:54:54 scan 279 coins: TOP 5 Maxfal $48K 5m+31% buy/sell 1.7x age 0h low | WEIRDCORE $212K 5m+19% buy/sell 1.8x age 142.9h medium
+22:55:09 PAPER BUY Maxfal at $48K MC (5m +31%, buyers 1.7x, liq $42K, 168 holders, age 0h, low, from recent)
+22:55:54 scan 284 coins: TOP 5 WEIRDCORE $209K 5m+18% buy/sell 1.8x age 142.9h medium
+22:56:55 scan 279 coins: TOP 5 WEIRDCORE $208K 5m+8% buy/sell 1.7x age 142.9h medium
+22:57:55 scan 281 coins: TOP 5 WEIRDCORE $206K 5m+7% buy/sell 1.6x age 142.9h medium
+22:58:56 scan 268 coins: TOP 5 RETARDIO $675K 5m+31% buy/sell 7.9x age 2312.9h medium
+22:59:56 scan 272 coins: TOP 5 RETARDIO $684K 5m+33% buy/sell 8.0x age 2312.9h medium
+23:00:57 scan 276 coins: TOP 5 RETARDIO $678K 5m+32% buy/sell 6.0x age 2312.9h medium
+23:01:57 scan 286 coins: TOP 5 RETARDIO $678K 5m+32% buy/sell 5.3x age 2312.9h medium
+23:02:58 scan 291 coins: TOP 5 RETARDIO $678K 5m+32% buy/sell 5.3x age 2312.9h medium
+23:03:58 scan 285 coins: none pass
+23:04:59 scan 281 coins: TOP 5 MOBMAG $43K 5m+28% buy/sell 1.4x age 0h low
+23:05:59 scan 281 coins: none pass
+23:07:00 scan 272 coins: none pass
+23:08:00 scan 272 coins: none pass
+23:09:01 scan 268 coins: none pass
+23:10:01 scan 270 coins: TOP 5 Next $32K 5m+32% buy/sell 1.3x age 0.4h low
+23:10:47 PAPER SELL Maxfal: 12.1% ($1.21) after 16 min, best +16.1%, worst 0% - no price for 10 min (counted at last price)
+23:10:47 PAPER BUY Next at $32K MC (5m +32%, buyers 1.3x, liq $10K, 331 holders, age 0.4h, low, from toptrending/5m)
+23:11:02 scan 262 coins: TOP 5 Next $34K 5m+57% buy/sell 1.4x age 0.5h low
+23:12:02 scan 256 coins: TOP 5 Next $38K 5m+77% buy/sell 1.5x age 0.5h low | FOLD $168K 5m+32% buy/sell 2.4x age 150.3h medium
+23:13:03 scan 256 coins: TOP 5 FOLD $155K 5m+20% buy/sell 1.6x age 150.3h medium
+23:14:03 scan 260 coins: TOP 5 FOLD $163K 5m+24% buy/sell 1.7x age 150.3h medium
+23:15:04 scan 264 coins: TOP 5 FOLD $164K 5m+24% buy/sell 1.6x age 150.4h medium
+SUMMARY {"closed":3,"wins":1,"usd":-1.36,"openUsd":4.88,"hit100":0,"stopped":1}
+OPEN [{"s":"AMC","mc":"$77K","pct":5,"usd":0.5,"best":9.3,"min":59},{"s":"NIO","mc":"$808K","pct":-2.5,"usd":-0.25,"best":3.6,"min":54},{"s":"AMD","mc":"$193K","pct":-16.5,"usd":-1.65,"best":3.3,"min":30},{"s":"LCAI","mc":"$77K","pct":9.4,"usd":0.94,"best":12.6,"min":21},{"s":"Next","mc":"$32K","pct":53.4,"usd":5.34,"best":66.8,"min":5}]
+CLOSED [{"s":"SAT","mc":"$149K","src":"toptrending/5m","organic":"medium","ageH":5.6,"pct":-4.5,"usd":-0.45,"best":15.1,"worst":-5.9,"min":4,"why":"break-even after +15%"},{"s":"AMC","mc":"$49K","src":"toptrending/5m","organic":"low","ageH":0.2,"pct":-21.2,"usd":-2.12,"best":13.9,"worst":-18.2,"min":14,"at10":-10.6,"why":"stop −18%"},{"s":"Maxfal","mc":"$48K","src":"recent","organic":"low","ageH":0,"pct":12.1,"usd":1.21,"best":16.1,"worst":0,"min":16,"why":"no price for 10 min (counted at last price)"}]
+BLOCKS [["not up 5% in 5 min",15697],["under $5K traded in 5 min",14484],["buyers not ahead",8824],["mint not off",5138],["top holders over 50%",4557],["MC over $20M",4111],["liquidity under $10K",3894],["freeze not off",3033],["MC under $30K",2883],["under 100 holders",1839],["already ours",1605],["flagged suspicious",46]]
+LISTS {"toptrending/5m":100,"toporganicscore/5m":89,"toptraded/5m":100,"toptrending/1h":100,"recent":30} SEEN 2198 PASSED SAT,FOLD,NIO,AMC,AMC,AMD,WEIRDCORE,LCAI,Maxfal,RETARDIO,Next,MOBMAG
