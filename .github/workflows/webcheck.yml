@@ -6,14 +6,14 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: |
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (cd .. && git fetch -q origin claude/wide-scan && git show FETCH_HEAD:bot/screener.mjs > /tmp/scr.mjs); T0=$(date +%s); timeout 9m node /tmp/scr.mjs scr.json > check.txt 2>&1 || echo CUT >> check.txt; echo SECS $(( $(date +%s) - T0 )) >> check.txt; node -e 'const j=require("./scr.json");console.log("TIERS",JSON.stringify(j.tiers));console.log("SAFE",j.coins.filter(c=>c.safe).length,"SAFE1M",j.coins.filter(c=>c.safe&&c.mcap>=1e6).length,"UNCHECKED_COPYCAT",j.coins.filter(c=>(c.safeFails||[]).some(f=>/not checked|Copycat check/i.test(f))).length);console.log("REJ",JSON.stringify(j.rejectReasons))' >> check.txt 2>&1
+          (node ../.github/scripts/poscheck.mjs; node ../.github/scripts/fomo2check.mjs) > check.txt 2>&1 || true
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && git add check.txt
