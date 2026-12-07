@@ -1874,6 +1874,9 @@ const MIN_LOSS_SELL = true, MIN_LOSS_SELL_USD = Number(process.env.MINLOSS_USD ?
   MINLOSS_VERSION = 'minloss-v1';
 const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority|suspicious|dev wallet selling/i;
 function exitReason(p, price, prev, info) {
+  // sellnow-v1 (owner Dec 7): a sale the owner asked for in words (bot/sellnow.json, committed by Claude) goes through every
+  // hold rule (minimum profit, minimum loss, weekly-low hold). Only trades opened before the request are sold.
+  if (p.ownerSell) return ['Owner asked to sell now', true];
   let r0 = exitReasonRaw(p, price, prev, info);
   // wkstop-v1 (owner Dec 5 9:19 AM CT "Yes to all"): trades bought from now on hold through ordinary stop-outs while the
   // price is above the coin's weekly low (or -30%, whichever is closer); breaking that level sells. Danger exits stay instant.
@@ -2458,6 +2461,9 @@ async function step() {
       const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confAdj = C.adj; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
       try { holdRecheck(S.pos, px.coin, info, C); } catch (e) {}
+      try { const L = JSON.parse(fs.readFileSync(new URL('./sellnow.json', import.meta.url), 'utf8'));
+        for (const o of Array.isArray(L) ? L : []) if (o.mint === cfg.contract && S.pos.at < Date.parse(o.before) && !S.pos.ownerSell && !(S.ownerSellDone || []).includes(o.id)) {
+          S.pos.ownerSell = o.id; (S.ownerSellDone ||= []).push(o.id); log('Owner asked to sell this trade now (' + o.id + '): selling at the market.'); decide('owner_sell', {id: o.id}); } } catch (e) {}
       if (!exitBusy() && STEPADD) await stepAdd(S.pos, px, info, T);
       if (!exitBusy() && S.pos) await maybeAdd(S.pos, px, info, C, T);
     }
