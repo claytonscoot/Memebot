@@ -1891,6 +1891,7 @@ function exitReason(p, price, prev, info) {
     const pkPx = p.mom ? (p.mom.peak || p.entry) : (p.peak || p.entry), pk = (pkPx / p.entry - 1) * 100;
     // only while still at a gain (over break-even +1.5%): a trade already under that is left to the normal rules, so this
     // rule can never turn into a loss-sale (e.g. an open trade whose old peak was +10% but is now under its buy price)
+    p.keepHalfLine = pk >= KEEPHALF_AT ? +(KEEPHALF_FRAC * pk).toFixed(1) : null;
     if (pk >= KEEPHALF_AT && price <= p.entry * (1 + KEEPHALF_FRAC * pk / 100) && price > p.entry * 1.015) {
       p.keepHalfSell = {at: now(), peakPct: +pk.toFixed(1), pct: +((price / p.entry - 1) * 100).toFixed(1)};
       decide('keephalf_sell', p.keepHalfSell);
@@ -2625,7 +2626,7 @@ function wkStopFor(entry) {
 // and record a verdict plus a recommended action on the trade. Nothing is bought, sold or moved because of it.
 const HOLD_MS = {scalp: 30 * 60e3, intraday: 6 * 3.6e6, day: 24 * 3.6e6, swing: 7 * 864e5};
 function holdRecheck(p, price, info, C) {
-  if (!p || p.mom) return;
+  if (!p) return; // recheck-v2 (owner Dec 7 7:39 AM CT "all of the tokens"): momentum trades get notes too (they count as intraday, 6 h)
   const per = HOLD_MS[p.thesis?.cls || 'intraday'] || HOLD_MS.intraday, n = Math.floor((now() - p.at) / per);
   if (n < 1 || (p.recheck && p.recheck.n >= n)) return;
   const g = (price / p.entry - 1) * 100, sup = S.levels?.support, up1h = uptrend1h(price) === true, buyers = info?.buy5m > info?.sell5m;
@@ -2636,6 +2637,7 @@ function holdRecheck(p, price, info, C) {
   if (!buyers) weak.push('more sellers than buyers');
   const verdict = weak.length >= 2 ? 'weakening' : 'still OK';
   const action = verdict === 'still OK' ? 'keep the current plan'
+    : p.keepHalfLine ? 'keep-half already locks +' + p.keepHalfLine + '%; keep it'
     : p.stopFloor >= p.entry * 1.015 ? 'stop already locks +' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '% profit; keep it'
     : g > 1.5 ? 'move the stop up to break-even (+1.5%) so this winner cannot turn into a loss'
     : 'no forced sale; let the normal stop decide';
