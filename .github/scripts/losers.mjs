@@ -1,0 +1,5 @@
+const S='https://memebot-live-bots.onrender.com/state/';
+const j=async u=>{try{const r=await fetch(S+u);return r.ok?await r.json():null;}catch(e){return null;}};
+const H=await j('audit-data/history.json'); const P=(H?.positions||[]).filter(p=>Number.isFinite(p.pnl)&&p.capIn>0);
+const ct=t=>new Date(t-6*3.6e6).toISOString().slice(5,16);
+for (const p of P) console.log(p.pnl>0?'W':'L',JSON.stringify({c:p.coin,o:ct(p.openedAt),hMin:Math.round(p.held/6e4),in:+p.capIn.toFixed(2),pnl:+p.pnl.toFixed(2),pct:+(p.pnl/p.capIn*100).toFixed(1),mfe:+(p.mfePct||0).toFixed(1),mae:+(p.maePct||0).toFixed(1),why:(p.why||'').slice(0,70),conf:p.ctx?.conf,h1:p.ctx?.ch1h!=null?+p.ctx.ch1h.toFixed(1):null,d1:p.ctx?.ch24h!=null?+p.ctx.ch24h.toFixed(1):null,liq:Math.round((p.ctx?.liq||0)/1e3),fh:p.ctx?.fromHigh24!=null?+(+p.ctx.fromHigh24).toFixed(1):null,mkt:p.ctx?.mktUp,dn:p.ctx?.down,mom:!!(p.thesis?.mom||p.mom||/Momentum/i.test(p.why||'')),adds:p.adds?.length||0,sig:typeof p.sig==='string'?p.sig.slice(0,30):p.sig?.kind||null,af:p.timing?Object.keys(p.timing).slice(0,4):null}));
