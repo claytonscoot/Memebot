@@ -2,7 +2,7 @@
 // PAPER ONLY: nothing here buys or sells, and no live rule reads it. It ranks the screener's coins on a FOMO score,
 // opens a pretend $10 trade when a top pick is still rising, and records exactly what would have happened, so a real
 // "risky bot" plan can be judged on evidence later (owner approval needed for any real money).
-export const FOMO_VERSION = 'fomo-paper-v2.4';
+export const FOMO_VERSION = 'fomo-paper-v2.5';
 export const FP = {
   minLiq: 20000, minHolders: 300, maxTop10: 50, // floor safety (lower than the live rules on purpose; still no mint/freeze/copycat/bot-trading)
   top: 5, entryScore: 60, entryCh5m: 3,          // paper entry: a top-5 pick scoring 60+ still up 3%+ in the last 5 min
@@ -21,13 +21,14 @@ export const FP2 = {
   minCh1h: 0, minScore: 50, // v2.2 (Dec 7 paper evidence): 1h-down coins and score <50 entries lost $11.9 of $15.1 in losses
   size: 10, cost: 3, reentryMin: 30, entryScore: 0, entryCh5m: 5,
   stop: 18, beAt: 15, be: 1.5, keepAt: Infinity, keepFrac: 0, halfAt: 100, trailFrom: 30, trail: 25,
+  scaleFirst: 3, scaleAdd: 7, // v2.5 (owner Dec 7 5:46 PM CT): buys $3 first, adds $7 only if up at 10 min. Replaced the flat $10 version.
   noRebuyAfterLoss: true, sellIfDownAt10: true, // v2.3: sell if below the buy price at the 10-minute mark
 };
 // v2.2 shadow B (Dec 7, owner "how can we tweak to make more profit"): same picks and prices, but once a trade has been up
 // 15% it keeps HALF of its best gain (break-even line moves up with the peak). Paper record only, side by side with A.
 export const FP2B = {...FP2, keepAt: 15, keepFrac: 0.5};
 // v2.4 version C (owner Dec 7 5:44 PM CT idea): same picks and exits as A, but buys $3 first and adds $7 only if up at 10 minutes.
-export const FP2C = {...FP2, scaleFirst: 3, scaleAdd: 7};
+export const FP2C = FP2; // version C became the main version (v2.5)
 export const FOMO2_LISTS = ['toptrending/5m', 'toporganicscore/5m', 'toptraded/5m', 'toptrending/1h', 'recent'];
 const nn = x => (x == null || x === '' || isNaN(+x)) ? null : +x;
 const r1 = x => nn(x) == null ? null : +nn(x).toFixed(1);
@@ -144,6 +145,7 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
       st.open[k.mint] = {mint: k.mint, symbol: k.symbol, at: t, entry: price, peak: price, low: price, score: k.score, mcap: k.mcap, ch5m: k.ch5m, ch1h: k.ch1h, liq: k.liq, ageHours: k.ageHours, holders: k.holders ?? null, organic: k.organic ?? null};
     if (R.scaleFirst) st.open[k.mint].tr = [{px: price, usd: R.scaleFirst, at: t}];
   }
+  { const s = st.closed.filter(x => x.tr); st.scaleSummary = {n: s.length, wins: s.filter(x => x.usd > 0).length, usd: +s.reduce((a, x) => a + x.usd, 0).toFixed(2), sizeUsd: +s.reduce((a, x) => a + (x.sizeUsd || 0), 0).toFixed(2)}; }
   const c = st.closed, w = c.filter(x => x.pct > 0);
   st.summary = {n: c.length, wins: w.length, usd: +c.reduce((a, x) => a + x.usd, 0).toFixed(2), avgPct: c.length ? +(c.reduce((a, x) => a + x.pct, 0) / c.length).toFixed(1) : null,
     hit100: c.filter(x => x.mfe >= 100).length, stopped: c.filter(x => /^stop/.test(x.why)).length, avgAt10: c.filter(x => x.at10 != null).length ? +(c.filter(x => x.at10 != null).reduce((a, x) => a + x.at10, 0) / c.filter(x => x.at10 != null).length).toFixed(1) : null};

@@ -1348,7 +1348,7 @@ setInterval(async () => {
     // fix Dec 7 5:50 PM CT: shadow B's own open trades were never priced once A had sold them, so they "vanished" and were booked as total losses
     const picks = FOMO_SCAN.picks || [], ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {}), ...Object.keys(FOMO.b?.open || {}), ...Object.keys(FOMO.c?.open || {})])].slice(0, 40), px = {};
     if (ids.length) { const r = await jupFetch(`/price/v3?ids=${ids.join(',')}`, 9, 'fomo paper'); if (r.ok) for (const [m, v] of Object.entries(await r.json())) if (v?.usdPrice) px[m] = v.usdPrice; }
-    const B = FOMO.b, Cc = FOMO.c; FOMO.b = FOMO.c = undefined; fomoStep(FOMO, picks, px, now(), FP2); fomoStep(B, picks, px, now(), FP2B); fomoStep(Cc, picks, px, now(), FP2C); FOMO.b = B; FOMO.c = Cc;
+    const B = FOMO.b, Cc = FOMO.c; FOMO.b = FOMO.c = undefined; fomoStep(FOMO, picks, px, now(), FP2); fomoStep(B, picks, px, now(), FP2B); FOMO.b = B; if (Cc) FOMO.c = Cc; /* v2.5: C is now the main version; its short record stays as history */
     fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, scanAt: FOMO_SCAN.at || null, scanned: FOMO_SCAN.scanned || 0, passed: FOMO_SCAN.passed || 0, blocks: FOMO_SCAN.blocks || {}, lists: FOMO_SCAN.lists || {}}));
   } catch (e) {}
   fomoBusy = false;
