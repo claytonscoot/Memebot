@@ -13,7 +13,7 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (node ../.github/scripts/poscheck.mjs; node -e "fetch('https://memebot-live-bots.onrender.com/state/audit-data/wallet.json').then(r=>r.json()).then(w=>console.log('WALLET',JSON.stringify(w).slice(0,400)))") > check.txt 2>&1 || true
+          (node ../.github/scripts/poscheck.mjs; node ../.github/scripts/khcheck.mjs) > check.txt 2>&1 || true
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && git add check.txt
