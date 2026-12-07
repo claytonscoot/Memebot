@@ -2602,6 +2602,7 @@ function holdRecheck(p, price, info, C) {
   if (!buyers) weak.push('more sellers than buyers');
   const verdict = weak.length >= 2 ? 'weakening' : 'still OK';
   const action = verdict === 'still OK' ? 'keep the current plan'
+    : p.stopFloor >= p.entry * 1.015 ? 'stop already locks +' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '% profit; keep it'
     : g > 1.5 ? 'move the stop up to break-even (+1.5%) so this winner cannot turn into a loss'
     : 'no forced sale; let the normal stop decide';
   p.recheck = {n, at: now(), verdict, why: weak.join(', ') || 'trend, buyers and support still fine', action, pct: +g.toFixed(1), conf: C.score, notesOnly: true};
@@ -2780,6 +2781,7 @@ while (now() < end) {
     else await step();
     S.lastError = null;
     // Readiness check (dry run, never signed): holding = can it SELL right now (every 10 min); not holding = can it BUY (every ~2 h).
+    if (live && S.ready && S.ready.kind !== (S.pos ? 'sell' : 'buy') && S.readyNext - now() > 60e3) S.readyNext = now() + 30e3; // just bought/sold: check the other side soon (was up to 2.5 h late)
     if (live && S.readyNext == null) S.readyNext = now() + (S.pos ? 30e3 : 60e3 + Math.random() * 9 * 60e3); // spread the first checks out
     if (live && !S.pendingTx && !S.exitPending && !exitBusy() && S.solPrice && now() >= S.readyNext) {
       const kind = S.pos ? 'sell' : 'buy'; S.readyNext = now() + (S.pos ? 10 * 60e3 : 120 * 60e3 + Math.random() * 30 * 60e3); // buy checks are spread out: Jupiter's swap builder rate-limits
