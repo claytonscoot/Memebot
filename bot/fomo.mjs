@@ -53,6 +53,9 @@ export function fomo2Check(t, ours = new Set(), now = Date.now()) {
 export function rankFomo2(tokens, ours = new Set(), now = Date.now()) {
   const seen = new Map(); for (const t of tokens || []) if (t?.id && !seen.has(t.id)) seen.set(t.id, t);
   const cs = [...seen.values()].map(t => fomo2Check(t, ours, now)), blocks = {};
+  // copycat (v2.1): another coin in the scan with the same ticker and more liquidity -> this one is blocked
+  const best = {}; for (const c of cs) { const k = String(c.symbol || '').toUpperCase(); if (!best[k] || (c.liq || 0) > (best[k].liq || 0)) best[k] = c; }
+  for (const c of cs) if (best[String(c.symbol || '').toUpperCase()] !== c) c.blocks.push('copycat (same ticker, bigger coin)');
   for (const c of cs) for (const b of c.blocks) blocks[b] = (blocks[b] || 0) + 1;
   const picks = cs.filter(c => !c.blocks.length).sort((a, b) => b.score - a.score).slice(0, FP2.top);
   return {picks, scanned: cs.length, passed: cs.filter(c => !c.blocks.length).length, blocks};
@@ -97,7 +100,7 @@ export function rankFomo(coins) {
 export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
   st.open ||= {}; st.closed ||= []; st.last ||= {};
   for (const [m, p] of Object.entries(st.open)) {
-    const price = px[m]; if (!(price > 0)) { if (t - (p.seenAt || p.at) > 10 * 60e3) close(p, p.lastPx || p.entry, 'no price for 10 min (counted at the last price)'); continue; }
+    const price = px[m]; if (!(price > 0)) { if (t - (p.seenAt || p.at) > 10 * 60e3) close(p, R === FP ? (p.lastPx || p.entry) : 0, R === FP ? 'no price for 10 min (counted at the last price)' : 'price vanished for 10 min (counted as a total loss)'); continue; }
     p.lastPx = price; p.seenAt = t; p.peak = Math.max(p.peak, price); p.low = Math.min(p.low, price);
     const g = (price / p.entry - 1) * 100, pk = (p.peak / p.entry - 1) * 100, fromPeak = (1 - price / p.peak) * 100, min = (t - p.at) / 60e3;
     if (p.at10 == null && min >= 10) p.at10 = +g.toFixed(1);

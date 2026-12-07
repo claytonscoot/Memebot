@@ -19,3 +19,7 @@ const many = Array.from({length: 8}, (_, i) => ({...A, mint: 'Z' + i, symbol: 'Z
 const px = Object.fromEntries(many.map(p => [p.mint, 1])); st = {}; fomoStep(st, many, px, 0, FP2);
 ok(Object.keys(st.open).length === FP2.maxOpen, 'max 5 open');
 console.log(n + ' fomo v2 tests passed');
+{ const r2 = rankFomo2([tok('A1', {symbol: 'DUP', liquidity: 50000}), tok('A2', {symbol: 'dup', liquidity: 20000})]);
+  if (!(r2.picks.length === 1 && r2.picks[0].mint === 'A1')) { console.log('FAIL copycat'); process.exit(1); } console.log('ok copycat blocked');
+  const st2 = {}; fomoStep(st2, [r2.picks[0]], {A1: 1}, 0, FP2); fomoStep(st2, [], {}, 11 * 60e3, FP2);
+  if (!(st2.closed[0]?.pct === -103)) { console.log('FAIL vanished', st2.closed[0]?.pct); process.exit(1); } console.log('ok vanished price = total loss'); }
