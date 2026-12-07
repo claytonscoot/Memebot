@@ -2135,7 +2135,7 @@ function positionRecord(p, finalOut, why, sig) {
     entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, timing: S.lastSwapTiming || null, rules: p.rulesVersion || null, adopted: !!p.adopted,
     thesis: p.thesis || null, shadow: p.shadow || null,
     keepShadow: p.keepSh ? {...Object.fromEntries([50, 60, 75, 'trail10', 'keep50at10'].map(k => [k, p.keepSh[k] ? p.keepSh[k].usd : (pnl != null ? +pnl.toFixed(2) : null)])),
-      half15: p.keepSh.half15 && pnl != null ? +(0.5 * p.keepSh.half15.usd + 0.5 * pnl).toFixed(2) : (pnl != null ? +pnl.toFixed(2) : null)} : null, keepShadowHit: p.keepSh || null};
+      half15: p.keepSh.half15 && pnl != null ? +(0.5 * p.keepSh.half15.usd + 0.5 * pnl).toFixed(2) : (pnl != null ? +pnl.toFixed(2) : null)} : null, keepShadowHit: p.keepSh || null, fees: p.feesAll || null};
   // Confidence v2 shadow (display only): where v2 first said REDUCE? or SELL?, vs where the bot really sold.
   { const s1 = (p.shadow || []).find(x => x.status === 'SELL?' || x.status === 'REDUCE?'), exitPx = p.qty > 0 ? null : null;
     if (s1) r.v2First = {at: s1.at, status: s1.status, price: s1.price, vsExitPct: S.price ? Math.round((s1.price / S.price - 1) * 1000) / 10 : null, minutesEarlier: Math.round((now() - s1.at) / 60e3)}; }
@@ -2273,12 +2273,17 @@ async function ltpTick(p, px) {
   if (r.needsWithdraw) { log('Limit take-profit ended without filling (' + r.state + '): getting the coins back.'); await ltpRelease(p, px, 1); }
 }
 // Book a sale from its transaction: partial or full (review B: the real amount sold, not the planned fraction).
-function bookSale(p, out, soldQty, why, sig, px, full) {
+function bookSale(p, out, soldQty, why, sig, px, full, feeUsd) {
   initPosTrack(p);
   const frac = full || !(soldQty > 0) ? 1 : Math.min(1, soldQty / p.qty);
+  // fees-v1 (owner Dec 7 "show the fees on the trades", display only): what this sale lost to the swap (under the
+  // trigger price) and the network fee. Rent is never part of a sale here (the coin account stays open).
+  const sq = frac >= 0.999 ? p.qty : soldQty, sellFee = feeUsd > 0 ? feeUsd : 0, sellUnder = sq > 0 && px.coin ? sq * px.coin - out - sellFee : null;
+  p.feeSell = {under: (p.feeSell?.under || 0) + (sellUnder || 0), fee: (p.feeSell?.fee || 0) + sellFee};
+  const buyFees = () => ({buyOver: p.seen && p.qtyBuy ? p.capIn0 - p.qtyBuy * p.seen - (p.buyFeeUsd || 0) : null, buyFee: p.buyFeeUsd ?? null, rent: p.rentUsd ?? null});
   if (frac < 0.999) {
     const part = p.cost * frac, pnl = p.costUnknown ? null : out - part;
-    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, mom: !!p.mom, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null});
+    S.closed.unshift({cost: part, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, partial: true, mom: !!p.mom, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null, fees: {sellUnder, sellFee}});
     if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; }
     const isAdd = /^Add trail/.test(why);
     p.cost -= part; p.qty -= soldQty; if (!isAdd) p.half = true; p.outSoFar += out; p.parts.push({at: now(), out, cost: part, qty: soldQty, why, sig});
@@ -2290,7 +2295,8 @@ function bookSale(p, out, soldQty, why, sig, px, full) {
   }
   const pnl = p.costUnknown ? null : out - p.cost;
   S.closed.unshift({cost: p.cost, out, pnl, why, at: now(), held: now() - p.at, entry: p.entry, exit: px.coin, high: p.peak, sig, mom: !!p.mom, costUnknown: !!p.costUnknown, timing: S.lastSwapTiming || null,
-    fill: p.qty > 0 ? out / p.qty : null, slipVsTriggerPct: p.qty > 0 && px.coin ? ((out / p.qty) / px.coin - 1) * 100 : null});
+    fill: p.qty > 0 ? out / p.qty : null, slipVsTriggerPct: p.qty > 0 && px.coin ? ((out / p.qty) / px.coin - 1) * 100 : null, fees: {...buyFees(), sellUnder, sellFee}});
+  p.feesAll = {...buyFees(), sellUnder: p.feeSell.under, sellFee: p.feeSell.fee};
   if (pnl != null) { S.day.pnl += pnl; S.totalPnl += pnl; if (pnl < 0) S.lastLossAt = now(); }
   if (/Stop|Crash|Freeze/.test(why)) { S.needRecover = true; S.lastStopPrice = px.coin; }
   { const whole = p.costUnknown ? null : (p.outSoFar || 0) + out - (p.capIn ?? p.cost); // whole position incl. earlier partial sales
@@ -2418,7 +2424,7 @@ async function step() {
               live.setSwapLabel?.('sell', ex[0], px.coin);
               const r = await T.sell({...p, qty: free}, px.coin, info, true, px.sol, 1);
               S.pendingTx = null; decide('sell', {why: ex[0] + ' (wallet part, limit order stuck)', frac: free / p.qty, out: r.out, sig: r.sig});
-              bookSale(p, r.out, r.soldQty ?? free, ex[0] + ' (coins outside the limit order)', r.sig, px, false);
+              bookSale(p, r.out, r.soldQty ?? free, ex[0] + ' (coins outside the limit order)', r.sig, px, false, r.feeLamports != null && px.sol ? r.feeLamports / 1e9 * px.sol : 0);
             }
             save(); return;
           }
@@ -2430,7 +2436,7 @@ async function step() {
         S.pendingTx = null; // booked from its own transaction just below
         decide('sell', {why: ex[0], frac, out: r.out, sig: r.sig});
         const xr = execRecord('sell', px.coin, r.out, r.soldQty ?? p.qty * frac, r);
-        if (bookSale(p, r.out, r.soldQty ?? p.qty * frac, ex[0], r.sig, px, frac >= 1) === false) return;
+        if (bookSale(p, r.out, r.soldQty ?? p.qty * frac, ex[0], r.sig, px, frac >= 1, r.feeLamports != null && px.sol ? r.feeLamports / 1e9 * px.sol : 0) === false) return;
       } catch (e) {
         if (/0x1788|insufficient/i.test(e.message)) S.sellShrink = (S.sellShrink || 0) + 1;
         if (e.missing) { p.unresolved = {since: now(), why: e.message.slice(0, 120), checkAt: now()}; S.alert = cfg.coinName + ': ' + e.message; log('ALERT: ' + S.alert); decide('coins_missing', {why: e.message}); return; }
@@ -2554,7 +2560,7 @@ async function step() {
     S.pendingTx = null;
     const h24 = high24();
     if (r.rentSol) { S.rentLog = [...(S.rentLog || []), {at: now(), sig: r.sig, sol: r.rentSol, usd: r.rentUsd}].slice(-20); }
-    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin,
+    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin, qtyBuy: r.qty, capIn0: r.cost, buyFeeUsd: r.feeLamports != null && px.sol ? r.feeLamports / 1e9 * px.sol : null, rentUsd: r.rentUsd || 0,
       capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, wkStop: WKSTOP ? wkStopFor(r.entry) : null, swStop: (() => { const sw = hourSwing(); return sw ? {v: SWSTOP_VERSION, swing: Math.round(sw.pct * 100) / 100, src: sw.src, pct: swingStopFor(sw.pct, swCeilFor(cfg.contract)), ceil: swCeilFor(cfg.contract)} : null; })(),
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
