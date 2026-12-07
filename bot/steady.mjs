@@ -2092,6 +2092,15 @@ function trackPos(p, price) {
   initPosTrack(p);
   const prof = p.qty * price + p.outSoFar - p.capIn;
   if (p.maxProfit == null || prof > p.maxProfit) { p.maxProfit = prof; p.maxProfitAt = now(); }
+  // keepsh-v1 PAPER SHADOW (owner Dec 7 6:15 AM CT "Paper trade it can we get more though?"): once the trade has been up
+  // 10% (momentum) or 15% (others), what if it sold when price fell back to keep 50% / 60% / 75% of its best gain?
+  // Records the first time each line is crossed. Never sells; the real exit rules are unchanged.
+  if (p.entry > 0 && price > 0) {
+    p.ksPeak = Math.max(p.ksPeak || p.entry, price);
+    const pk = (p.ksPeak / p.entry - 1) * 100, g = (price / p.entry - 1) * 100, sh = p.keepSh ||= {};
+    if (pk >= (p.mom || p.thesis?.mom ? 10 : 15)) for (const k of [50, 60, 75]) if (!sh[k] && g <= pk * k / 100)
+      sh[k] = {at: now(), peakPct: +pk.toFixed(1), pct: +g.toFixed(1), usd: +(prof - 0.0135 * p.qty * price).toFixed(2)};
+  }
   if (p.minProfit == null || prof < p.minProfit) p.minProfit = prof;
 }
 function positionRecord(p, finalOut, why, sig) {
@@ -2102,7 +2111,8 @@ function positionRecord(p, finalOut, why, sig) {
     maxProfit: p.maxProfit ?? null, minProfit: p.minProfit ?? null, mfePct: p.maxProfit != null ? p.maxProfit / p.capIn * 100 : null, maePct: p.minProfit != null ? p.minProfit / p.capIn * 100 : null,
     captured: pnl != null && p.maxProfit > 0 ? pnl / p.maxProfit : null, givenBack: pnl != null && p.maxProfit != null ? Math.max(0, p.maxProfit - pnl) : null,
     entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, timing: S.lastSwapTiming || null, rules: p.rulesVersion || null, adopted: !!p.adopted,
-    thesis: p.thesis || null, shadow: p.shadow || null};
+    thesis: p.thesis || null, shadow: p.shadow || null,
+    keepShadow: p.keepSh ? Object.fromEntries([50, 60, 75].map(k => [k, p.keepSh[k] ? p.keepSh[k].usd : (pnl != null ? +pnl.toFixed(2) : null)])) : null, keepShadowHit: p.keepSh || null};
   // Confidence v2 shadow (display only): where v2 first said REDUCE? or SELL?, vs where the bot really sold.
   { const s1 = (p.shadow || []).find(x => x.status === 'SELL?' || x.status === 'REDUCE?'), exitPx = p.qty > 0 ? null : null;
     if (s1) r.v2First = {at: s1.at, status: s1.status, price: s1.price, vsExitPct: S.price ? Math.round((s1.price / S.price - 1) * 1000) / 10 : null, minutesEarlier: Math.round((now() - s1.at) / 60e3)}; }
