@@ -26,6 +26,8 @@ export const FP2 = {
 // v2.2 shadow B (Dec 7, owner "how can we tweak to make more profit"): same picks and prices, but once a trade has been up
 // 15% it keeps HALF of its best gain (break-even line moves up with the peak). Paper record only, side by side with A.
 export const FP2B = {...FP2, keepAt: 15, keepFrac: 0.5};
+// v2.4 version C (owner Dec 7 5:44 PM CT idea): same picks and exits as A, but buys $3 first and adds $7 only if up at 10 minutes.
+export const FP2C = {...FP2, scaleFirst: 3, scaleAdd: 7};
 export const FOMO2_LISTS = ['toptrending/5m', 'toporganicscore/5m', 'toptraded/5m', 'toptrending/1h', 'recent'];
 const nn = x => (x == null || x === '' || isNaN(+x)) ? null : +x;
 const r1 = x => nn(x) == null ? null : +nn(x).toFixed(1);
@@ -113,9 +115,11 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
     p.lastPx = price; p.seenAt = t; p.peak = Math.max(p.peak, price); p.low = Math.min(p.low, price);
     const g = (price / p.entry - 1) * 100, pk = (p.peak / p.entry - 1) * 100, fromPeak = (1 - price / p.peak) * 100, min = (t - p.at) / 60e3;
     if (p.at10 == null && min >= 10) { p.at10 = +g.toFixed(1);
+      // version C (owner Dec 7 5:44 PM CT): start small, add the rest only if the coin is up at the 10-minute check
+      if (R.scaleAdd && g > 0 && p.tr) p.tr.push({px: price, usd: R.scaleAdd, at: t});
       // v2.3 (owner Dec 7 10:01 AM CT "Yes"): FOMO is a quick scalp. Not up at the 10-minute mark = sell.
       if (R.sellIfDownAt10 && g < 0) { close(p, price, 'not up at 10 min (quick-scalp exit)'); continue; } }
-    if (R.halfAt && !p.half && g >= R.halfAt) { p.half = true; p.halfPct = +g.toFixed(1); }
+    if (R.halfAt && !p.half && g >= R.halfAt) { p.half = true; p.halfPct = +g.toFixed(1); p.halfPx = price; }
     let floor = p.entry * (1 - R.stop / 100), lbl = `stop −${R.stop}%`;
     const up = (x, l) => { if (x > floor) { floor = x; lbl = l; } };
     if (pk >= R.beAt) up(p.entry * (1 + R.be / 100), `break-even (+${R.be}%) after +${R.beAt}%`);
@@ -124,8 +128,9 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
     if (price <= floor) close(p, price, lbl);
   }
   function close(p, price, why) {
-    const g = (price / p.entry - 1) * 100, pct = (p.half ? (p.halfPct + g) / 2 : g) - R.cost;
-    st.closed.unshift({...p, exit: price, exitAt: t, why, pct: +pct.toFixed(1), usd: +(R.size * pct / 100).toFixed(2), mfe: +((p.peak / p.entry - 1) * 100).toFixed(1), mae: +((p.low / p.entry - 1) * 100).toFixed(1), heldMin: Math.round((t - p.at) / 60e3)});
+    const g = (price / p.entry - 1) * 100; let pct = (p.half ? (p.halfPct + g) / 2 : g) - R.cost, usd = R.size * pct / 100;
+    if (p.tr) { const sz = p.tr.reduce((a, x) => a + x.usd, 0); usd = p.tr.reduce((a, x) => a + x.usd * ((p.half && p.halfPx ? ((p.halfPx / x.px - 1) + (price / x.px - 1)) / 2 : price / x.px - 1) * 100 - R.cost) / 100, 0); pct = usd / sz * 100; }
+    st.closed.unshift({...p, exit: price, exitAt: t, why, pct: +pct.toFixed(1), usd: +usd.toFixed(2), sizeUsd: p.tr ? p.tr.reduce((a, x) => a + x.usd, 0) : R.size, mfe: +((p.peak / p.entry - 1) * 100).toFixed(1), mae: +((p.low / p.entry - 1) * 100).toFixed(1), heldMin: Math.round((t - p.at) / 60e3)});
     st.closed = st.closed.slice(0, 200); st.last[p.mint] = t; delete st.open[p.mint];
     if (R.noRebuyAfterLoss && st.closed[0].usd < 0) (st.lost ||= {})[p.mint] = t;
   }
@@ -137,6 +142,7 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
     if (R.halfAt && k.px > 0 && price < k.px * 0.97) continue; // v2: already fading since the list was read
     if (price > 0 && k.score >= R.entryScore && (k.ch5m ?? 0) >= R.entryCh5m)
       st.open[k.mint] = {mint: k.mint, symbol: k.symbol, at: t, entry: price, peak: price, low: price, score: k.score, mcap: k.mcap, ch5m: k.ch5m, ch1h: k.ch1h, liq: k.liq, ageHours: k.ageHours, holders: k.holders ?? null, organic: k.organic ?? null};
+    if (R.scaleFirst) st.open[k.mint].tr = [{px: price, usd: R.scaleFirst, at: t}];
   }
   const c = st.closed, w = c.filter(x => x.pct > 0);
   st.summary = {n: c.length, wins: w.length, usd: +c.reduce((a, x) => a + x.usd, 0).toFixed(2), avgPct: c.length ? +(c.reduce((a, x) => a + x.pct, 0) / c.length).toFixed(1) : null,
