@@ -2463,6 +2463,7 @@ async function step() {
       try { holdRecheck(S.pos, px.coin, info, C); } catch (e) {}
       try { const L = JSON.parse(fs.readFileSync(new URL('./sellnow.json', import.meta.url), 'utf8'));
         for (const o of Array.isArray(L) ? L : []) if (o.mint === cfg.contract && S.pos.at < Date.parse(o.before) && !S.pos.ownerSell && !(S.ownerSellDone || []).includes(o.id)) {
+          if (o.minPct != null && !(px.coin >= S.pos.entry * (1 + o.minPct / 100))) { if (now() - (S.ownerSellSaid || 0) > 10 * 60e3) { S.ownerSellSaid = now(); log('Owner sale (' + o.id + ') waits: price is under its floor (+' + o.minPct + '% over the buy).'); } continue; }
           S.pos.ownerSell = o.id; (S.ownerSellDone ||= []).push(o.id); log('Owner asked to sell this trade now (' + o.id + '): selling at the market.'); decide('owner_sell', {id: o.id}); } } catch (e) {}
       if (!exitBusy() && STEPADD) await stepAdd(S.pos, px, info, T);
       if (!exitBusy() && S.pos) await maybeAdd(S.pos, px, info, C, T);
