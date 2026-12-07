@@ -1333,12 +1333,13 @@ setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
 // already watch or hold), its own looser paper rules (fomo.mjs FP2), prices every 20 s. State: audit-data/fomo2.json
 // (the v1 record stays in fomo.json). Nothing here reaches a bot or the wallet.
 let FOMO = null, FOMO_SCAN = {picks: [], at: 0}, fomoTick = 0;
+let fomoBusy = false;
 setInterval(async () => {
-  if (!started) return;
+  if (!started || fomoBusy) return; fomoBusy = true;
   const f = `${branchDir('audit-data')}/fomo2.json`;
   try {
     if (!FOMO) { try { FOMO = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { FOMO = {}; } }
-    if (fomoTick++ % 3 === 0) {
+    if (fomoTick++ % 12 === 0) { // lists every 60 s; prices every 5 s (v2.2: 20 s checks let stops slip, e.g. −33% on a −18% stop)
       const rows = [], lists = {};
       for (const l of FOMO2_LISTS) { try { const r = await jupFetch(`/tokens/v2/${l}${l === 'recent' ? '' : '?limit=100'}`, 9, 'fomo lists'); const j = r.ok ? await r.json() : null; lists[l] = Array.isArray(j) ? j.length : 'fail ' + r.status; if (Array.isArray(j)) rows.push(...j); } catch (e) { lists[l] = 'fail'; } }
       if (rows.length) { const ours = new Set([...OWNERS.keys(), ...NEVER_MINTS]); FOMO_SCAN = {...rankFomo2(rows, ours), lists, at: now()}; }
@@ -1348,7 +1349,8 @@ setInterval(async () => {
     fomoStep(FOMO, picks, px, now(), FP2);
     fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, scanAt: FOMO_SCAN.at || null, scanned: FOMO_SCAN.scanned || 0, passed: FOMO_SCAN.passed || 0, blocks: FOMO_SCAN.blocks || {}, lists: FOMO_SCAN.lists || {}}));
   } catch (e) {}
-}, 20e3);
+  fomoBusy = false;
+}, 5e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && !exitBusy() && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 3 * 60e3); setInterval(() => started && runAudit(), 2 * 60e3);

@@ -2,7 +2,7 @@
 // PAPER ONLY: nothing here buys or sells, and no live rule reads it. It ranks the screener's coins on a FOMO score,
 // opens a pretend $10 trade when a top pick is still rising, and records exactly what would have happened, so a real
 // "risky bot" plan can be judged on evidence later (owner approval needed for any real money).
-export const FOMO_VERSION = 'fomo-paper-v2';
+export const FOMO_VERSION = 'fomo-paper-v2.2';
 export const FP = {
   minLiq: 20000, minHolders: 300, maxTop10: 50, // floor safety (lower than the live rules on purpose; still no mint/freeze/copycat/bot-trading)
   top: 5, entryScore: 60, entryCh5m: 3,          // paper entry: a top-5 pick scoring 60+ still up 3%+ in the last 5 min
@@ -18,6 +18,7 @@ export const FP = {
 export const FP2 = {
   minLiq: 10000, minMc: 30000, maxMc: 20e6, minHolders: 100, maxTop10: 50,
   ch5m: 5, minVol5m: 5000, buyRatio: 1.2, top: 5, maxOpen: 5,
+  minCh1h: 0, minScore: 50, // v2.2 (Dec 7 paper evidence): 1h-down coins and score <50 entries lost $11.9 of $15.1 in losses
   size: 10, cost: 3, reentryMin: 30, entryScore: 0, entryCh5m: 5,
   stop: 18, beAt: 15, be: 1.5, keepAt: Infinity, keepFrac: 0, halfAt: 100, trailFrom: 30, trail: 25,
 };
@@ -44,8 +45,10 @@ export function fomo2Check(t, ours = new Set(), now = Date.now()) {
   if (!((c.ch5m ?? 0) >= FP2.ch5m)) b.push('not up 5% in 5 min');
   if (!(c.vol5m >= FP2.minVol5m)) b.push('under $5K traded in 5 min');
   if (!(c.buyVol >= FP2.buyRatio * Math.max(1, c.sellVol))) b.push('buyers not ahead');
+  if (!((c.ch1h ?? -1) >= FP2.minCh1h)) b.push('down on the hour');
   c.blocks = b;
   c.score = Math.round(40 * clamp01((c.ch5m || 0) / 30) + 30 * clamp01((c.buyVol / Math.max(1, c.sellVol) - 1) / 2) + 30 * clamp01(c.vol5m / Math.max(1, c.liq || 1)));
+  if (c.score < FP2.minScore) b.push('FOMO score under 50');
   c.liveBlocks = liveBlocks({mcap: c.mcap, ageHours: c.ageHours, liq: c.liq, safeFails: []});
   return c;
 }
