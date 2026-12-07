@@ -1345,7 +1345,8 @@ setInterval(async () => {
       for (const l of FOMO2_LISTS) { try { const r = await jupFetch(`/tokens/v2/${l}${l === 'recent' ? '' : '?limit=100'}`, 9, 'fomo lists'); const j = r.ok ? await r.json() : null; lists[l] = Array.isArray(j) ? j.length : 'fail ' + r.status; if (Array.isArray(j)) rows.push(...j); } catch (e) { lists[l] = 'fail'; } }
       if (rows.length) { const ours = new Set([...OWNERS.keys(), ...NEVER_MINTS]); FOMO_SCAN = {...rankFomo2(rows, ours), lists, at: now()}; }
     }
-    const picks = FOMO_SCAN.picks || [], ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {})])].slice(0, 40), px = {};
+    // fix Dec 7 5:50 PM CT: shadow B's own open trades were never priced once A had sold them, so they "vanished" and were booked as total losses
+    const picks = FOMO_SCAN.picks || [], ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {}), ...Object.keys(FOMO.b?.open || {})])].slice(0, 40), px = {};
     if (ids.length) { const r = await jupFetch(`/price/v3?ids=${ids.join(',')}`, 9, 'fomo paper'); if (r.ok) for (const [m, v] of Object.entries(await r.json())) if (v?.usdPrice) px[m] = v.usdPrice; }
     const B = FOMO.b; FOMO.b = undefined; fomoStep(FOMO, picks, px, now(), FP2); fomoStep(B, picks, px, now(), FP2B); FOMO.b = B;
     fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, scanAt: FOMO_SCAN.at || null, scanned: FOMO_SCAN.scanned || 0, passed: FOMO_SCAN.passed || 0, blocks: FOMO_SCAN.blocks || {}, lists: FOMO_SCAN.lists || {}}));
