@@ -2104,6 +2104,7 @@ function trackPos(p, price) {
     const hit = () => ({at: now(), peakPct: +pk.toFixed(1), pct: +g.toFixed(1), usd: +(prof - 0.0135 * p.qty * price).toFixed(2)});
     if (pk >= 15 && !sh.trail10 && price <= p.ksPeak * 0.9) sh.trail10 = hit();
     if (!sh.half15 && g >= 15) sh.half15 = hit();
+    if (pk >= 10 && !sh.keep50at10 && g <= pk * 0.5) sh.keep50at10 = hit(); // owner Dec 7 "Is 15% too much": same keep-half, starting at +10% for every trade
   }
   if (p.minProfit == null || prof < p.minProfit) p.minProfit = prof;
 }
@@ -2116,7 +2117,7 @@ function positionRecord(p, finalOut, why, sig) {
     captured: pnl != null && p.maxProfit > 0 ? pnl / p.maxProfit : null, givenBack: pnl != null && p.maxProfit != null ? Math.max(0, p.maxProfit - pnl) : null,
     entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, timing: S.lastSwapTiming || null, rules: p.rulesVersion || null, adopted: !!p.adopted,
     thesis: p.thesis || null, shadow: p.shadow || null,
-    keepShadow: p.keepSh ? {...Object.fromEntries([50, 60, 75, 'trail10'].map(k => [k, p.keepSh[k] ? p.keepSh[k].usd : (pnl != null ? +pnl.toFixed(2) : null)])),
+    keepShadow: p.keepSh ? {...Object.fromEntries([50, 60, 75, 'trail10', 'keep50at10'].map(k => [k, p.keepSh[k] ? p.keepSh[k].usd : (pnl != null ? +pnl.toFixed(2) : null)])),
       half15: p.keepSh.half15 && pnl != null ? +(0.5 * p.keepSh.half15.usd + 0.5 * pnl).toFixed(2) : (pnl != null ? +pnl.toFixed(2) : null)} : null, keepShadowHit: p.keepSh || null};
   // Confidence v2 shadow (display only): where v2 first said REDUCE? or SELL?, vs where the bot really sold.
   { const s1 = (p.shadow || []).find(x => x.status === 'SELL?' || x.status === 'REDUCE?'), exitPx = p.qty > 0 ? null : null;
