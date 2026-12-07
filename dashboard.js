@@ -469,6 +469,7 @@ function showProgress() {
   if (deposited != null && lastWallet != null) walletNet = lastWallet - deposited;
   const net = walletNet ?? lastLivePnl; if (net == null) return;
   if (deposited && lastWallet != null) { const d = lastWallet - deposited; $('allTime').innerHTML = `<span class="${d >= 0 ? 'up' : 'dn'}">${sgn(d)} (${d >= 0 ? '+' : ''}${(d / deposited * 100).toFixed(1)}%)</span> <span class="sub">since you deposited ${usd(deposited)}</span>`;
+    if ($('qAll')) $('qAll').innerHTML = `All time: <b class="${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? 'up' : 'down'} ${usd(Math.abs(d))} (${d >= 0 ? '+' : '−'}${Math.abs(d / deposited * 100).toFixed(1)}%)</b> <span class="sub">wallet ${usd(lastWallet)} (cash + open trades) vs ${usd(deposited)} deposited in total</span>`; // owner Dec 7: all-time result at the top
     // Owner (Dec 3): the wallet sits mostly in SOL, so SOL's own price moves the total. Split the change into
     // "SOL price" (what the same SOL amount gained or lost) and "trading" (everything the bots did, in SOL terms).
     const P = SNAP?.solPrice || solNowPx;
