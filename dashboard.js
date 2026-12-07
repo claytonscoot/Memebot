@@ -545,7 +545,7 @@ async function loadHealth() {
 async function loadFomo() {
   const F = await fromServer('audit-data/fomo.json'), box = $('fomoBox'); if (!box) return;
   if (!F || !F.picks) { box.innerHTML = '<div class="empty">Loading (the server updates this every 20 seconds).</div>'; return; }
-  const S = F.summary || {}, pc = v => v == null ? '-' : (v >= 0 ? '+' : '') + v + '%', k = v => v == null ? '-' : kmc(v);
+  const S = F.summary || {}, pc = v => v == null ? '-' : (v >= 0 ? '+' : '') + v + '%', k = v => v == null || !isFinite(v) ? '-' : v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : '$' + Math.round(v / 1e3) + 'K';
   if ($('fomoNote')) $('fomoNote').textContent = `Paper: ${S.n || 0} closed, ${S.wins || 0} wins, ${S.usd >= 0 ? '+' : ''}$${(S.usd || 0).toFixed(2)} on pretend $10 trades. No real money.`;
   const open = Object.values(F.open || {});
   box.innerHTML = '<p class="note" style="margin:0 0 6px">Paper only: nothing here buys or sells. Exits copy our momentum rules (stop -18%, break-even after +10%, keep 40% after +15%, 20% trail after +20%), minus 3% costs.</p>'
