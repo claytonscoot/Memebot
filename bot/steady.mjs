@@ -2424,6 +2424,7 @@ async function step() {
     if (S.pos && !S.exitPending) { // Dec 3 review fix: never add to a trade while its sell is failing
       const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confAdj = C.adj; S.confNoRug = C.scoreNoRug; S.confWhy = C.why; S.lowConfSince = 0;
       await refreshMarket();
+      try { holdRecheck(S.pos, px.coin, info, C); } catch (e) {}
       if (!exitBusy() && STEPADD) await stepAdd(S.pos, px, info, T);
       if (!exitBusy() && S.pos) await maybeAdd(S.pos, px, info, C, T);
     }
@@ -2584,6 +2585,28 @@ function wkStopFor(entry) {
   const lows = [...d, ...h].filter(v => v > 0); if (!lows.length || !(entry > 0)) return null;
   const wl = Math.min(...lows) * 0.98, cap = entry * 0.70;
   return {v: 'wkstop-v1', weekLow: Math.min(...lows), level: Math.max(wl, cap), byLow: wl >= cap};
+}
+// recheck-v1 (owner Dec 6 10:04 PM CT "leave notes and recommended action but don't change yet"): NOTES ONLY. When a trade's
+// planned hold time passes (scalp 30 min, intraday 6 h, day 24 h, swing 7 days; then again every hold period), re-score it
+// and record a verdict plus a recommended action on the trade. Nothing is bought, sold or moved because of it.
+const HOLD_MS = {scalp: 30 * 60e3, intraday: 6 * 3.6e6, day: 24 * 3.6e6, swing: 7 * 864e5};
+function holdRecheck(p, price, info, C) {
+  if (!p || p.mom) return;
+  const per = HOLD_MS[p.thesis?.cls || 'intraday'] || HOLD_MS.intraday, n = Math.floor((now() - p.at) / per);
+  if (n < 1 || (p.recheck && p.recheck.n >= n)) return;
+  const g = (price / p.entry - 1) * 100, sup = S.levels?.support, up1h = uptrend1h(price) === true, buyers = info?.buy5m > info?.sell5m;
+  const conf0 = p.thesis?.entryConf ?? p.ctx?.conf ?? null, weak = [];
+  if (C.score < 50) weak.push('confidence ' + C.score + (conf0 != null ? ' (was ' + conf0 + ' at the buy)' : ''));
+  if (!up1h) weak.push('1h trend not up');
+  if (sup && price < sup) weak.push('under support');
+  if (!buyers) weak.push('more sellers than buyers');
+  const verdict = weak.length >= 2 ? 'weakening' : 'still OK';
+  const action = verdict === 'still OK' ? 'keep the current plan'
+    : g > 1.5 ? 'move the stop up to break-even (+1.5%) so this winner cannot turn into a loss'
+    : 'no forced sale; let the normal stop decide';
+  p.recheck = {n, at: now(), verdict, why: weak.join(', ') || 'trend, buyers and support still fine', action, pct: +g.toFixed(1), conf: C.score, notesOnly: true};
+  log('Hold-time re-check #' + n + ' (' + (p.thesis?.expectedHold || 'planned hold') + ' passed): ' + verdict + (weak.length ? ' (' + weak.join(', ') + ')' : '') + '. Recommended: ' + action + '. NOTE ONLY, nothing changed.');
+  decide('hold_recheck', p.recheck);
 }
 async function stepAdd(p, px, info, T) {
   if (!p || p.adopted || S.exitPending || p.forceExit) return;
