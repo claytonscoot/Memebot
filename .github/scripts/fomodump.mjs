@@ -1,5 +1,5 @@
 const S='https://memebot-live-bots.onrender.com/state/';
-for (const f of ['audit-data/fomo2.json','audit-data/fomo.json']) {
+for (const f of ['audit-data/fomo2.json']) {
   const F=await (await fetch(S+f)).json().catch(e=>({err:e.message}));
   const ct=t=>t?new Date(t-6*3.6e6).toISOString().slice(5,16):null;
   console.log('FILE',f,JSON.stringify({v:F.v,at:ct(F.at),scanned:F.scanned,passed:F.passed,summary:F.summary,blocks:F.blocks,err:F.err}));
