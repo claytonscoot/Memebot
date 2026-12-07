@@ -59,9 +59,9 @@ t2('04c: no candles but 4 h of own ticks: covered by ticks', () => {
 t2('04c: no candles and only 2 h of ticks: no 6-hour low (funded buy skipped)', () => {
   const hist = Array.from({length: 25}, (_, i) => [T - 2 * H + i * 5 * 60e3, 1]); assert.equal(low6hInfo([], hist, 1.0, T, null).cover, null); });
 t2('04c: size score never above the score before demand points', () => {
-  assert.equal(sizeScore(77, 64), 64); assert.equal(sizePct(sizeScore(77, 64)), 15);   // +13 points: passes, but stays at 15%
-  assert.equal(sizeScore(60, 70), 60); assert.equal(sizePct(sizeScore(60, 70)), 15);   // negative points still shrink
-  assert.equal(sizeScore(80, 80), 80); assert.equal(sizePct(80), 25); assert.equal(sizeScore(70, undefined), 70); assert.equal(sizePct(40), 10); });
+  assert.equal(sizeScore(77, 64), 64); assert.equal(sizePct(sizeScore(77, 64)), 20);   // +13 points: passes, but stays at 20%
+  assert.equal(sizeScore(60, 70), 60); assert.equal(sizePct(sizeScore(60, 70)), 20);   // negative points still shrink
+  assert.equal(sizeScore(80, 80), 80); assert.equal(sizePct(80), 35); assert.equal(sizeScore(70, undefined), 70); assert.equal(sizePct(40), 10); });
 import {countsAsLosingBuy, dailyBuyLimitHit} from '../xs.mjs';
 t2('04d: profitable buys never count toward the daily limit; losses, break-even and unknown do', () => {
   assert.equal(countsAsLosingBuy(0.42), false); assert.equal(countsAsLosingBuy(-0.3), true);

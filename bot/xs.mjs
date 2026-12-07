@@ -159,7 +159,8 @@ export function aboveLow6hPure(h1, hist, price, nowMs = Date.now(), barsAt = now
 // Buy-size score (rules 2026-12-04c, Muse checklist #4): demand/climax points can never raise the size tier.
 export function sizeScore(score, scoreOld) { return Math.min(score, scoreOld ?? score); }
 // Owner (Dec 3): high (75+) = 25% of the total balance, medium (50-74) = 15%, low = buyPct (default 10%). $20/coin hard cap applies after.
-export function sizePct(sz, buyPct) { return sz >= 75 ? 25 : sz >= 50 ? 15 : (buyPct ?? 10); }
+// size-35-20 (owner Dec 7 6:20 AM CT "1. Yes" to "size 35/20/10"): confidence 75+ = 35% of the account, 50-74 = 20%, else 10% (was 25/15/10).
+export function sizePct(sz, buyPct) { return sz >= 75 ? 35 : sz >= 50 ? 20 : (buyPct ?? 10); }
 // Rules 2026-12-04d (owner, Dec 4 8:24 AM CT): the per-coin daily buy limit counts only LOSING buys. A buy whose whole
 // position closed with net profit after costs does not count; break-even, a loss or an unknown cost does. An open position
 // counts as one pending buy. The limit itself (maxBuysPerDay, 4 on the main bots) is unchanged.
