@@ -17,6 +17,7 @@ import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
 import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
+import {rankFomo, fomoStep, FOMO_VERSION} from './fomo.mjs';
 import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -1327,6 +1328,20 @@ setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, l
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)
 setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
+// FOMO picks (owner Dec 6 9:30 PM CT): PAPER ONLY, never trades. Ranks the screener list and steps pretend $10 trades with
+// our momentum exits every 20 s; state survives restarts through the memory store (audit-data/fomo.json).
+let FOMO = null;
+setInterval(async () => {
+  if (!started || !SCR?.coins) return;
+  const f = `${branchDir('audit-data')}/fomo.json`;
+  try {
+    if (!FOMO) { try { FOMO = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { FOMO = {}; } }
+    const picks = rankFomo(SCR.coins), ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {})])].slice(0, 40), px = {};
+    if (ids.length) { const r = await jupFetch(`/price/v3?ids=${ids.join(',')}`, 9, 'fomo paper'); if (r.ok) for (const [m, v] of Object.entries(await r.json())) if (v?.usdPrice) px[m] = v.usdPrice; }
+    fomoStep(FOMO, picks, px);
+    fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, screenerAt: SCR.updated || null}));
+  } catch (e) {}
+}, 20e3);
 setInterval(pushAll, 60e3);
 setInterval(() => started && !exitBusy() && runAuto(), 5 * 60e3);
 setTimeout(runAudit, 3 * 60e3); setInterval(() => started && runAudit(), 2 * 60e3);

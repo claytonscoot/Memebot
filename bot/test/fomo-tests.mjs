@@ -1,0 +1,16 @@
+import {rankFomo, fomoStep, fomoScore} from '../fomo.mjs';
+let n = 0; const ok = (c, m) => { if (!c) { console.log('FAIL', m); process.exit(1); } n++; console.log('ok', m); };
+const coin = o => ({mint: 'M' + Math.random(), symbol: 'X', liq: 60000, holders: 3000, top10Pct: 20, ch5m: 12, ch1h: 60, vol24h: 3e6, mcap: 5e5, ageHours: 5, safeFails: ['Under 3 days old'], ...o});
+ok(fomoScore(coin({safeFails: ['Mint still on (more coins can be printed)']})) === null, 'mint-on coin excluded');
+ok(fomoScore(coin({liq: 10000})) === null, 'thin liquidity excluded');
+ok(fomoScore(coin({ch5m: -2})) === null, 'falling coin excluded');
+const a = coin({symbol: 'A'}), b = coin({symbol: 'B', ch5m: 2, ch1h: 5});
+const r = rankFomo([b, a]); ok(r[0].symbol === 'A' && r[0].liveBlocks.includes('under $1M market cap'), 'ranked, live blocks listed');
+let t = 0, st = {};
+fomoStep(st, r, {[a.mint]: 1}, t); ok(st.open[a.mint]?.entry === 1, 'paper entry opened');
+fomoStep(st, r, {[a.mint]: 1.5}, t += 60e3); fomoStep(st, r, {[a.mint]: 1.15}, t += 60e3);
+ok(st.closed[0] && Math.abs(st.closed[0].pct - 12) < 0.1, 'profit lock exit at +15% minus 3% cost');
+ok(!st.open[a.mint], 'closed, no instant re-entry');
+fomoStep(st, r, {[a.mint]: 1}, t += 61 * 60e3); fomoStep(st, r, {[a.mint]: 0.8}, t += 60e3);
+ok(/^stop/.test(st.closed[0].why), 'hard stop at −18%');
+console.log(n + ' fomo tests passed');

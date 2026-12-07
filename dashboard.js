@@ -74,7 +74,7 @@ async function load() {
         el.innerHTML = `<b>Market: ${lvl}</b> · ${known ? Math.round(b * 100) + '% of ' + (m.n || 'top') + ' top coins up this hour' : ''}${m.med1h != null ? ' · typical coin ' + (m.med1h > 0 ? '+' : '') + m.med1h + '% (1h)' : ''}${trend}<br><span class="sub">${net < 15 ? `The market is costing every coin ${15 - net} confidence points vs a healthy market (it gives ${net >= 0 ? '+' : ''}${net} instead of +15; a buy needs 70+)` : 'The market gives every coin the full +15 confidence points'} · ${age} min ago</span>`; } } }
   { const b = await fromServer('audit-data/breaker.json'); const el = $('breakerBox'); if (el) { el.hidden = !b; if (b) { const age = Math.round((Date.now() - b.at) / 60e3); el.innerHTML = `<b>60% loss stop:</b> ${esc(b.status)} · wallet ${usd(b.current)} vs its highest in the last 24 hours ${usd(b.reference)} (down ${b.declinePct.toFixed(1)}%, trips at 60%) · last reading ${age} min ago${b.source && b.source !== 'whole-wallet reading' ? ' (' + esc(b.source) + ')' : ''}${age > 10 ? ' <b class="dn">(stale)</b>' : ''}. It only stops new buys; open trades keep their own stops.`; } } }
   const ALL = !!$('allDetails')?.open; // Dec 4: the full list renders only when opened (keeps the first load fast)
-  if (ALL) loadFunnel(); loadHealth();
+  if (ALL) loadFunnel(); loadHealth(); loadFomo();
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);
@@ -539,4 +539,17 @@ async function loadHealth() {
     + ` · ${M.running}/${M.bots} bots running · ${M.holding ?? '?'} open trade${M.holding === 1 ? '' : 's'} protected`
     + ` · last restart ${up < 90 ? up + ' min' : Math.round(up / 60) + ' h'} ago${M.restarts24h != null ? ` (${M.restarts24h} in 24 h)` : ''}`
     + `${M.startQueue ? ` · ${M.startQueue} idle bot${M.startQueue === 1 ? '' : 's'} waiting for memory` : ''}${age > 5 ? ` <b class="dn">(reading ${age} min old)</b>` : ''}. Sells and stops never pause; new buys are deferred (re-checked fresh, never queued) only at the highest level.`;
+}
+
+// ---------- FOMO picks (owner Dec 6 9:30 PM CT): PAPER ONLY. Top 5 hot coins + pretend $10 trades using our momentum exits. ----------
+async function loadFomo() {
+  const F = await fromServer('audit-data/fomo.json'), box = $('fomoBox'); if (!box) return;
+  if (!F || !F.picks) { box.innerHTML = '<div class="empty">Loading (the server updates this every 20 seconds).</div>'; return; }
+  const S = F.summary || {}, pc = v => v == null ? '-' : (v >= 0 ? '+' : '') + v + '%', k = v => v == null ? '-' : kmc(v);
+  if ($('fomoNote')) $('fomoNote').textContent = `Paper: ${S.n || 0} closed, ${S.wins || 0} wins, ${S.usd >= 0 ? '+' : ''}$${(S.usd || 0).toFixed(2)} on pretend $10 trades. No real money.`;
+  const open = Object.values(F.open || {});
+  box.innerHTML = '<p class="note" style="margin:0 0 6px">Paper only: nothing here buys or sells. Exits copy our momentum rules (stop -18%, break-even after +10%, keep 40% after +15%, 20% trail after +20%), minus 3% costs.</p>'
+    + '<h3 class="hs">TOP 5 NOW</h3>' + (F.picks.length ? F.picks.map(p => `<div class="hrow"><b>${esc(p.symbol)}</b> <span class="sub">score ${p.score} · ${k(p.mcap)} MC · 5m ${pc(p.ch5m)} · 1h ${pc(p.ch1h)} · liq ${k(p.liq)} · ${p.holders ?? '-'} holders${p.ageHours != null ? ' · ' + Math.round(p.ageHours) + ' h old' : ''}</span>${p.liveBlocks?.length ? `<div class="sub">Live bots would skip: ${esc(p.liveBlocks.join(', '))}</div>` : ''}</div>`).join('') : '<div class="empty">No coin passes the FOMO safety floor right now.</div>')
+    + (open.length ? '<h3 class="hs">PAPER TRADES OPEN</h3>' + open.map(p => `<div class="hrow"><b>${esc(p.symbol)}</b> <span class="sub">bought at ${k(p.mcap)} MC · now ${pc(p.lastPx ? +((p.lastPx / p.entry - 1) * 100).toFixed(1) : null)} · best ${pc(+((p.peak / p.entry - 1) * 100).toFixed(1))}</span></div>`).join('') : '')
+    + ((F.closed || []).length ? '<h3 class="hs">PAPER RESULTS</h3>' + F.closed.slice(0, 15).map(c => `<div class="hrow"><b class="${c.pct > 0 ? 'up' : 'dn'}">${esc(c.symbol)} ${pc(c.pct)} (${c.usd >= 0 ? '+' : ''}$${c.usd.toFixed(2)})</b> <span class="sub">bought at ${k(c.mcap)} MC · ${c.heldMin} min · best ${pc(c.mfe)} · ${esc(c.why)}</span></div>`).join('') : '');
 }
