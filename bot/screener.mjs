@@ -123,7 +123,8 @@ for (const t of picked) {
   let twins = false;
   // copycat check, cached 6 h per coin (3x more coins now; keeps Jupiter calls about where they were)
   const tc = twinCache[t.id];
-  if (tc && Date.now() - tc.at < 6 * 3.6e6) twins = tc.twins;
+  if (safety(t, false).length) twins = false; // already fails another safety check: the copycat search can't change that (saves Jupiter calls for ~600 coins)
+  else if (tc && Date.now() - tc.at < 6 * 3.6e6) twins = tc.twins;
   else if (Date.now() - T0 > 4 * 60e3) twins = null; // out of time this run: unchecked counts as NOT safe, checked next run
   else try { twins = !!(await j(`${JUP}/tokens/v2/search?query=${encodeURIComponent(t.symbol)}`)).find(o => o.id !== t.id && String(o.symbol).toUpperCase() === String(t.symbol).toUpperCase() && ((o.liquidity || 0) > (t.liquidity || 0) || (o.isVerified && !t.isVerified))); twinCache[t.id] = {at: Date.now(), twins}; } catch (e) {}
   row.safeFails = safety(t, twins); row.safe = row.safeFails.length === 0;
