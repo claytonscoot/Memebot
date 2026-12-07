@@ -1,0 +1,5 @@
+const S='https://memebot-live-bots.onrender.com/state/';
+const s=await (await fetch(S+'bounce-data/7GCihgDB.json')).json();
+const p=s.pos||{}, sup=s.info?.supply||(s.info?.mcap&&s.price?s.info.mcap/s.price:null), mc=x=>x&&sup?'$'+(x*sup/1e6).toFixed(2)+'M':x;
+const val=p.qty*s.price, whole=val+(p.outSoFar||0)-(p.capIn??p.cost);
+console.log(JSON.stringify({coin:s.cfg?.coinName, nowMC:mc(s.price), entryMC:mc(p.entry), hiMC:mc(p.peak), pct:((s.price/p.entry-1)*100).toFixed(1), capIn:p.capIn, val:val.toFixed(2), whole:whole.toFixed(2), hit1:p.hit1||false, stopFloorMC:mc(p.stopFloor), keepHalfLine:p.keepHalfLine??null, conf:s.confidence, confWhy:s.confWhy, support:mc(s.levels?.support), resistance:mc(s.levels?.resistance), ch1h:s.info?.ch1h, ch24h:s.info?.ch24h, buy5m:s.info?.buy5m, sell5m:s.info?.sell5m, liq:s.info?.liq, recheck:p.recheck, waiting:s.waiting, mkt:s.market?{down:s.market.down,med1h:s.market.med1h}:null, ready:s.ready?{kind:s.ready.kind,ok:s.ready.ok,q:s.ready.quoteUsd}:null, lastLog:(s.log||[]).slice(-6)}).slice(0,3500));
