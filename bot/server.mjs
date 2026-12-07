@@ -17,7 +17,7 @@ import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
 import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
-import {fomoStep, FOMO_VERSION, FP2, FOMO2_LISTS, rankFomo2} from './fomo.mjs';
+import {fomoStep, FOMO_VERSION, FP2, FP2B, FOMO2_LISTS, rankFomo2} from './fomo.mjs';
 import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -1339,6 +1339,7 @@ setInterval(async () => {
   const f = `${branchDir('audit-data')}/fomo2.json`;
   try {
     if (!FOMO) { try { FOMO = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { FOMO = {}; } }
+    if (!FOMO.b) FOMO.b = {}; // shadow B: keeps half the best gain once +15%
     if (fomoTick++ % 12 === 0) { // lists every 60 s; prices every 5 s (v2.2: 20 s checks let stops slip, e.g. −33% on a −18% stop)
       const rows = [], lists = {};
       for (const l of FOMO2_LISTS) { try { const r = await jupFetch(`/tokens/v2/${l}${l === 'recent' ? '' : '?limit=100'}`, 9, 'fomo lists'); const j = r.ok ? await r.json() : null; lists[l] = Array.isArray(j) ? j.length : 'fail ' + r.status; if (Array.isArray(j)) rows.push(...j); } catch (e) { lists[l] = 'fail'; } }
@@ -1346,7 +1347,7 @@ setInterval(async () => {
     }
     const picks = FOMO_SCAN.picks || [], ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {})])].slice(0, 40), px = {};
     if (ids.length) { const r = await jupFetch(`/price/v3?ids=${ids.join(',')}`, 9, 'fomo paper'); if (r.ok) for (const [m, v] of Object.entries(await r.json())) if (v?.usdPrice) px[m] = v.usdPrice; }
-    fomoStep(FOMO, picks, px, now(), FP2);
+    const B = FOMO.b; FOMO.b = undefined; fomoStep(FOMO, picks, px, now(), FP2); fomoStep(B, picks, px, now(), FP2B); FOMO.b = B;
     fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, scanAt: FOMO_SCAN.at || null, scanned: FOMO_SCAN.scanned || 0, passed: FOMO_SCAN.passed || 0, blocks: FOMO_SCAN.blocks || {}, lists: FOMO_SCAN.lists || {}}));
   } catch (e) {}
   fomoBusy = false;

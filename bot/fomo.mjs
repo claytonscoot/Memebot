@@ -22,6 +22,9 @@ export const FP2 = {
   size: 10, cost: 3, reentryMin: 30, entryScore: 0, entryCh5m: 5,
   stop: 18, beAt: 15, be: 1.5, keepAt: Infinity, keepFrac: 0, halfAt: 100, trailFrom: 30, trail: 25,
 };
+// v2.2 shadow B (Dec 7, owner "how can we tweak to make more profit"): same picks and prices, but once a trade has been up
+// 15% it keeps HALF of its best gain (break-even line moves up with the peak). Paper record only, side by side with A.
+export const FP2B = {...FP2, keepAt: 15, keepFrac: 0.5};
 export const FOMO2_LISTS = ['toptrending/5m', 'toporganicscore/5m', 'toptraded/5m', 'toptrending/1h', 'recent'];
 const nn = x => (x == null || x === '' || isNaN(+x)) ? null : +x;
 const r1 = x => nn(x) == null ? null : +nn(x).toFixed(1);
@@ -111,7 +114,7 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
     let floor = p.entry * (1 - R.stop / 100), lbl = `stop −${R.stop}%`;
     const up = (x, l) => { if (x > floor) { floor = x; lbl = l; } };
     if (pk >= R.beAt) up(p.entry * (1 + R.be / 100), `break-even (+${R.be}%) after +${R.beAt}%`);
-    if (pk >= R.keepAt) up(p.entry * (1 + R.keepFrac * pk / 100), `profit lock (keeps 40% of the +${pk.toFixed(0)}% peak)`);
+    if (pk >= R.keepAt) up(p.entry * (1 + R.keepFrac * pk / 100), `profit lock (keeps ${Math.round(R.keepFrac * 100)}% of the +${pk.toFixed(0)}% peak)`);
     if (pk >= R.trailFrom) up(p.peak * (1 - R.trail / 100), `${R.trail}% trail from the +${pk.toFixed(0)}% peak`);
     if (price <= floor) close(p, price, lbl);
   }
