@@ -1,0 +1,17 @@
+import {chromium, devices} from 'playwright';
+const b = await chromium.launch({channel: 'chrome'});
+const ctx = await b.newContext({...devices['iPhone 13']});
+const pg = await ctx.newPage(); const errs = [];
+pg.on('pageerror', e => errs.push('pageerror ' + e.message)); pg.on('console', m => { if (m.type() === 'error') errs.push('console ' + m.text()); });
+await pg.goto('https://memebot-practice.onrender.com/dashboard.html', {waitUntil: 'networkidle', timeout: 60000});
+await pg.waitForTimeout(12000);
+console.log('FOLD exists', await pg.locator('#fomoFold').count(), 'visible', await pg.locator('#fomoFold').isVisible().catch(() => 'n/a'));
+console.log('NOTE', await pg.locator('#fomoNote').innerText().catch(e => 'err ' + e.message));
+await pg.locator('#fomoFold summary').click().catch(e => console.log('click err', e.message));
+await pg.waitForTimeout(2000);
+console.log('BOX', (await pg.locator('#fomoBox').innerText().catch(e => 'err ' + e.message)).slice(0, 1500));
+const order = await pg.evaluate(() => [...document.querySelectorAll('details.fold')].map(d => (d.id || '') + ':' + (d.querySelector('summary b')?.textContent || '').slice(0, 30) + (d.offsetParent ? '' : ' [hidden]')));
+console.log('FOLDS', JSON.stringify(order));
+await pg.screenshot({path: 'shot.png', fullPage: false});
+console.log('ERRS', JSON.stringify(errs.slice(0, 10)));
+await b.close();
