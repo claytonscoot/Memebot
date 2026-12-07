@@ -2,7 +2,7 @@
 // PAPER ONLY: nothing here buys or sells, and no live rule reads it. It ranks the screener's coins on a FOMO score,
 // opens a pretend $10 trade when a top pick is still rising, and records exactly what would have happened, so a real
 // "risky bot" plan can be judged on evidence later (owner approval needed for any real money).
-export const FOMO_VERSION = 'fomo-paper-v2.3';
+export const FOMO_VERSION = 'fomo-paper-v2.4';
 export const FP = {
   minLiq: 20000, minHolders: 300, maxTop10: 50, // floor safety (lower than the live rules on purpose; still no mint/freeze/copycat/bot-trading)
   top: 5, entryScore: 60, entryCh5m: 3,          // paper entry: a top-5 pick scoring 60+ still up 3%+ in the last 5 min
@@ -21,7 +21,7 @@ export const FP2 = {
   minCh1h: 0, minScore: 50, // v2.2 (Dec 7 paper evidence): 1h-down coins and score <50 entries lost $11.9 of $15.1 in losses
   size: 10, cost: 3, reentryMin: 30, entryScore: 0, entryCh5m: 5,
   stop: 18, beAt: 15, be: 1.5, keepAt: Infinity, keepFrac: 0, halfAt: 100, trailFrom: 30, trail: 25,
-  sellIfDownAt10: true, // v2.3: sell if below the buy price at the 10-minute mark
+  noRebuyAfterLoss: true, sellIfDownAt10: true, // v2.3: sell if below the buy price at the 10-minute mark
 };
 // v2.2 shadow B (Dec 7, owner "how can we tweak to make more profit"): same picks and prices, but once a trade has been up
 // 15% it keeps HALF of its best gain (break-even line moves up with the peak). Paper record only, side by side with A.
@@ -106,6 +106,8 @@ export function rankFomo(coins) {
 // One paper step. st = {open: {mint: trade}, closed: [], last: {mint: closedAt}}; picks = rankFomo(); px = {mint: usdPrice}.
 export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
   st.open ||= {}; st.closed ||= []; st.last ||= {};
+  // v2.4 (owner Dec 7 5:42 PM CT): a coin that lost once is never bought again on FOMO paper (backfilled from old losses).
+  if (R.noRebuyAfterLoss && !st.lost) { st.lost = {}; for (const c of st.closed) if (c.usd < 0 && c.mint) st.lost[c.mint] ||= c.exitAt || t; }
   for (const [m, p] of Object.entries(st.open)) {
     const price = px[m]; if (!(price > 0)) { if (t - (p.seenAt || p.at) > 10 * 60e3) close(p, R === FP ? (p.lastPx || p.entry) : 0, R === FP ? 'no price for 10 min (counted at the last price)' : 'price vanished for 10 min (counted as a total loss)'); continue; }
     p.lastPx = price; p.seenAt = t; p.peak = Math.max(p.peak, price); p.low = Math.min(p.low, price);
@@ -125,9 +127,11 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
     const g = (price / p.entry - 1) * 100, pct = (p.half ? (p.halfPct + g) / 2 : g) - R.cost;
     st.closed.unshift({...p, exit: price, exitAt: t, why, pct: +pct.toFixed(1), usd: +(R.size * pct / 100).toFixed(2), mfe: +((p.peak / p.entry - 1) * 100).toFixed(1), mae: +((p.low / p.entry - 1) * 100).toFixed(1), heldMin: Math.round((t - p.at) / 60e3)});
     st.closed = st.closed.slice(0, 200); st.last[p.mint] = t; delete st.open[p.mint];
+    if (R.noRebuyAfterLoss && st.closed[0].usd < 0) (st.lost ||= {})[p.mint] = t;
   }
   for (const k of picks) {
     if (R.maxOpen && Object.keys(st.open).length >= R.maxOpen) break;
+    if (R.noRebuyAfterLoss && st.lost?.[k.mint]) continue;
     if (st.open[k.mint] || (st.last[k.mint] && t - st.last[k.mint] < R.reentryMin * 60e3)) continue;
     const price = px[k.mint];
     if (R.halfAt && k.px > 0 && price < k.px * 0.97) continue; // v2: already fading since the list was read
