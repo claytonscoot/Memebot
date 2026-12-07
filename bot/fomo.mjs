@@ -2,7 +2,7 @@
 // PAPER ONLY: nothing here buys or sells, and no live rule reads it. It ranks the screener's coins on a FOMO score,
 // opens a pretend $10 trade when a top pick is still rising, and records exactly what would have happened, so a real
 // "risky bot" plan can be judged on evidence later (owner approval needed for any real money).
-export const FOMO_VERSION = 'fomo-paper-v1';
+export const FOMO_VERSION = 'fomo-paper-v2';
 export const FP = {
   minLiq: 20000, minHolders: 300, maxTop10: 50, // floor safety (lower than the live rules on purpose; still no mint/freeze/copycat/bot-trading)
   top: 5, entryScore: 60, entryCh5m: 3,          // paper entry: a top-5 pick scoring 60+ still up 3%+ in the last 5 min
@@ -12,6 +12,52 @@ export const FP = {
   stop: 18, beAt: 10, be: 1.5, keepAt: 15, keepFrac: 0.4, trailFrom: 20, trail: 20,
   reentryMin: 60,
 };
+// v2 (owner Dec 6 10:13 PM CT: "tons of these coins ... new rules for Fomo buying only"): own wider search (Jupiter hot
+// lists, hundreds of coins, minus coins our bots already watch/hold) and its own looser PAPER rules. No $1M minimum, no
+// 1-day age rule, no confidence. Hard safety only. Still paper only.
+export const FP2 = {
+  minLiq: 10000, minMc: 30000, maxMc: 20e6, minHolders: 100, maxTop10: 50,
+  ch5m: 5, minVol5m: 5000, buyRatio: 1.2, top: 5, maxOpen: 5,
+  size: 10, cost: 3, reentryMin: 30, entryScore: 0, entryCh5m: 5,
+  stop: 18, beAt: 15, be: 1.5, keepAt: Infinity, keepFrac: 0, halfAt: 100, trailFrom: 30, trail: 25,
+};
+export const FOMO2_LISTS = ['toptrending/5m', 'toporganicscore/5m', 'toptraded/5m', 'toptrending/1h', 'recent'];
+const nn = x => (x == null || x === '' || isNaN(+x)) ? null : +x;
+const r1 = x => nn(x) == null ? null : +nn(x).toFixed(1);
+// One Jupiter tokens/v2 row -> FOMO v2 candidate with the reasons it is blocked (empty = passes).
+export function fomo2Check(t, ours = new Set(), now = Date.now()) {
+  const s5 = t.stats5m || {}, a = t.audit || {};
+  const created = Date.parse(t.firstPool?.createdAt || t.createdAt || '') || null;
+  const c = {mint: t.id, symbol: t.symbol, mcap: nn(t.mcap ?? t.fdv), liq: nn(t.liquidity), holders: nn(t.holderCount), top10Pct: nn(a.topHoldersPercentage),
+    ch5m: r1(s5.priceChange), ch1h: r1(t.stats1h?.priceChange), ch24h: r1(t.stats24h?.priceChange), buyVol: nn(s5.buyVolume) || 0, sellVol: nn(s5.sellVolume) || 0,
+    organic: t.organicScoreLabel || null, ageHours: created ? +((now - created) / 3.6e6).toFixed(1) : null, px: nn(t.usdPrice)};
+  c.vol5m = c.buyVol + c.sellVol;
+  const b = [];
+  if (ours.has(c.mint)) b.push('already ours');
+  if (a.mintAuthorityDisabled !== true) b.push('mint not off');
+  if (a.freezeAuthorityDisabled !== true) b.push('freeze not off');
+  if (a.isSus) b.push('flagged suspicious');
+  if (!((c.liq ?? 0) >= FP2.minLiq)) b.push('liquidity under $10K');
+  if (!((c.mcap ?? 0) >= FP2.minMc)) b.push('MC under $30K'); else if (c.mcap > FP2.maxMc) b.push('MC over $20M');
+  if (!((c.holders ?? 0) >= FP2.minHolders)) b.push('under 100 holders');
+  if (c.top10Pct != null && c.top10Pct > FP2.maxTop10) b.push('top holders over 50%');
+  if (!((c.ch5m ?? 0) >= FP2.ch5m)) b.push('not up 5% in 5 min');
+  if (!(c.vol5m >= FP2.minVol5m)) b.push('under $5K traded in 5 min');
+  if (!(c.buyVol >= FP2.buyRatio * Math.max(1, c.sellVol))) b.push('buyers not ahead');
+  c.blocks = b;
+  c.score = Math.round(40 * clamp01((c.ch5m || 0) / 30) + 30 * clamp01((c.buyVol / Math.max(1, c.sellVol) - 1) / 2) + 30 * clamp01(c.vol5m / Math.max(1, c.liq || 1)));
+  c.liveBlocks = liveBlocks({mcap: c.mcap, ageHours: c.ageHours, liq: c.liq, safeFails: []});
+  return c;
+}
+// tokens = Jupiter rows from the hot lists (any order, duplicates ok). Returns {picks (top 5 passing), scanned, blocks}.
+export function rankFomo2(tokens, ours = new Set(), now = Date.now()) {
+  const seen = new Map(); for (const t of tokens || []) if (t?.id && !seen.has(t.id)) seen.set(t.id, t);
+  const cs = [...seen.values()].map(t => fomo2Check(t, ours, now)), blocks = {};
+  for (const c of cs) for (const b of c.blocks) blocks[b] = (blocks[b] || 0) + 1;
+  const picks = cs.filter(c => !c.blocks.length).sort((a, b) => b.score - a.score).slice(0, FP2.top);
+  return {picks, scanned: cs.length, passed: cs.filter(c => !c.blocks.length).length, blocks};
+}
+
 const BAD = /Mint still on|Freeze still on|Copycat|Mostly bot trading/;
 const clamp01 = x => Math.max(0, Math.min(1, x));
 
@@ -48,30 +94,33 @@ export function rankFomo(coins) {
 }
 
 // One paper step. st = {open: {mint: trade}, closed: [], last: {mint: closedAt}}; picks = rankFomo(); px = {mint: usdPrice}.
-export function fomoStep(st, picks, px, t = Date.now()) {
+export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
   st.open ||= {}; st.closed ||= []; st.last ||= {};
   for (const [m, p] of Object.entries(st.open)) {
     const price = px[m]; if (!(price > 0)) { if (t - (p.seenAt || p.at) > 10 * 60e3) close(p, p.lastPx || p.entry, 'no price for 10 min (counted at the last price)'); continue; }
     p.lastPx = price; p.seenAt = t; p.peak = Math.max(p.peak, price); p.low = Math.min(p.low, price);
     const g = (price / p.entry - 1) * 100, pk = (p.peak / p.entry - 1) * 100, fromPeak = (1 - price / p.peak) * 100, min = (t - p.at) / 60e3;
     if (p.at10 == null && min >= 10) p.at10 = +g.toFixed(1);
-    let floor = p.entry * (1 - FP.stop / 100), lbl = `stop −${FP.stop}%`;
+    if (R.halfAt && !p.half && g >= R.halfAt) { p.half = true; p.halfPct = +g.toFixed(1); }
+    let floor = p.entry * (1 - R.stop / 100), lbl = `stop −${R.stop}%`;
     const up = (x, l) => { if (x > floor) { floor = x; lbl = l; } };
-    if (pk >= FP.beAt) up(p.entry * (1 + FP.be / 100), 'break-even (+1.5%) after +10%');
-    if (pk >= FP.keepAt) up(p.entry * (1 + FP.keepFrac * pk / 100), `profit lock (keeps 40% of the +${pk.toFixed(0)}% peak)`);
-    if (pk >= FP.trailFrom) up(p.peak * (1 - FP.trail / 100), `20% trail from the +${pk.toFixed(0)}% peak`);
+    if (pk >= R.beAt) up(p.entry * (1 + R.be / 100), `break-even (+${R.be}%) after +${R.beAt}%`);
+    if (pk >= R.keepAt) up(p.entry * (1 + R.keepFrac * pk / 100), `profit lock (keeps 40% of the +${pk.toFixed(0)}% peak)`);
+    if (pk >= R.trailFrom) up(p.peak * (1 - R.trail / 100), `${R.trail}% trail from the +${pk.toFixed(0)}% peak`);
     if (price <= floor) close(p, price, lbl);
   }
   function close(p, price, why) {
-    const pct = (price / p.entry - 1) * 100 - FP.cost;
-    st.closed.unshift({...p, exit: price, exitAt: t, why, pct: +pct.toFixed(1), usd: +(FP.size * pct / 100).toFixed(2), mfe: +((p.peak / p.entry - 1) * 100).toFixed(1), mae: +((p.low / p.entry - 1) * 100).toFixed(1), heldMin: Math.round((t - p.at) / 60e3)});
+    const g = (price / p.entry - 1) * 100, pct = (p.half ? (p.halfPct + g) / 2 : g) - R.cost;
+    st.closed.unshift({...p, exit: price, exitAt: t, why, pct: +pct.toFixed(1), usd: +(R.size * pct / 100).toFixed(2), mfe: +((p.peak / p.entry - 1) * 100).toFixed(1), mae: +((p.low / p.entry - 1) * 100).toFixed(1), heldMin: Math.round((t - p.at) / 60e3)});
     st.closed = st.closed.slice(0, 200); st.last[p.mint] = t; delete st.open[p.mint];
   }
   for (const k of picks) {
-    if (st.open[k.mint] || (st.last[k.mint] && t - st.last[k.mint] < FP.reentryMin * 60e3)) continue;
+    if (R.maxOpen && Object.keys(st.open).length >= R.maxOpen) break;
+    if (st.open[k.mint] || (st.last[k.mint] && t - st.last[k.mint] < R.reentryMin * 60e3)) continue;
     const price = px[k.mint];
-    if (price > 0 && k.score >= FP.entryScore && (k.ch5m ?? 0) >= FP.entryCh5m)
-      st.open[k.mint] = {mint: k.mint, symbol: k.symbol, at: t, entry: price, peak: price, low: price, score: k.score, mcap: k.mcap, ch5m: k.ch5m, ch1h: k.ch1h, liq: k.liq, ageHours: k.ageHours};
+    if (R.halfAt && k.px > 0 && price < k.px * 0.97) continue; // v2: already fading since the list was read
+    if (price > 0 && k.score >= R.entryScore && (k.ch5m ?? 0) >= R.entryCh5m)
+      st.open[k.mint] = {mint: k.mint, symbol: k.symbol, at: t, entry: price, peak: price, low: price, score: k.score, mcap: k.mcap, ch5m: k.ch5m, ch1h: k.ch1h, liq: k.liq, ageHours: k.ageHours, holders: k.holders ?? null, organic: k.organic ?? null};
   }
   const c = st.closed, w = c.filter(x => x.pct > 0);
   st.summary = {n: c.length, wins: w.length, usd: +c.reduce((a, x) => a + x.usd, 0).toFixed(2), avgPct: c.length ? +(c.reduce((a, x) => a + x.pct, 0) / c.length).toFixed(1) : null,

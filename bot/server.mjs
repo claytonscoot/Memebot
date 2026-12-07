@@ -17,7 +17,7 @@ import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
 import * as POOLX from './pool.mjs';
 import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
-import {rankFomo, fomoStep, FOMO_VERSION} from './fomo.mjs';
+import {fomoStep, FOMO_VERSION, FP2, FOMO2_LISTS, rankFomo2} from './fomo.mjs';
 import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -1328,18 +1328,25 @@ setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, l
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)
 setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
-// FOMO picks (owner Dec 6 9:30 PM CT): PAPER ONLY, never trades. Ranks the screener list and steps pretend $10 trades with
-// our momentum exits every 20 s; state survives restarts through the memory store (audit-data/fomo.json).
-let FOMO = null;
+// FOMO picks (owner Dec 6 9:30 PM CT): PAPER ONLY, never trades. v2 (owner 10:13 PM CT "tons of these coins ... new rules
+// for Fomo buying only"): its own wide search, Jupiter's hot lists read every 60 s (hundreds of coins, minus every coin our bots
+// already watch or hold), its own looser paper rules (fomo.mjs FP2), prices every 20 s. State: audit-data/fomo2.json
+// (the v1 record stays in fomo.json). Nothing here reaches a bot or the wallet.
+let FOMO = null, FOMO_SCAN = {picks: [], at: 0}, fomoTick = 0;
 setInterval(async () => {
-  if (!started || !SCR?.coins) return;
-  const f = `${branchDir('audit-data')}/fomo.json`;
+  if (!started) return;
+  const f = `${branchDir('audit-data')}/fomo2.json`;
   try {
     if (!FOMO) { try { FOMO = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { FOMO = {}; } }
-    const picks = rankFomo(SCR.coins), ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {})])].slice(0, 40), px = {};
+    if (fomoTick++ % 3 === 0) {
+      const rows = [], lists = {};
+      for (const l of FOMO2_LISTS) { try { const r = await jupFetch(`/tokens/v2/${l}${l === 'recent' ? '' : '?limit=100'}`, 9, 'fomo lists'); const j = r.ok ? await r.json() : null; lists[l] = Array.isArray(j) ? j.length : 'fail ' + r.status; if (Array.isArray(j)) rows.push(...j); } catch (e) { lists[l] = 'fail'; } }
+      if (rows.length) { const ours = new Set([...OWNERS.keys(), ...NEVER_MINTS]); FOMO_SCAN = {...rankFomo2(rows, ours), lists, at: now()}; }
+    }
+    const picks = FOMO_SCAN.picks || [], ids = [...new Set([...picks.map(p => p.mint), ...Object.keys(FOMO.open || {})])].slice(0, 40), px = {};
     if (ids.length) { const r = await jupFetch(`/price/v3?ids=${ids.join(',')}`, 9, 'fomo paper'); if (r.ok) for (const [m, v] of Object.entries(await r.json())) if (v?.usdPrice) px[m] = v.usdPrice; }
-    fomoStep(FOMO, picks, px);
-    fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, screenerAt: SCR.updated || null}));
+    fomoStep(FOMO, picks, px, now(), FP2);
+    fs.writeFileSync(f, JSON.stringify({...FOMO, picks, at: now(), v: FOMO_VERSION, scanAt: FOMO_SCAN.at || null, scanned: FOMO_SCAN.scanned || 0, passed: FOMO_SCAN.passed || 0, blocks: FOMO_SCAN.blocks || {}, lists: FOMO_SCAN.lists || {}}));
   } catch (e) {}
 }, 20e3);
 setInterval(pushAll, 60e3);
