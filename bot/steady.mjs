@@ -2100,6 +2100,10 @@ function trackPos(p, price) {
     const pk = (p.ksPeak / p.entry - 1) * 100, g = (price / p.entry - 1) * 100, sh = p.keepSh ||= {};
     if (pk >= (p.mom || p.thesis?.mom ? 10 : 15)) for (const k of [50, 60, 75]) if (!sh[k] && g <= pk * k / 100)
       sh[k] = {at: now(), peakPct: +pk.toFixed(1), pct: +g.toFixed(1), usd: +(prof - 0.0135 * p.qty * price).toFixed(2)};
+    // keepsh-v2 (owner Dec 7 6:17 AM CT "add a few more options"): 10% trail from the peak once +15%; and half sold at +15%.
+    const hit = () => ({at: now(), peakPct: +pk.toFixed(1), pct: +g.toFixed(1), usd: +(prof - 0.0135 * p.qty * price).toFixed(2)});
+    if (pk >= 15 && !sh.trail10 && price <= p.ksPeak * 0.9) sh.trail10 = hit();
+    if (!sh.half15 && g >= 15) sh.half15 = hit();
   }
   if (p.minProfit == null || prof < p.minProfit) p.minProfit = prof;
 }
@@ -2112,7 +2116,8 @@ function positionRecord(p, finalOut, why, sig) {
     captured: pnl != null && p.maxProfit > 0 ? pnl / p.maxProfit : null, givenBack: pnl != null && p.maxProfit != null ? Math.max(0, p.maxProfit - pnl) : null,
     entry: p.entry, high: p.peak, low: p.low, why, sig, ctx: p.ctx || null, timing: S.lastSwapTiming || null, rules: p.rulesVersion || null, adopted: !!p.adopted,
     thesis: p.thesis || null, shadow: p.shadow || null,
-    keepShadow: p.keepSh ? Object.fromEntries([50, 60, 75].map(k => [k, p.keepSh[k] ? p.keepSh[k].usd : (pnl != null ? +pnl.toFixed(2) : null)])) : null, keepShadowHit: p.keepSh || null};
+    keepShadow: p.keepSh ? {...Object.fromEntries([50, 60, 75, 'trail10'].map(k => [k, p.keepSh[k] ? p.keepSh[k].usd : (pnl != null ? +pnl.toFixed(2) : null)])),
+      half15: p.keepSh.half15 && pnl != null ? +(0.5 * p.keepSh.half15.usd + 0.5 * pnl).toFixed(2) : (pnl != null ? +pnl.toFixed(2) : null)} : null, keepShadowHit: p.keepSh || null};
   // Confidence v2 shadow (display only): where v2 first said REDUCE? or SELL?, vs where the bot really sold.
   { const s1 = (p.shadow || []).find(x => x.status === 'SELL?' || x.status === 'REDUCE?'), exitPx = p.qty > 0 ? null : null;
     if (s1) r.v2First = {at: s1.at, status: s1.status, price: s1.price, vsExitPct: S.price ? Math.round((s1.price / S.price - 1) * 1000) / 10 : null, minutesEarlier: Math.round((now() - s1.at) / 60e3)}; }
