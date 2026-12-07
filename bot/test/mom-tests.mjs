@@ -56,9 +56,9 @@ test('Engine: momentum trade has no cap: rides to 3x, sells on the 20% trail fro
   const {S, C} = run('trail', state(pos()), [1, 0.95, 1.05, 1.15, 1.3, 1.5, 1.8, 2.1, 2.4, 2.7, 3, 3, 2.8, 2.6, 2.39, 2.2]);
   const s = sells(C); ok(s.length === 1 && s[0].price === 2.39 && Math.abs(s[0].qty - 20) < 1e-6, 'sells ' + JSON.stringify(s)); ok(/trailing stop/.test(S.closed[0]?.why), S.closed[0]?.why); return 'one sale of all 20 at 2.39 (peak 3)';
 });
-test('Engine: up 12% then back: sells at break-even, not a loss', () => {
+test('Engine: up 12% then back: keep-half lock sells above break-even (keephalf-v1)', () => {
   const {S, C} = run('be', state(pos()), [1, 1.05, 1.12, 1.12, 1.08, 1.03, 1.01]);
-  const s = sells(C); ok(s.length === 1 && s[0].price === 1.01, 'sells ' + JSON.stringify(s)); ok(/break-even/.test(S.closed[0]?.why), S.closed[0]?.why); return 'sold at 1.01 (floor 1.015)';
+  const s = sells(C); ok(s.length === 1 && s[0].price === 1.03, 'sells ' + JSON.stringify(s)); ok(/Keep-half/.test(S.closed[0]?.why), S.closed[0]?.why); return 'sold at 1.03 (keep-half line 1.06; was break-even 1.01)';
 });
 test('Engine: momentum stop under the pullback low', () => {
   const {S, C} = run('stop', state(pos()), [1, 0.95, 0.9, 0.89, 0.87, 0.85]);
