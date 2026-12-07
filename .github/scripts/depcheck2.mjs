@@ -1,5 +1,2 @@
 const S='https://memebot-live-bots.onrender.com/state/';
-const A=await (await fetch(S+'audit-data/audit.json')).json();
-const p=A.solPriceNow; let X=0,D=0; for(const d of A.deposits){X+=d.dSol*(d.solPrice||p);D+=d.dSol; console.log(new Date(d.at-6*3.6e6).toISOString().slice(0,16),d.dSol,d.solPrice);}
-console.log('totalSol',D.toFixed(4),'usdAtDeposit',X.toFixed(2),'solNow',p);
-const s=await (await fetch(S+'audit-data/wallet-snapshot.json')).json().catch(()=>null); console.log('snap',JSON.stringify(s&&{total:s.totalUsd??s.total,sol:s.solUsd,coins:s.coinsUsd}));
+const w=await (await fetch(S+'audit-data/wallet.json')).json(); console.log(JSON.stringify({total:w.totalUsd,sol:w.solUsd,coins:w.coinsUsd,solPrice:w.solPrice,keys:Object.keys(w)}).slice(0,600));
