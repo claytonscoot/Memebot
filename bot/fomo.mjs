@@ -2,7 +2,7 @@
 // PAPER ONLY: nothing here buys or sells, and no live rule reads it. It ranks the screener's coins on a FOMO score,
 // opens a pretend $10 trade when a top pick is still rising, and records exactly what would have happened, so a real
 // "risky bot" plan can be judged on evidence later (owner approval needed for any real money).
-export const FOMO_VERSION = 'fomo-paper-v2.2';
+export const FOMO_VERSION = 'fomo-paper-v2.3';
 export const FP = {
   minLiq: 20000, minHolders: 300, maxTop10: 50, // floor safety (lower than the live rules on purpose; still no mint/freeze/copycat/bot-trading)
   top: 5, entryScore: 60, entryCh5m: 3,          // paper entry: a top-5 pick scoring 60+ still up 3%+ in the last 5 min
@@ -21,6 +21,7 @@ export const FP2 = {
   minCh1h: 0, minScore: 50, // v2.2 (Dec 7 paper evidence): 1h-down coins and score <50 entries lost $11.9 of $15.1 in losses
   size: 10, cost: 3, reentryMin: 30, entryScore: 0, entryCh5m: 5,
   stop: 18, beAt: 15, be: 1.5, keepAt: Infinity, keepFrac: 0, halfAt: 100, trailFrom: 30, trail: 25,
+  sellIfDownAt10: true, // v2.3: sell if below the buy price at the 10-minute mark
 };
 // v2.2 shadow B (Dec 7, owner "how can we tweak to make more profit"): same picks and prices, but once a trade has been up
 // 15% it keeps HALF of its best gain (break-even line moves up with the peak). Paper record only, side by side with A.
@@ -109,7 +110,9 @@ export function fomoStep(st, picks, px, t = Date.now(), R = FP) {
     const price = px[m]; if (!(price > 0)) { if (t - (p.seenAt || p.at) > 10 * 60e3) close(p, R === FP ? (p.lastPx || p.entry) : 0, R === FP ? 'no price for 10 min (counted at the last price)' : 'price vanished for 10 min (counted as a total loss)'); continue; }
     p.lastPx = price; p.seenAt = t; p.peak = Math.max(p.peak, price); p.low = Math.min(p.low, price);
     const g = (price / p.entry - 1) * 100, pk = (p.peak / p.entry - 1) * 100, fromPeak = (1 - price / p.peak) * 100, min = (t - p.at) / 60e3;
-    if (p.at10 == null && min >= 10) p.at10 = +g.toFixed(1);
+    if (p.at10 == null && min >= 10) { p.at10 = +g.toFixed(1);
+      // v2.3 (owner Dec 7 10:01 AM CT "Yes"): FOMO is a quick scalp. Not up at the 10-minute mark = sell.
+      if (R.sellIfDownAt10 && g < 0) { close(p, price, 'not up at 10 min (quick-scalp exit)'); continue; } }
     if (R.halfAt && !p.half && g >= R.halfAt) { p.half = true; p.halfPct = +g.toFixed(1); }
     let floor = p.entry * (1 - R.stop / 100), lbl = `stop −${R.stop}%`;
     const up = (x, l) => { if (x > floor) { floor = x; lbl = l; } };
