@@ -2,7 +2,7 @@
 // PAPER ONLY: nothing here buys or sells, and no live rule reads it. It ranks the screener's coins on a FOMO score,
 // opens a pretend $10 trade when a top pick is still rising, and records exactly what would have happened, so a real
 // "risky bot" plan can be judged on evidence later (owner approval needed for any real money).
-export const FOMO_VERSION = 'fomo-paper-v2.5';
+export const FOMO_VERSION = 'fomo-paper-v2.6';
 export const FP = {
   minLiq: 20000, minHolders: 300, maxTop10: 50, // floor safety (lower than the live rules on purpose; still no mint/freeze/copycat/bot-trading)
   top: 5, entryScore: 60, entryCh5m: 3,          // paper entry: a top-5 pick scoring 60+ still up 3%+ in the last 5 min
@@ -29,7 +29,8 @@ export const FP2 = {
 export const FP2B = {...FP2, keepAt: 15, keepFrac: 0.5};
 // v2.4 version C (owner Dec 7 5:44 PM CT idea): same picks and exits as A, but buys $3 first and adds $7 only if up at 10 minutes.
 export const FP2C = FP2; // version C became the main version (v2.5)
-export const FOMO2_LISTS = ['toptrending/5m', 'toporganicscore/5m', 'toptraded/5m', 'toptrending/1h', 'recent'];
+export const FOMO2_LISTS = ['toptrending/5m', 'toporganicscore/5m', 'toptraded/5m', 'toptrending/1h', 'recent', // v2.6 (owner Dec 7 6:50 PM CT "not looking at all the coins"): 6 more Jupiter lists
+  'toptraded/1h', 'toporganicscore/1h', 'toptrending/6h', 'toptraded/6h', 'toporganicscore/6h', 'toptrending/24h'];
 const nn = x => (x == null || x === '' || isNaN(+x)) ? null : +x;
 const r1 = x => nn(x) == null ? null : +nn(x).toFixed(1);
 // One Jupiter tokens/v2 row -> FOMO v2 candidate with the reasons it is blocked (empty = passes).
