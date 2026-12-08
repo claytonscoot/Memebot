@@ -1,0 +1,65 @@
+// Stock FOMO paper books follow the MAIN Solana bot's live rules (owner Dec 8 8:25 AM CT: "same rules as the main bot").
+// Copied (stock versions):
+//   buy needs confidence 70+ (stock score 80% + market 20%; unknown market = down market = 0)
+//   size: 35% of the book at confidence 75+, 20% at 50-74, 10% below (all-in book: whole balance, unchanged)
+//   stop = hourly swing + 3 points, never past -18%
+//   break-even: once the trade has been +10%, stop moves to entry +1.5%
+//   keep-half: once +10%, sell if it gives back to half of the best gain (only above break-even)
+//   step-add: $10 more at every +15% over the first buy, each add has its own 20% trail; no coin cap
+//   minimum loss: a losing sale needs the trade 15+ min old AND down at least 25% of its cost ($1 to $5)
+//   minimum profit: a winning sale waits until the trade has once been up $1
+//   after a loss: no re-buy of that stock for 4 h, then it needs confidence +5 (75+) for the rest of the day
+// Kept from the stock FOMO version: sell when confidence stays under 40 twice in a row (counts as a normal sale,
+// so it obeys the minimum loss / minimum profit rules above).
+export const R = {buyConf: 70, holdMin: 15, lossPct: 0.25, lossMin: 1, lossMax: 5, profitUsd: 1, be: 0.10, beFloor: 0.015,
+  keepFrom: 0.10, stepPct: 0.15, stepUsd: 10, stepTrail: 0.20, stopCap: 18, swingAdd: 3, lossBlockH: 4, lossConfAdd: 5};
+
+export function sizeUsd(cash, equity, conf, allIn) {
+  if (allIn) return cash;
+  const pct = conf >= 75 ? 0.35 : conf >= 50 ? 0.20 : 0.10;
+  return Math.min(cash, equity * pct);
+}
+
+// Hourly swing = median (high - low) / low of the last 24 one-hour bars, in %.
+export function swingStopPct(h1) {
+  const r = (h1 || []).slice(-25, -1).map(b => (b.h - b.l) / b.l * 100).filter(x => x > 0).sort((a, b) => a - b);
+  const sw = r.length ? r[Math.floor(r.length / 2)] : 5;
+  return Math.round(Math.min(R.stopCap, sw + R.swingAdd) * 10) / 10;
+}
+
+// Decide what to do with one open position at the current bid. Returns {sell: reason|null, lots: [indexes to sell],
+// add: true|false}. Never mutates cash; the caller books the trades.
+export function decide(p, bid, now, cashFree) {
+  p.high = Math.max(p.high, bid);
+  const lotsQty = (p.lots || []).reduce((a, l) => a + l.qty, 0), lotsCost = (p.lots || []).reduce((a, l) => a + l.cost, 0);
+  const pnl = (p.qty + lotsQty) * bid - (p.cost + lotsCost);
+  if (p.qty * bid - p.cost >= R.profitUsd) p.hit1 = true;
+  const gain = bid / p.entry - 1, best = p.high / p.entry - 1, age = (now - p.at) / 60e3;
+  let stop = p.entry * (1 - p.stopPct / 100);
+  if (best >= R.be) stop = Math.max(stop, p.entry * (1 + R.beFloor));
+  let why = '';
+  if (bid <= stop) why = best >= R.be ? 'break-even stop (+1.5%)' : `stop -${p.stopPct}%`;
+  else if (best >= R.keepFrom && gain <= best / 2 && gain > R.beFloor) why = `kept half of the best gain (+${(best * 100).toFixed(1)}%)`;
+  else if (p.low >= 2) why = `confidence dropped to ${p.conf}`;
+  if (why) {
+    if (pnl < 0) {
+      const need = Math.min(R.lossMax, Math.max(R.lossMin, (p.cost + lotsCost) * R.lossPct));
+      if (age < R.holdMin) { p.wait = `${why}: waiting, trade only ${Math.round(age)} min old (needs 15)`; why = ''; }
+      else if (-pnl < need) { p.wait = `${why}: waiting, down $${(-pnl).toFixed(2)} (loss sale needs $${need.toFixed(2)})`; why = ''; }
+    } else if (!p.hit1) { p.wait = `${why}: waiting, never been up $1 yet`; why = ''; }
+  }
+  if (why) p.wait = '';
+  const lots = [];
+  (p.lots || []).forEach((l, i) => { l.high = Math.max(l.high, bid); if (bid <= l.high * (1 - R.stepTrail)) lots.push(i); });
+  const nAdds = p.adds || 0;
+  const add = !why && cashFree >= R.stepUsd && bid >= p.entry * (1 + R.stepPct * (nAdds + 1));
+  return {sell: why || null, lots, add};
+}
+
+// Market 0-100 = 70% day breadth + 30% hour breadth over the watched stocks. Unknown = 0 (owner: unknown = down).
+export function marketScore(rows) {
+  const d = rows.filter(r => r.prevClose && r.px), h = rows.filter(r => r.hourAgo && r.px);
+  if (!d.length || !h.length) return 0;
+  const day = d.filter(r => r.px > r.prevClose).length / d.length, hour = h.filter(r => r.px > r.hourAgo).length / h.length;
+  return Math.round(100 * (0.7 * day + 0.3 * hour));
+}
