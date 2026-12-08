@@ -366,10 +366,28 @@ function fomoView(F = FO()) { let eq = F.cash; const open = Object.values(F.pos)
   for (const p of Object.values(F.pos)) eq += (p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0)) * (p.lastBid || p.avg);
   return {startUsd: F.startUsd, cash: r2(F.cash), equity: r2(eq), realized: r2(F.closed.reduce((a, b) => a + b.pnl, 0)), trades: F.closed.length, wins: F.closed.filter(x => x.pnl > 0).length, open, closed: F.closed.slice(0, 40), watching: fomoSt.seen, market: mkt.score, rules: 'main-bot rules (Dec 8)', error: fomoSt.err};
 }
+
+// Owner Dec 8 10:28 AM CT: "mimic our wallet ... trading like it has our money". The 3 stock paper books restart at the
+// REAL meme wallet's value (read from the live server's breaker reading: one small GET, at startup only). The $100 run
+// is archived in S.archive100 (kept, shown on request). Paper only.
+async function mirrorWallet() {
+  if (S.mirrorV === 1) return;
+  let w = null;
+  try { const r = await fetch('https://memebot-live-bots.onrender.com/state/audit-data/breaker.json', {signal: AbortSignal.timeout(15000)}); const j = await r.json(); w = +j.current; } catch (e) {}
+  if (!(w > 5)) { if (!S.mirrorWarned) say('Wallet mirror: could not read the real wallet value yet, will retry'); S.mirrorWarned = 1; return; }
+  w = r2(w);
+  S.archive100 = {at: now(), stk: S.stk, fomo: S.fomo, fomoAll: S.fomoAll};
+  const fresh = () => ({startUsd: w, cash: w, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
+  S.stk = {...fresh(), equity: [], fee: 0, slip: 0.0005};
+  S.fomo = fresh(); S.fomoAll = fresh(); S.mirrorV = 1; S.mirrorUsd = w;
+  say(`Wallet mirror: all 3 stock paper books restarted at the real wallet value $${w} (the $100 run is archived)`);
+  await save();
+}
 let live = null;   // real-money stock module, created below; does nothing unless STOCK_LIVE=on
 const stkOn = () => !!(process.env.ALPACA_KEY && process.env.ALPACA_SECRET);
 async function stocksCycle() {
   if (!stkOn()) return;
+  await mirrorWallet();
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
   try {
@@ -471,7 +489,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: fomoView(FA()), reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: fomoView(FA()), mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
