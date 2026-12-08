@@ -6,12 +6,13 @@
 //   break-even: once the trade has been +10%, stop moves to entry +1.5%
 //   keep-half: once +10%, sell if it gives back to half of the best gain (only above break-even)
 //   step-add: $10 more at every +15% over the first buy, each add has its own 20% trail; no coin cap
-//   minimum loss: a losing sale needs the trade 15+ min old AND down at least 25% of its cost ($1 to $5)
+//   minimum hold: a losing sale needs the trade 15+ min old (the 25%-of-cost minimum loss was turned OFF Dec 8 8:32 AM CT)
 //   minimum profit: a winning sale waits until the trade has once been up $1
 //   after a loss: no re-buy of that stock for 4 h, then it needs confidence +5 (75+) for the rest of the day
 // Kept from the stock FOMO version: sell when confidence stays under 40 twice in a row (counts as a normal sale,
 // so it obeys the minimum loss / minimum profit rules above).
-export const R = {buyConf: 70, holdMin: 15, lossPct: 0.25, lossMin: 1, lossMax: 5, profitUsd: 1, be: 0.10, beFloor: 0.015,
+export const R = {buyConf: 70, holdMin: 15, lossPct: 0, lossMin: 0, lossMax: 5,   // owner Dec 8 8:32 AM CT: 25% minimum loss OFF (15-min hold kept)
+  profitUsd: 1, be: 0.10, beFloor: 0.015,
   keepFrom: 0.10, stepPct: 0.15, stepUsd: 10, stepTrail: 0.20, stopCap: 18, swingAdd: 3, lossBlockH: 4, lossConfAdd: 5};
 
 export function sizeUsd(cash, equity, conf, allIn) {
