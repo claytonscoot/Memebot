@@ -273,7 +273,7 @@ async function bounceWatch() {
         dec.demote.push({bot: o, why: `swapped for ${c.symbol} (fresh hunt, owner Dec 8): it had buy confidence ${o.conf ?? '?'}, discovery ${o.score ?? 'stale'}`});
         dec.promote.push({...c, why: `fresh hunt (owner Dec 8): discovery score ${c.score}, replaced ${o.name}`});
         FL.out.push({coin: o.name, conf: o.conf, score: o.score}); FL.in.push({coin: c.symbol, score: c.score, mint: c.mint}); }
-      if (!outs.length || (n < Math.min(outs.length, 10) && now() - FL.startedAt > 15 * 60e3) || now() - FL.startedAt > 2 * 3.6e6) { FL.done = now(); FL.leftOld = outs.slice(n).map(h => h.name); say(`[funnel] fresh hunt finished: ${FL.out.length} swapped out, ${FL.in.length} new coins in${FL.leftOld.length ? ', kept (no better new coin): ' + FL.leftOld.join(', ') : ''}`); }
+      if (!outs.length || (n < Math.min(outs.length, 10) && cands.length >= 5 && now() - FL.startedAt > 15 * 60e3) || now() - FL.startedAt > 2 * 3.6e6) { FL.done = now(); FL.leftOld = outs.slice(n).map(h => h.name); say(`[funnel] fresh hunt finished: ${FL.out.length} swapped out, ${FL.in.length} new coins in${FL.leftOld.length ? ', kept (no better new coin): ' + FL.leftOld.join(', ') : ''}`); }
       fs.writeFileSync(ff, JSON.stringify(FL));
     }
   } catch (e) { say('[funnel] fresh hunt error: ' + e.message); }
