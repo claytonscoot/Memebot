@@ -1864,6 +1864,10 @@ function setVolPlan(p, price) {
 // a 40%+ crash in 15 s, freeze authority, and rug flags for mint authority, freeze, Jupiter "suspicious", dev selling.
 const RUG_WAIT = true, RUG_WAIT_MIN = Number(process.env.RUGWAIT_MIN ?? 10); // rug10-v1 (env only for engine tests)
 const MIN_PROFIT_SELL_USD = Number(process.env.MINPROFIT_USD ?? 1); // env only for engine tests (MINPROFIT_USD=0)
+// minloss-new-off (owner Dec 8 8:32 AM CT "Yes" to turning off the 25% minimum loss, then 8:33 "don't do that right now for the open
+// trades"): NEW buys carry noMinLoss and sell at their normal stop; trades open before this keep the 25% minimum loss.
+// Adopted/re-found trades keep it too. Env MINLOSS_NEW=on restores the minimum for new buys.
+const MINLOSS_NEW_OFF = process.env.MINLOSS_NEW !== 'on';
 const MIN_HOLD_MIN = Number(process.env.MINHOLD_MIN ?? 15); // env only for engine tests (MINHOLD_MIN=0)
 // minloss-size-v1 (owner Dec 5 9:05 AM CT: "a purchase under five dollars DON'T sell it for a loss unless it's one dollar"):
 // MINLOSS_MODE flat = $5 for every trade (live until the owner picks); small = under $5 in -> $1, else $5;
@@ -1930,7 +1934,7 @@ function exitReason(p, price, prev, info) {
     if (now() - (p.minHoldSaid || 0) > 10 * 60e3) { p.minHoldSaid = now(); log('Holding instead of selling (' + r[0] + '): the trade is only ' + Math.round((now() - p.at) / 60e3) + ' min old; loss-sales wait ' + MIN_HOLD_MIN + ' min after a buy.'); }
     decide('minhold_hold', {why: r[0], pnl: whole, ageMin: Math.round((now() - p.at) / 60e3)}); return null;
   }
-  const minLossUsd = minLossUsdFor(p.capIn ?? p.cost);
+  const minLossUsd = p.noMinLoss ? 0 : minLossUsdFor(p.capIn ?? p.cost); // minloss-new-off: trades bought from Dec 8 ~8:40 AM CT have no minimum loss
   if (minLossHolds(whole, r[0], minLossUsd, HARD_EXIT_RE)) {
     if (now() - (p.minLossSaid || 0) > 10 * 60e3) { p.minLossSaid = now(); log('Holding instead of selling (' + r[0] + '): the trade is down ' + usd(-whole) + ', under the $' + minLossUsd.toFixed(2) + ' loss you set before a loss-sale.'); }
     decide('minloss_hold', {why: r[0], pnl: whole, v: MINLOSS_VERSION}); return null;
@@ -2343,7 +2347,7 @@ async function settlePending(px) {
   const a = r.amounts, cost = -a.sol * px.sol;
   if ((pt.kind === 'buy' || pt.kind === 'add') && a.tok > 0) {
     if (S.pos && pt.kind === 'add') { const p = S.pos; initPosTrack(p); p.cost += cost; p.qty += a.tok; p.entry = p.cost / p.qty; p.capIn += cost; p.addLog.push({at: pt.sentAt, cost, sig: pt.sig}); }
-    else if (!S.pos) S.pos = {cost, qty: a.tok, entry: cost / a.tok, peak: cost / a.tok, low: cost / a.tok, last: px.coin, at: pt.sentAt, sig: pt.sig, capIn: cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, lateBooked: true};
+    else if (!S.pos) S.pos = {noMinLoss: MINLOSS_NEW_OFF || undefined, cost, qty: a.tok, entry: cost / a.tok, peak: cost / a.tok, low: cost / a.tok, last: px.coin, at: pt.sentAt, sig: pt.sig, capIn: cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, lateBooked: true};
     log('The ' + pt.kind + ' ' + pt.sig.slice(0, 8) + '… did go through: recorded from its transaction (' + usd(cost) + ' for ' + a.tok + ' ' + cfg.coinName + ').');
     decide('tx_landed_late', {...pt, cost, qty: a.tok});
   } else if (pt.kind === 'sell' && S.pos && a.sol > 0) {
@@ -2567,7 +2571,7 @@ async function step() {
     S.pendingTx = null;
     const h24 = high24();
     if (r.rentSol) { S.rentLog = [...(S.rentLog || []), {at: now(), sig: r.sig, sol: r.rentSol, usd: r.rentUsd}].slice(-20); }
-    S.pos = {cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin, qtyBuy: r.qty, capIn0: r.cost, buyFeeUsd: r.feeLamports != null && px.sol ? r.feeLamports / 1e9 * px.sol : null, rentUsd: r.rentUsd || 0,
+    S.pos = {noMinLoss: MINLOSS_NEW_OFF || undefined, cost: r.cost, qty: r.qty, entry: r.entry, peak: r.entry, low: r.entry, last: px.coin, at: now(), sig: r.sig, limit, rentSol: r.rentSol || 0, seen: px.coin, qtyBuy: r.qty, capIn0: r.cost, buyFeeUsd: r.feeLamports != null && px.sol ? r.feeLamports / 1e9 * px.sol : null, rentUsd: r.rentUsd || 0,
       capIn: r.cost, outSoFar: 0, parts: [], addLog: [], rulesVersion: RULES_VERSION, wkStop: WKSTOP ? wkStopFor(r.entry) : null, swStop: (() => { const sw = hourSwing(); return sw ? {v: SWSTOP_VERSION, swing: Math.round(sw.pct * 100) / 100, src: sw.src, pct: swingStopFor(sw.pct, swCeilFor(cfg.contract)), ceil: swCeilFor(cfg.contract)} : null; })(),
       ctx: {conf: S.confidence ?? null, confWhy: S.confWhy ?? null, ch24h: info?.ch24h ?? null, ch1h: info?.ch1h ?? null, liq: info?.liq ?? null, fromHigh24: h24 ? Math.round((1 - px.coin / h24) * 1000) / 10 : null, noise: noisePct(),
         mktUp: S.market && !S.market.unknown ? Math.round(S.market.up1h * 100) : null, mktMed1h: S.market?.med1h ?? null, down: !!S.downMarket, bounce: !!S.bounceBuy, plan: S.buyPlan, rules: RULES_VERSION, conf: S.confidence ?? null, confOld: S.confOld ?? null, confSize: S.confSize ?? null, adj: S.confAdj ?? null}};
