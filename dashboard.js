@@ -47,14 +47,18 @@ async function get(b) {
   }
   try { const r = await fetch(RAW + b.src + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return null; return await r.json(); } catch (e) { return null; }
 }
+let PARKED = new Map();
 async function load() {
   // auto-added coins (from the screener, after passing their own backtest)
   let auto = [];
   auto = await fromServer('auto-data/coins.json');
   if (!auto) { auto = []; try { const r = await fetch(RAW + 'auto-data/coins.json?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) auto = await r.json(); } catch (e) {} }
   const bounce = (await fromServer('bounce-data/active.json')) || [];
-  const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})))
-    .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})));
+  // park-show (owner Dec 7 10:16 PM CT "Where are the 30 coins? I only see 15"): bots parked in the shared watch pool run no
+  // thread, so their reading goes stale and the 15-minute filter hid them. They still hold a slot, so show them as parked.
+  { const Fp = await fromServer('audit-data/funnel.json'); PARKED = new Map((Fp?.pool?.parked || []).map(p => [p.mint, p])); }
+  const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), mint: x.mint, name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})))
+    .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', mint: x.mint, page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})));
   // Dec 3 review fix: one server reading of EVERYTHING in the wallet (all SOL + every coin, managed or not), and every
   // real-money trade ever made, including bots that were removed. Both are used below when available.
   const [data, snap, H, CTL] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json'), fromServer('audit-data/control.json')]);
@@ -123,6 +127,7 @@ async function load() {
   const held = liveSorted.filter(b => b.S.pos && typeof b.S.pos === 'object' && b.S.pos.cost);
   // Owner (Dec 4 10:16 PM CT): coins under $1M (and bots the server stopped) take no space. A coin with a trade always shows.
   const mcOfS = S => S?.info?.mcap ?? (S?.price && supplyOf(S) ? S.price * supplyOf(S) : null);
+  for (const b of live) { const pk = b.mint && PARKED.get(b.mint); const old = Date.now() - (b.S.updated || 0) >= 15 * 60e3; if (!b.S.pos && old && pk) { b.S = {...b.S, updated: Date.now(), waiting: 'Parked: watched cheaply, wakes up when a setup forms' + (pk.signal ? ' (' + pk.signal + ')' : ''), blocked: null}; } else if (!b.S.pos && old && /^bounce-/.test(b.key) && !live.some(o => o !== b && o.mint === b.mint)) { b.S = {...b.S, updated: Date.now(), waiting: 'Has a slot, waiting for server memory to start its bot', blocked: null}; } }
   const shown = live.filter(b => (b.S.pos && b.S.pos.qty) || (Date.now() - (b.S.updated || 0) < 15 * 60e3 && !(mcOfS(b.S) > 0 && mcOfS(b.S) < 1e6)));
   renderQuick(shown, held, H, wallet, liveClosed);
   if (!ALL) return; // everything below lives in "Show all tickers and details"
