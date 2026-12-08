@@ -450,9 +450,9 @@ function drawScreener() {
 $('filters').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; FILTER = b.dataset.f; for (const x of $('filters').querySelectorAll('button')) x.setAttribute('aria-pressed', x === b); drawScreener(); });
 $('sort').onchange = drawScreener;
 function showTab() {
-  const t = location.hash === '#tests';
-  $('realView').hidden = t; $('testView').hidden = !t;
-  $('tabReal').setAttribute('aria-selected', !t); $('tabTests').setAttribute('aria-selected', t);
+  const t = location.hash === '#tests', k = location.hash === '#kraken';
+  $('realView').hidden = t || k; $('testView').hidden = !t; if ($('krakenView')) $('krakenView').hidden = !k;
+  $('tabReal').setAttribute('aria-selected', !t && !k); $('tabTests').setAttribute('aria-selected', t); if ($('tabKraken')) $('tabKraken').setAttribute('aria-selected', k);
 }
 addEventListener('hashchange', showTab); showTab();
 loadScreener(); setInterval(loadScreener, 120e3);

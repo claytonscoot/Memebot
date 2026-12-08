@@ -155,6 +155,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <nav class="tabs" role="tablist">
   <a href="#real" id="tabReal" role="tab" aria-selected="true">Real account</a>
   <a href="#tests" id="tabTests" role="tab" aria-selected="false">Tests &amp; Screener</a>
+  <a href="#kraken" id="tabKraken" role="tab" aria-selected="false">Kraken</a>
 </nav>
 <div class="view" id="realView">
 <!-- Dec 4 (owner): one-screen default view. Display only: nothing here changes how the bots trade. -->
@@ -252,6 +253,25 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <div class="bots" id="testBots"></div>
 </div>
 </div>
+<div class="view" id="krakenView" hidden>
+<p class="note"><span class="tag test-tag">PAPER ONLY</span> Fake money on live Kraken prices. This bot has no code that can place real orders.</p>
+<section class="hero"><div class="tiny">Kraken paper account</div>
+  <div class="minis">
+    <div><span>Paper value</span><b id="kEq">–</b></div>
+    <div><span>Since start</span><b id="kAll">–</b></div>
+    <div><span>Cash</span><b id="kCash">–</b></div>
+    <div><span>Trades (wins)</span><b id="kTr">–</b></div>
+  </div>
+  <div class="now sub" id="kStatus" style="margin-top:8px;font-size:13px">Loading… (the Kraken bot can take up to a minute to wake up)</div>
+</section>
+<section class="panel" style="margin-top:16px"><h2>Real Kraken account</h2><div class="note" id="kReal" style="margin:0">–</div></section>
+<section class="panel" style="margin-top:16px"><h2>Open paper trades</h2><div id="kOpen"></div></section>
+<section class="panel" style="margin-top:16px"><h2>Recent paper sales</h2><div class="scroll"><table><thead><tr><th>Coin</th><th>When (CT)</th><th>Result</th><th>Why</th></tr></thead><tbody id="kClosed"></tbody></table></div></section>
+<section class="panel" style="margin-top:16px"><h2>Watching</h2><div id="kWatch" class="note" style="margin:0"></div></section>
+<details class="panel" style="margin-top:16px"><summary><b>Load on the servers</b></summary><div id="kLoad" class="note"></div></details>
+<details class="panel" style="margin-top:16px"><summary><b>Bot log</b></summary><pre id="kLog" style="white-space:pre-wrap;font-size:12px"></pre></details>
+</div>
 <script src="dashboard.js"></script>
+<script src="kraken-tab.js"></script>
 </body>
 </html>
