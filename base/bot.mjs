@@ -96,7 +96,9 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
         if (!list.includes(addr) || SKIP.has(sym.toUpperCase())) continue;
         const labels = (p.labels || []).join(' ');
         const c = {addr, sym, pool: p.pairAddress, poolFee: /v3|v4|CL/i.test(labels) ? 0.5 : 0.3, liq: p.liquidity?.usd || 0, mc: p.marketCap || p.fdv || 0, ageH: p.pairCreatedAt ? (now() - p.pairCreatedAt) / 36e5 : 0, vol24: p.volume?.h24 || 0};
+        const oldest = Math.max(c.ageH, best[addr]?.ageH || 0);   // a coin's age = its oldest pool, not its newest
         if (!best[addr] || c.liq > best[addr].liq) best[addr] = c;
+        best[addr].ageH = oldest;
       }
     }
     if (!Object.keys(best).length) { say('Coin list unavailable (' + st.err + '), retrying in 5 min'); return; }
@@ -189,7 +191,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     if (!upOk) return out('not up on the hour and the day');
     if (!volOk) return out('5-min volume under 2x normal');
     if (!buyOk) return out('more sellers than buyers (5 min)');
-    if (c.born && now() - c.born < 24 * 36e5) return out('pool under 1 day old');
+    if ((c.ageH || 0) < MIN_AGE_H) return out('coin under 1 day old');
     if (c.ch6 == null) return out('no 6-hour data');
     const low6 = Math.min(c.price / (1 + c.ch6 / 100), ...c.series.filter(([t]) => t > now() - 6 * 36e5).map(x => x[1]));
     if (!(c.price >= 1.25 * low6)) return out(`not a runner (only ${r2((c.price / low6 - 1) * 100)}% over 6-h low)`);
