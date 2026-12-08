@@ -973,6 +973,11 @@ function lossStop(total, src) {
   let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
   h.push([now(), +total.toFixed(2)]); h = h.filter(([t]) => t >= now() - 7 * 864e5); // keep a week of readings (survives restarts via memory)
   fs.writeFileSync(f, JSON.stringify(h));
+  // eq-long (owner Dec 8, wallet graph): one reading per 30 min, kept a year, so the dashboard graph loads a small
+  // file (~1.5 KB a day) instead of the 2-minute readings. First run backfills from the week above. Display only.
+  try { const fl = `${branchDir('audit-data')}/equity-long.json`; let L = []; try { L = JSON.parse(fs.readFileSync(fl, 'utf8')); } catch (e) {}
+    if (!L.length) for (const p of h) if (!L.length || p[0] - L[L.length - 1][0] >= 30 * 60e3) L.push(p);
+    if (!L.length || now() - L[L.length - 1][0] >= 30 * 60e3) { L.push([now(), +total.toFixed(2)]); fs.writeFileSync(fl, JSON.stringify(L.filter(([t]) => t >= now() - 365 * 864e5))); } } catch (e) {}
   const ctl = readCtl(), from = Math.max(now() - 24 * 3.6e6, ctl.resumedAt || 0), day = h.filter(([t]) => t >= from);
   const hi = Math.max(...day.map(x => x[1])), last2 = day.slice(-2);
   // two readings in a row at or under 40% of the day's high (one odd reading can't trigger it)

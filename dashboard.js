@@ -510,12 +510,59 @@ async function loadMoney() {
   if (Math.abs(RR) > 1e-6) rows.push(['Rent refunds (empty coin accounts closed)', RR * p, `${refunds.length} accounts closed. Not deposits.`]);
   if (Math.abs(O) > 1e-6) rows.push(['Failed transactions and other moves', O * p, `${others.length} transactions (${A.failedTx || 0} failed transactions, each still paid a network fee)`]);
   const now = A.solNow * p + T;
-  deposited = X; depSol = D; solNowPx = p; walletNet = now - X; showProgress();
+  deposited = X; depSol = D; solNowPx = p; walletNet = now - X; showProgress(); EQ_DEPS = A.deposits.map(d => [typeof d.at === 'number' ? d.at : Date.parse(d.at), d.dSol * (d.solPrice || p)]); drawEq();
   $('money').innerHTML = rows.map(([k, v, n]) => `<tr><td style="white-space:normal">${esc(k)}<div class="n">${esc(n)}</div></td><td class="${v >= 0 ? 'up' : 'dn'}" style="text-align:right;white-space:nowrap">${v >= 0 ? '+' : '\u2212'}$${Math.abs(v).toFixed(2)}</td></tr>`).join('')
     + `<tr><td style="white-space:normal"><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
   $('moneyNote').textContent = (SNAP ? '' : 'Coin values are only the open trades right now (whole-wallet reading not available). ') + 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
 }
 setInterval(() => { if (document.visibilityState !== 'hidden') loadMoney(); }, 60e3);
+// eq-chart (owner Dec 8 "line graph at the top ... my wallet history ... versus what we're trying to get back"):
+// wallet value (cash + open trades) every 30 min since the start, against the money put in (steps up at each deposit).
+// Reads the small equity-long.json (one reading per 30 min) every 10 min only, to save server bandwidth.
+var EQ_DEPS = null, EQ_L = null, EQ_AT = 0;
+async function loadEq() {
+  try {
+    if (!EQ_L || Date.now() - EQ_AT > 10 * 60e3) { const L = await fromServer('audit-data/equity-long.json'); if (Array.isArray(L) && L.length) { EQ_L = L; EQ_AT = Date.now(); } }
+    drawEq();
+  } catch (e) { console.log('eq chart', e.message); }
+}
+function drawEq() {
+  const box = document.getElementById('eqChart'); if (!box) return;
+  if (!Array.isArray(EQ_L) || EQ_L.length < 2) { box.hidden = true; return; }
+  const deps = (EQ_DEPS || []).filter(d => Number.isFinite(d[0]) && d[1] > 0).sort((a, b) => a[0] - b[0]);
+  const pts = EQ_L.map(([t, v]) => [t, v]).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  if (lastWallet != null && lastWallet > 0) pts.push([Date.now(), lastWallet]);
+  const t0 = deps.length ? Math.min(deps[0][0], pts[0][0]) : pts[0][0], t1 = Date.now();
+  const putIn = t => deps.reduce((a, d) => a + (d[0] <= t ? d[1] : 0), 0);
+  const putNow = deps.length ? putIn(t1) : (deposited || 0);
+  const vals = pts.map(p => p[1]).concat(putNow ? [putNow] : []), lo0 = Math.min(...vals), hi0 = Math.max(...vals), pad = Math.max(2, (hi0 - lo0) * 0.08);
+  const lo = Math.max(0, lo0 - pad), hi = hi0 + pad;
+  const W = 340, H = 150, L = 34, R = 8, T = 10, B = 20;
+  const x = t => L + (t - t0) / Math.max(1, t1 - t0) * (W - L - R), y = v => T + (hi - v) / Math.max(1e-9, hi - lo) * (H - T - B);
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join(' ');
+  let dep = '';
+  if (deps.length) { const s0 = Math.max(t0, deps[0][0]); let v = putIn(s0); dep = `M${x(s0).toFixed(1)} ${y(v).toFixed(1)}`; for (const d of deps) if (d[0] > s0) { dep += ` L${x(d[0]).toFixed(1)} ${y(v).toFixed(1)}`; v += d[1]; dep += ` L${x(d[0]).toFixed(1)} ${y(v).toFixed(1)}`; } dep += ` L${x(t1).toFixed(1)} ${y(v).toFixed(1)}`; }
+  else if (putNow) dep = `M${x(t0).toFixed(1)} ${y(putNow).toFixed(1)} L${x(t1).toFixed(1)} ${y(putNow).toFixed(1)}`;
+  // grid: 3 dollar levels, one tick per day (CT)
+  let grid = '';
+  for (let i = 0; i < 3; i++) { const v = lo + (hi - lo) * (i + 0.5) / 3, yy = y(v).toFixed(1); grid += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--rule)" stroke-width=".6"/><text x="${L - 4}" y="${(+yy + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="var(--mute)">$${Math.round(v)}</text>`; }
+  const days = (t1 - t0) / 864e5, step = days > 20 ? 7 : days > 8 ? 2 : 1;
+  const d0 = new Date(new Date(t0).toLocaleString('en-US', {timeZone: 'America/Chicago'})); d0.setHours(24, 0, 0, 0);
+  const off = new Date(t0).getTime() - new Date(new Date(t0).toLocaleString('en-US', {timeZone: 'America/Chicago'})).getTime();
+  for (let k = 0, t = d0.getTime() + off; t < t1 && k < 60; t += step * 864e5, k++) { const xx = x(t).toFixed(1); grid += `<line x1="${xx}" x2="${xx}" y1="${T}" y2="${H - B}" stroke="var(--rule)" stroke-width=".4"/><text x="${xx}" y="${H - 6}" text-anchor="middle" font-size="9" fill="var(--mute)">${new Date(t).toLocaleDateString('en-US', {timeZone: 'America/Chicago', month: 'short', day: 'numeric'})}</text>`; }
+  const now = pts[pts.length - 1][1], gap = now - putNow, col = gap >= 0 ? 'var(--up)' : 'var(--dn)';
+  const best = pts.reduce((a, p) => p[1] > a[1] ? p : a, pts[0]);
+  box.hidden = false;
+  box.innerHTML = `<div style="font-size:13px;font-weight:600;margin-bottom:2px">Wallet vs money put in</div>
+<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;max-width:560px" role="img" aria-label="Wallet value over time compared with the money deposited">${grid}
+${dep ? `<path d="${dep}" fill="none" stroke="var(--mute)" stroke-width="1.4" stroke-dasharray="4 3"/>` : ''}
+<path d="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="${x(pts[pts.length - 1][0]).toFixed(1)}" cy="${y(now).toFixed(1)}" r="3" fill="${col}"/></svg>
+<div class="sub" style="font-size:12px;line-height:1.45">
+<span style="color:${col};font-weight:600">━ Wallet ${usd(now)}</span> &nbsp; <span>┅ Put in ${usd(putNow)}</span><br>
+${gap >= 0 ? `Up ${usd(gap)} on what you put in.` : `${usd(-gap)} to get back to even.`} Then the goal is your earlier $${GOAL} loss: ${usd(Math.max(0, putNow + GOAL - now))} to go in total. Best so far ${usd(best[1])} (${new Date(best[0]).toLocaleDateString('en-US', {timeZone: 'America/Chicago', month: 'short', day: 'numeric'})}).</div>`;
+}
+loadEq(); setInterval(() => { if (document.visibilityState !== 'hidden') loadEq(); }, 75e3);
 // Dec 4 fix: the hunt board and server-health box below sit outside this block and could not see these helpers
 // ('fromServer is not defined'), so they never loaded. Share them.
 Object.assign(globalThis, {fromServer, $, esc, ago, sgn, usd, short, bandOf});
