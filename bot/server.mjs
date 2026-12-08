@@ -254,6 +254,10 @@ async function bounceWatch() {
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
+  // never-bought pin: the coins brought in for the owner stay on the hunt list 24 h (normal rotation can't swap them out)
+  try { const FLp = JSON.parse(fs.readFileSync(`${dir}/funnel-flush.json`, 'utf8')); if (FLp.mode === 'never-bought' && now() - FLp.reqAt < 864e5) {
+    const pin = new Set((FLp.in || []).map(c => c.mint)), before = dec.demote.length; dec.demote = dec.demote.filter(d => !pin.has(d.bot.mint));
+    const cut = before - dec.demote.length; if (cut > 0) dec.promote = dec.promote.slice(0, Math.max(0, dec.promote.length - cut)); } } catch (e) {}
   // fresh-hunt (owner Dec 8 9:42 AM CT "Rotate the coins in the hunt give me all new ones that have a high confidence"): one-time
   // swap of every hunt bot that was idle when bot/rotate-now.json was committed for the best-scoring new safe $1M+ coins. Bots
   // holding or buying a trade are never touched; same safety/$1M/calm-coin filters as normal rotation; swapped-out coins can't
@@ -262,18 +266,22 @@ async function bounceWatch() {
     let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/rotate-now.json`, 'utf8')); } catch (e) {}
     const ff = `${dir}/funnel-flush.json`; let FL = {}; try { FL = JSON.parse(fs.readFileSync(ff, 'utf8')); } catch (e) {}
     const reqAt = Date.parse(req?.at || '');
-    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: []}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
+    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
     if (FL.reqAt && !FL.done) {
       const gone = new Set(dec.demote.map(d => d.bot.mint)), taken = new Set(dec.promote.map(c => c.mint)), old = new Set(FL.old);
       const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
-      const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin).sort((x, y) => y.score - x.score);
-      const n = Math.min(10, outs.length, ins.length);
+      // never-bought (owner Dec 8 10:25 AM CT "Rotate the coins in hunt with ones that we've never bought before I want to see 10"):
+      // only coins no bot has ever traded (no sale, no open or past position in any state file); calm coins allowed; stops at `count`.
+      const nb = FL.mode === 'never-bought', bought = new Set();
+      if (nb) for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
+      const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && (nb ? !bought.has(c.mint) : (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin)).sort((x, y) => y.score - x.score);
+      const n = Math.min(10, outs.length, ins.length, Math.max(0, (FL.count || 99) - FL.in.length));
       FL.last = {at: now(), outs: outs.length, cands: cands.length, ins: ins.length, top: cands.slice().sort((x, y) => y.score - x.score).slice(0, 20).map(c => `${c.symbol} ${c.score} sw${c.swing == null ? '?' : c.swing.toFixed(1)}`), list: list.length, hunt: hunt.length};
       for (let i = 0; i < n; i++) { const o = outs[i], c = ins[i]; const fm = fmem[o.mint] ||= {}; fm.demotedAt = now(); fm.flushBlockUntil = now() + 2 * 3.6e6;
         dec.demote.push({bot: o, why: `swapped for ${c.symbol} (fresh hunt, owner Dec 8): it had buy confidence ${o.conf ?? '?'}, discovery ${o.score ?? 'stale'}`});
         dec.promote.push({...c, why: `fresh hunt (owner Dec 8): discovery score ${c.score}, replaced ${o.name}`});
         FL.out.push({coin: o.name, conf: o.conf, score: o.score}); FL.in.push({coin: c.symbol, score: c.score, mint: c.mint}); }
-      if (!outs.length || (n < Math.min(outs.length, 10) && cands.length >= 5 && now() - FL.startedAt > 15 * 60e3) || now() - FL.startedAt > 2 * 3.6e6) { FL.done = now(); FL.leftOld = outs.slice(n).map(h => h.name); say(`[funnel] fresh hunt finished: ${FL.out.length} swapped out, ${FL.in.length} new coins in${FL.leftOld.length ? ', kept (no better new coin): ' + FL.leftOld.join(', ') : ''}`); }
+      if (!outs.length || FL.in.length >= (FL.count || 99) || (n < Math.min(outs.length, 10) && cands.length >= 5 && now() - FL.startedAt > 15 * 60e3) || now() - FL.startedAt > 2 * 3.6e6) { FL.done = now(); FL.leftOld = outs.slice(n).map(h => h.name); say(`[funnel] fresh hunt finished: ${FL.out.length} swapped out, ${FL.in.length} new coins in${FL.leftOld.length ? ', kept (no better new coin): ' + FL.leftOld.join(', ') : ''}`); }
       fs.writeFileSync(ff, JSON.stringify(FL));
     }
   } catch (e) { say('[funnel] fresh hunt error: ' + e.message); }
