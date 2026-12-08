@@ -8,7 +8,7 @@ pg.on('requestfailed', r => reqs.push('FAILED ' + r.url() + ' ' + (r.failure()?.
 pg.on('response', r => { if (r.status() >= 400) reqs.push(r.status() + ' ' + r.url()); });
 await pg.goto('https://memebot-practice.onrender.com/dashboard.html?t=' + Date.now(), {waitUntil: 'networkidle', timeout: 60000});
 await pg.waitForTimeout(20000);
-const txt = await pg.evaluate(() => document.body.innerText);
+const txt = await pg.evaluate(() => document.body.innerText); await pg.screenshot({path: "shot.png"}); console.log("EQ", await pg.evaluate(() => { const e = document.getElementById("eqChart"); return e ? (e.hidden ? "hidden" : e.innerText + " | svgW " + e.querySelector("svg")?.getBoundingClientRect().width) : "none"; }));
 console.log('TEXT', txt.slice(0, 2500));
 console.log('ERRS', JSON.stringify(errs.slice(0, 15), null, 1));
 console.log('REQS', JSON.stringify(reqs.slice(0, 15), null, 1));
