@@ -168,6 +168,8 @@ details[open]>summary .chev{transform:rotate(180deg)}
     <div><span>Buys today</span><b id="qTrades">–</b></div>
   </div>
   <div id="qAll" class="now" style="margin:8px 0 2px;font-size:15px"></div>
+  <div class="now sub" style="margin:2px 0 4px;font-size:13px;word-break:break-all">Bot wallet: <span id="botAddr">8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra</span> <button type="button" id="copyAddr" style="margin-left:6px;padding:4px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-size:13px">Copy</button> <a href="https://solscan.io/account/8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra" target="_blank" rel="noopener">Solscan</a></div>
+<script>document.getElementById('copyAddr').onclick = function () { var b = this, t = document.getElementById('botAddr').textContent; try { navigator.clipboard.writeText(t).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); }); } catch (e) { var r = document.createRange(); r.selectNodeContents(document.getElementById('botAddr')); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } };</script>
   <div id="switchBox" class="now" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
 <div id="walletAlert" class="now dn" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
 <div id="pauseBox" class="pausebox"></div>
