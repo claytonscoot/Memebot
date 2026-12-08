@@ -8,9 +8,9 @@
 // paper book leaves a coin the real position is sold the same cycle.
 //
 // Data (all free, no keys):
-//   GeckoTerminal  - Base pool discovery only (trending + top volume): 2 calls every 30 min, retry in 5 min after a refusal.
-//                    Kept tiny because the live Solana bots also use GeckoTerminal from Render (Dec 8: first call got 429).
-//                    The 6-hour low comes from our own price record plus DexScreener's 6-hour change, not from candles.
+//   GeckoTerminal  - NOT used (Render's shared address gets 429; the live Solana bots need it).
+//   DexScreener    - coin list every 15 min (~10 calls) and the 6-hour change; the 6-hour low = our own price record
+//                    plus DexScreener's 6-hour change, not candles.
 //   DexScreener    - live price, liquidity, market cap, 5-min volume and buys/sells for up to 30 coins, one call per 30 s.
 //   honeypot.is    - buy/sell simulation: honeypot, buy tax, sell tax.
 //   GoPlus         - contract checks: owner renounced / dangerous powers, open source, holders, LP lock, top holders.
@@ -35,7 +35,6 @@ import {makeBaseLive} from './live.mjs';
 const START = Number(process.env.BASE_START_USD || 100);
 const STRAT = 'base-mom-v1';
 const KEY = 'base:paper:v1';
-const GT = 'https://api.geckoterminal.com/api/v2';
 const DS = 'https://api.dexscreener.com';
 const MIN_MC = 1e6, MIN_LIQ = 50e3, MIN_AGE_H = 24, MAX_TAX = 5, GAS = 0.03, SLIP = 0.003, MAX_RT_COST = 2.5;
 const SIZE_PCT = 0.20, DAY_LOSS = 10, WATCH_N = 25;
@@ -52,7 +51,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   let S = {strat: STRAT, startUsd: START, cash: START, pos: {}, closed: [], equity: [], lastSell: {}, day: {key: dayKey(), realized: 0}, log: [], startedAt: now(), real: null};
   const realBook = () => (S.real ||= {pos: {}, closed: [], fails: {}, day: {key: dayKey(), realized: 0, startEq: null}});
   let ethUsd = 0, dirty = false;
-  const WETH = '0x4200000000000000000000000000000000000006';
+  const WETH = '0x4200000000000000000000000000000000000006', USDC_ADDR = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
   const coins = {};   // addr -> {sym, pool, poolFee, ageH, mc, liq, price, m5vol, h1vol, buys5, sells5, ch1, ch24, series:[[t,p]], h1:{t,c}, safe:{t,ok,why,sellTax,buyTax,...}}
   const st = {gt: 0, gtErr: 0, ds: 0, dsErr: 0, hp: 0, gp: 0, lastPrices: 0, lastDiscover: 0, kv: '', err: ''};
   const say = m => { const l = `${ct()} ${m}`; console.log('[base] ' + m); S.log.unshift(l); S.log.length = Math.min(S.log.length, 80); onLog(l); };
@@ -72,30 +71,40 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     q[name] = p.catch(() => {});
     return p;
   }
-  const gt = path => { st.gt++; return getJson('gt', GT + path, 8000).catch(e => { st.gtErr++; throw e; }); };
 
   // ---------- discovery ----------
+  // Coin list from DexScreener only (GeckoTerminal refuses Render's shared address: 429 on Dec 8, and the live Solana
+  // bots need it more). Sources: boosted/top/latest Base tokens, Base WETH and USDC pools, and a "base" search.
+  // Then one batch lookup per 30 coins for market cap, liquidity, age and volume.
   async function discover() {
-    const found = [];
-    for (const path of ['/networks/base/trending_pools?page=1', '/networks/base/pools?sort=h24_volume_usd_desc&page=1']) {
-      try { const j = await gt(path); found.push(...(j.data || [])); } catch (e) { st.err = 'discover: ' + e.message; break; }
+    const ds = path => { st.ds++; return getJson('ds', DS + path, 1100).catch(e => { st.dsErr++; st.err = 'discover: ' + e.message; return null; }); };
+    const cand = new Set();
+    for (const path of ['/token-boosts/top/v1', '/token-boosts/latest/v1', '/token-profiles/latest/v1']) {
+      const j = await ds(path); for (const x of Array.isArray(j) ? j : []) if (x.chainId === 'base' && x.tokenAddress) cand.add(x.tokenAddress.toLowerCase());
     }
-    if (!found.length) { say('Coin list refused by GeckoTerminal (' + st.err + '), retrying in 5 min'); return; }
-    const best = {};
-    for (const p of found) {
-      const a = p.attributes || {}, addr = (p.relationships?.base_token?.data?.id || '').replace(/^base_/, '').toLowerCase();
-      const sym = (a.name || '').split(' / ')[0].trim(); if (!addr || SKIP.has(sym.toUpperCase())) continue;
-      const liq = +a.reserve_in_usd || 0, mc = +a.market_cap_usd || +a.fdv_usd || 0, ageH = (now() - Date.parse(a.pool_created_at || 0)) / 36e5;
-      const fee = Number((/([\d.]+)%/.exec(a.name || '') || [])[1]) || 0.3;
-      const c = {addr, sym, pool: a.address, poolFee: fee, liq, mc, ageH, vol24: +(a.volume_usd?.h24) || 0};
-      if (!best[addr] || c.liq > best[addr].liq) best[addr] = c;
+    for (const path of [`/token-pairs/v1/base/${WETH}`, `/token-pairs/v1/base/${USDC_ADDR}`, '/latest/dex/search?q=base%20meme', '/latest/dex/search?q=WETH%20base']) {
+      const j = await ds(path); const arr = Array.isArray(j) ? j : j?.pairs || [];
+      for (const p of arr) if (p.chainId === 'base') for (const t of [p.baseToken, p.quoteToken]) if (t?.address) cand.add(t.address.toLowerCase());
     }
+    for (const a of [WETH, USDC_ADDR]) cand.delete(a);
+    const list = [...cand].slice(0, 150), best = {};
+    for (let i = 0; i < list.length; i += 30) {
+      const arr = await ds(`/tokens/v1/base/${list.slice(i, i + 30).join(',')}`);
+      for (const p of Array.isArray(arr) ? arr : []) {
+        const addr = (p.baseToken?.address || '').toLowerCase(), sym = p.baseToken?.symbol || '?';
+        if (!list.includes(addr) || SKIP.has(sym.toUpperCase())) continue;
+        const labels = (p.labels || []).join(' ');
+        const c = {addr, sym, pool: p.pairAddress, poolFee: /v3|v4|CL/i.test(labels) ? 0.5 : 0.3, liq: p.liquidity?.usd || 0, mc: p.marketCap || p.fdv || 0, ageH: p.pairCreatedAt ? (now() - p.pairCreatedAt) / 36e5 : 0, vol24: p.volume?.h24 || 0};
+        if (!best[addr] || c.liq > best[addr].liq) best[addr] = c;
+      }
+    }
+    if (!Object.keys(best).length) { say('Coin list unavailable (' + st.err + '), retrying in 5 min'); return; }
     const ok = Object.values(best).filter(c => c.mc >= MIN_MC && c.liq >= MIN_LIQ && c.ageH >= MIN_AGE_H).sort((a, b) => b.vol24 - a.vol24).slice(0, WATCH_N);
     const keep = new Set([...ok.map(c => c.addr), ...Object.keys(S.pos), ...Object.keys(S.real?.pos || {})]);
     for (const a of Object.keys(coins)) if (!keep.has(a)) delete coins[a];
     for (const c of ok) coins[c.addr] = Object.assign(coins[c.addr] || {series: []}, {sym: c.sym, pool: c.pool, poolFee: c.poolFee, ageH: c.ageH, mc: c.mc, liq: c.liq});
     st.lastDiscover = now();
-    say(`Watching ${Object.keys(coins).length} Base coins ($1M+ MC, $50k+ liquidity, 1 day+ old): ${ok.slice(0, 12).map(c => c.sym).join(', ')}${ok.length > 12 ? '…' : ''}`);
+    say(`Watching ${Object.keys(coins).length} Base coins (of ${list.length} found; $1M+ MC, $50k+ liquidity, 1 day+ old): ${ok.slice(0, 12).map(c => c.sym).join(', ')}${ok.length > 12 ? '…' : ''}`);
   }
 
   // ---------- live prices (DexScreener, one call for up to 30 coins) ----------
@@ -118,14 +127,6 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
       c.series.push([t, price]); while (c.series.length && t - c.series[0][0] > 375 * 60e3) c.series.shift();
     }
     st.lastPrices = t;
-  }
-
-  // ---------- hourly candles (GeckoTerminal), cached 30 min ----------
-  async function hourly(c) {
-    if (c.h1 && now() - c.h1.t < 30 * 60e3) return c.h1;
-    const j = await gt(`/networks/base/pools/${c.pool}/ohlcv/hour?aggregate=1&limit=30&currency=usd`);
-    const rows = (j.data?.attributes?.ohlcv_list || []).map(r => ({t: r[0] * 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5]})).sort((a, b) => a.t - b.t);
-    return (c.h1 = {t: now(), rows});
   }
 
   // ---------- rug checks: honeypot.is + GoPlus, cached 60 min (10 min while holding) ----------
@@ -297,7 +298,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   async function cycle() {
     if (busy) return; busy = true;
     try {
-      if (now() - st.lastDiscover > 30 * 60e3 && now() - (st.discoverTry || 0) > 5 * 60e3) { st.discoverTry = now(); await discover(); }
+      if (now() - st.lastDiscover > 15 * 60e3 && now() - (st.discoverTry || 0) > 5 * 60e3) { st.discoverTry = now(); await discover(); }
       await prices();
       for (const a of Object.keys(S.pos)) await manage(a);
       if (live.keyOk) await realSync();
