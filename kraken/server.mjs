@@ -246,6 +246,7 @@ async function stocksCycle() {
     if (!stk.clock || now() - stk.clockAt > 5 * 60e3) {
       const base = process.env.ALPACA_TRADING_URL || 'https://paper-api.alpaca.markets';   // clock only; paper URL on purpose
       stk.clock = await alpaca(base + '/v2/clock'); stk.clockAt = now();
+      if (!stk.keyOk) { stk.keyOk = true; const a = await alpaca(base + '/v2/account').catch(() => null); say(`Alpaca key OK (${base.includes('paper') ? 'paper' : 'LIVE'} endpoint)${a ? ', account ' + a.status + ', paper cash $' + r2(+a.cash) : ''}. Session now: ${SESSION_NAME[stkSession()]}`); }
     }
     const sess = stkSession(); stk.session = sess;
     const held = Object.keys(B.pos).filter(k => !k.endsWith(':last'));
