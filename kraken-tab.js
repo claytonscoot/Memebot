@@ -14,6 +14,7 @@
     try {
       const r = await fetch(KR + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(70000)});
       const s = await r.json();
+      for (const id of ['kEq', 'kReal', 'kOpen', 'kClosed', 'kWatch']) { const sec = g(id).closest && g(id).closest('section'); if (sec) sec.hidden = s.cryptoOn === false; }   // owner Dec 8: stocks only
       const all = s.equity - s.startUsd;
       g('kEq').textContent = usd(s.equity);
       g('kAll').innerHTML = `<span class="${cls(all)}">${sgn(all)}</span>`;
