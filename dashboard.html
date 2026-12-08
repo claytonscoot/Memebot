@@ -183,7 +183,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <!-- Dec 4 (owner): recent sales near the top, losses in red. Display only. -->
 <details class="row fold" id="salesFold"><summary><div class="l"><b>Recent sales</b><span class="sub" id="salesNote">Sold trades, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more"><div class="list" id="qSales"></div></div></details>
-<details class="row fold" id="fomoFold" hidden><summary><div class="l"><b>FOMO picks (paper only)</b><span class="sub" id="fomoNote">Top 5 hot coins and pretend $10 trades. No real money.</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<details class="row fold" id="fomoFold"><summary><div class="l"><b>FOMO stocks (paper only)</b><span class="sub" id="fomoNote">Buys and sells stocks that are running today. No real money.</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more"><div id="fomoBox" style="padding:8px 14px"></div></div></details>
 <details class="row fold" id="allDetails"><summary><div class="l"><b>Show all tickers and details</b><span class="sub" id="allNote">Every coin watched, full trade cards, hunt board, skipped buys, history</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more" id="allMore">
@@ -280,6 +280,9 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <section class="panel" style="margin-top:16px"><h2>Open stock trades</h2><div id="sOpen"></div></section>
 <section class="panel" style="margin-top:16px"><h2>Recent stock sales</h2><div class="scroll"><table><thead><tr><th>Stock</th><th>When (CT)</th><th>Result</th><th>Why</th></tr></thead><tbody id="sClosed"></tbody></table></div></section>
 <section class="panel" style="margin-top:16px"><h2>Stocks: watching</h2><div id="sWatch" class="note" style="margin:0"></div></section>
+<section class="panel" style="margin-top:16px"><h2>Stock FOMO (paper): $3 then +$7</h2><div id="fNorm" class="note" style="margin:0">–</div></section>
+<section class="panel" style="margin-top:16px"><h2>Stock FOMO ALL-IN test (paper): whole balance, one at a time</h2><div id="fAll" class="note" style="margin:0">–</div></section>
+<section class="panel" style="margin-top:16px"><h2>Real stock account (Alpaca)</h2><div id="sLive" class="note" style="margin:0">–</div></section>
 <details class="panel" style="margin-top:16px"><summary><b>Load on the servers</b></summary><div id="kLoad" class="note"></div></details>
 <details class="panel" style="margin-top:16px"><summary><b>Bot log</b></summary><pre id="kLog" style="white-space:pre-wrap;font-size:12px"></pre></details>
 </div>

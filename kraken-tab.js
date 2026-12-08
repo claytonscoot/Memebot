@@ -14,6 +14,7 @@
     try {
       const r = await fetch(KR + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(70000)});
       const s = await r.json();
+      for (const id of ['kEq', 'kReal', 'kOpen', 'kClosed', 'kWatch']) { const sec = g(id).closest && g(id).closest('section'); if (sec) sec.hidden = s.cryptoOn === false; }   // owner Dec 8: stocks only
       const all = s.equity - s.startUsd;
       g('kEq').textContent = usd(s.equity);
       g('kAll').innerHTML = `<span class="${cls(all)}">${sgn(all)}</span>`;
@@ -38,6 +39,18 @@
         g('sClosed').innerHTML = K.closed.length ? K.closed.slice(0, 25).map(c => `<tr><td>${e(c.base)}</td><td>${ct(c.at)}</td><td class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</td><td>${e(c.why)}</td></tr>`).join('') : '<tr><td colspan="4">No stock sales yet.</td></tr>';
         g('sWatch').innerHTML = K.watching.map(w => `<b>${e(w.base)}</b>: ${e(w.why)}`).join(' · ') || 'Starting…';
       }
+      const fomoBox = (id, F) => {
+        if (!K.on || !F) { g(id).textContent = 'Starts once stocks are on.'; return; }
+        const all = F.equity - F.startUsd;
+        g(id).innerHTML = `Value <b>${usd(F.equity)}</b> (<span class="${cls(all)}">${sgn(all)}</span> since start) · cash ${usd(F.cash)} · ${F.trades} sales, ${F.wins} wins${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`
+          + (F.open.length ? '<div style="margin-top:6px">' + F.open.map(p => `<div><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b> · confidence ${p.conf ?? '–'} · stop -${p.stopPct}% · up ${(+p.dayGain).toFixed(1)}% today${p.added ? ' · added $7' : ''}</div>`).join('') + '</div>' : '<div>No open trades.</div>')
+          + (F.closed.length ? '<div style="margin-top:6px">' + F.closed.slice(0, 10).map(c => `<div>${e(c.base)} ${ct(c.at)}: <span class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</span> · ${e(c.why)} · held ${c.heldMin} min${c.shadow10 != null && c.shadow10 !== 'same as real' ? ' · 10-min rule would have made ' + sgn(c.shadow10) : ''}</div>`).join('') + '</div>' : '')
+          + (F.watching && F.watching.length ? '<div class="sub" style="margin-top:6px">Running stocks: ' + F.watching.slice(0, 12).map(w => `${e(w.base)} +${(+w.ch).toFixed(0)}%${w.conf != null ? ' (conf ' + w.conf + ')' : ''}: ${e(w.why)}`).join(' · ') + '</div>' : '');
+      };
+      fomoBox('fNorm', K.fomo); fomoBox('fAll', K.fomoAll);
+      const LV = K.live;
+      g('sLive').innerHTML = !LV ? 'Not checked yet.' : `${LV.keyLive ? 'Key works' : 'Key not working'}${LV.account ? ` · account ${e(LV.account.status)} · cash <b>${usd(LV.account.cash)}</b>` : ''} · real trading <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.kill ? ' · KILL SWITCH ON' : ''} · ${LV.tradePct}% per trade · stops new buys after −$${LV.dailyLossUsd} in a day${LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''}`
+        + (LV.open.length ? '<div>' + LV.open.map(p => `<div><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b> · stop ${p.stopPct.toFixed(1)}%</div>`).join('') + '</div>' : '');
       const L = s.load;
       g('kLoad').innerHTML = `Kraken bot (its own free server): <b>${L.memoryMB} MB</b> memory, <b>${L.cpuPct}%</b> CPU, <b>${L.krakenReqLastHour}</b> Kraken requests this hour (${L.krakenErrLastHour} errors)${K.on ? `, <b>${K.reqLastHour}</b> Alpaca requests (${K.errLastHour} errors)` : ''}.<br>Live Solana bots: 0 MB, 0% CPU, 0 requests used by this bot. It never calls Jupiter or Solana.<br>Saved data: ${e(L.kv || 'not saved yet')}`;
       g('kLog').textContent = s.log.join('\n');
@@ -45,4 +58,25 @@
     busy = false;
   }
   addEventListener('hashchange', loadKraken); loadKraken(); setInterval(loadKraken, 60e3);
+
+  // Main-view "FOMO stocks" fold (owner Dec 8 7:42 AM CT): the stock FOMO paper bot's buys and sells of running stocks.
+  // Display only. Reads the same separate Kraken/stock server; refreshes every minute while the page is visible.
+  async function loadStockFomo() {
+    const box = g('fomoBox'); if (!box || document.hidden) return;
+    try {
+      const r = await fetch(KR + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(70000)});
+      const K = (await r.json()).stocks || {};
+      if (!K.on) { g('fomoNote').textContent = 'Stock bot is off.'; return; }
+      const sum = F => { const all = F.equity - F.startUsd; return `${usd(F.equity)} (${sgn(all)}), ${F.trades} sales, ${F.wins} wins`; };
+      g('fomoNote').textContent = `Normal: ${sum(K.fomo)} · All-in: ${sum(K.fomoAll)} · ${K.session}. No real money.`;
+      const book = (title, F) => `<h3 class="hs">${title}</h3>`
+        + (F.open.length ? F.open.map(p => `<div class="hrow"><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b><div class="sub">Confidence ${p.conf ?? '–'} (sells under 40) · stop -${p.stopPct}% · stock up ${(+p.dayGain).toFixed(1)}% today${p.added ? ' · added $7' : ''} · bought ${ct(p.at)} CT</div></div>`).join('') : '<div class="empty">No open trade.</div>')
+        + (F.closed.length ? '<div class="sub" style="margin:4px 0 8px">Recent sales: ' + F.closed.slice(0, 8).map(c => `${e(c.base)} <span class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</span> ${e(c.why)}, ${ct(c.at)}`).join(' · ') + '</div>' : '');
+      const w = (K.fomo.watching || []).slice(0, 10);
+      box.innerHTML = '<p class="note" style="margin:0 0 6px">Paper only. Finds stocks up 5%+ today (Alpaca top gainers, $2+) that are still rising on volume. Buys at confidence 60+, sells when confidence stays under 40, hard stop = a third of the day gain (4–18%), keeps half the best gain after +10%. Never re-buys a stock that lost today. Runs 8:30 AM – 7 PM CT.</p>'
+        + book('NORMAL: $3, +$7 if up at 10 min', K.fomo) + book('ALL-IN TEST: whole balance, one trade at a time', K.fomoAll)
+        + '<h3 class="hs">RUNNING STOCKS NOW</h3>' + (w.length ? w.map(x => `<div class="hrow"><b>${e(x.base)}</b> <span class="sub">+${(+x.ch).toFixed(1)}% today${x.conf != null ? ' · confidence ' + x.conf : ''} · ${e(x.why)}</span></div>`).join('') : '<div class="empty">None right now (the list fills after the 8:30 AM CT open).</div>');
+    } catch (err) { if (g('fomoNote')) g('fomoNote').textContent = 'Could not reach the stock bot yet (it may be waking up).'; }
+  }
+  loadStockFomo(); setInterval(loadStockFomo, 60e3);
 })();
