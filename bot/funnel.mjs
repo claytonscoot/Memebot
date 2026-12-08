@@ -13,20 +13,25 @@
 // 100 needs every part ideal, and missing data scores 0 for that part (never a guess).
 export const FUNNEL_VERSION = 'funnel-v1+rot-flat-v1';
 export const P = {
-  promoteMin: 55,        // discovery score a coin must hold to get a bot
-  promoteChecks: 2,      // ... on this many minute checks in a row
-  swapMargin: 15,        // a full hunt list only swaps when the newcomer beats the weakest idle bot by 15+ points
+  promoteMin: 45,        // rot-fast-v1 (owner Dec 7 8:12 PM CT "should change every minute"): was 55
+  promoteMinOld: 55,        // discovery score a coin must hold to get a bot
+  promoteChecks: 1,      // rot-fast-v1: was 2 (one minute check is enough)
+  promoteChecksOld: 2,      // ... on this many minute checks in a row
+  swapMargin: 10,        // rot-fast-v1: was 15
+  swapMarginOld: 15,        // a full hunt list only swaps when the newcomer beats the weakest idle bot by 15+ points
   minStayMin: 30,        // a promoted bot keeps its slot at least 30 min (time to learn the coin)
   demoteBelow: 35,       // an idle bot whose discovery score stays under 35 ...
   demoteForMin: 30,      // ... for 30 min, and whose buy confidence is under 60, gives its slot back
   demoteConfMax: 60,
-  reentryMin: 30,        // a demoted coin needs 30 min (or a score of 75+) before it can be promoted again (rotation only, not trading)
+  reentryMin: 10,        // rot-fast-v1: was 30
+  reentryMinOld: 30,        // a demoted coin needs 30 min (or a score of 75+) before it can be promoted again (rotation only, not trading)
   reentryScore: 75,
   reentryFloorMin: 10,   // Dec 4 churn fix: the 75+ override never applies within 10 min of a demotion ...
   reentryHiChecks: 3,    // ... and needs 75+ on 3 minute checks in a row (CATE came back 2 min after demotion, Slingoor 4 min, on one-check spikes)
   swapsPerMin: 3,
   flatSwing: 3,          // rot-flat-v1 (owner Dec 6): a coin whose normal hourly swing is under 3% can never pass the bots' swing check
 };
+if (process.env.ROT_FAST === "off") Object.assign(P, {promoteMin: P.promoteMinOld, promoteChecks: P.promoteChecksOld, swapMargin: P.swapMarginOld, reentryMin: P.reentryMinOld}); // rot-fast-v1 off switch (tests use it for the old numbers)
 
 // Ticker bands (owner): PRIME 95+, STRONG 85-94, DEVELOPING 70-84, WEAK 50-69, POOR <50, gray when stale
 export function band(conf, stale) {

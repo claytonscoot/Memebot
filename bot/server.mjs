@@ -250,7 +250,7 @@ async function bounceWatch() {
     // the hour and the day with a volume spike also counts as hot (score raised to 70).
     { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD || fmem[c.mint]?.mcBlockUntil > now()) continue; } // minmc-v1: no new watch-list bot under $1M (or of unknown size)
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
-    if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
+    if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
