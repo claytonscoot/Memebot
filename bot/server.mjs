@@ -1097,15 +1097,18 @@ function handle(req, res) {
   if (m && PRIVATE.has(m[1])) { res.writeHead(404, {'access-control-allow-origin': '*'}); return res.end('{}'); } // review default: ledger and decision logs stay private
   if (m || u.pathname === '/state-all') {
     const hdr = {'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store'};
+    // bw-gzip (owner Dec 8 6:10 AM CT, Render bandwidth email: 70% of the free 5 GB used): the dashboard polls these files every
+    // 75 s; JSON compresses about 6-10x, so send it gzipped to any browser that accepts it. Same data, much less bandwidth.
+    const gz = /\bgzip\b/.test(String(req.headers['accept-encoding'] || '')), sendBody = (code, body) => { const b = Buffer.isBuffer(body) ? body : Buffer.from(String(body)); if (gz && b.length > 512) { res.writeHead(code, {...hdr, 'content-encoding': 'gzip', vary: 'Accept-Encoding'}); return res.end(zlib.gzipSync(b)); } res.writeHead(code, hdr); return res.end(b); };
     if (!LIVE) { res.writeHead(404, hdr); return res.end('{}'); }
     if (!started) { // a new copy is waiting to take over: serve the trading copy's latest saved results from memory
       if (!kv) { res.writeHead(404, hdr); return res.end('{}'); }
       if (!m) { res.writeHead(503, hdr); return res.end(JSON.stringify({switching: true})); }
-      kv.get('f:' + m[1] + '/' + m[2]).then(async t => { if (!t) { const z = await kv.get('z:' + m[1] + '/' + m[2]); if (z) t = zUnpack(z); } if (t) { res.writeHead(200, hdr); res.end(t); } else { res.writeHead(404, hdr); res.end('{}'); } }).catch(() => { try { res.writeHead(404, hdr); res.end('{}'); } catch (e) {} });
+      kv.get('f:' + m[1] + '/' + m[2]).then(async t => { if (!t) { const z = await kv.get('z:' + m[1] + '/' + m[2]); if (z) t = zUnpack(z); } if (t) { sendBody(200, t); } else { res.writeHead(404, hdr); res.end('{}'); } }).catch(() => { try { res.writeHead(404, hdr); res.end('{}'); } catch (e) {} });
       return;
     }
-    if (m) { let body; try { body = fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } res.writeHead(200, hdr); return res.end(body); }
-    res.writeHead(200, hdr); return res.end(JSON.stringify(Object.fromEntries(Object.entries(stateFiles()).filter(([k]) => !PRIVATE.has(k.split('/')[0])))));
+    if (m) { let body; try { body = fs.readFileSync(`${ROOT}/.data/${m[1]}/${m[2]}`); } catch (e) { res.writeHead(404, hdr); return res.end('{}'); } return sendBody(200, body); }
+    return sendBody(200, JSON.stringify(Object.fromEntries(Object.entries(stateFiles()).filter(([k]) => !PRIVATE.has(k.split('/')[0])))));
   }
   res.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'});
   res.end(JSON.stringify({ok: true, started, walletOk, live: /^on$/i.test(process.env.LIVE_TRADING || ''), push: PUSH, priceAgeSec: Math.round((now() - priceAt) / 1000),

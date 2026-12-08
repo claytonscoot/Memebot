@@ -462,7 +462,8 @@ function showTab() {
 addEventListener('hashchange', showTab); showTab();
 loadScreener(); setInterval(loadScreener, 120e3);
 $('refreshBtn').onclick = () => { load(); loadScreener(); };
-load(); setInterval(load, 75e3);
+// bw-gzip (owner Dec 8): skip refreshes while the page is hidden (phone locked / other app) to save server bandwidth; refresh on return.
+load(); setInterval(() => { if (document.visibilityState !== 'hidden') load(); }, 75e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
 
 // ---------- Where the money went (from the wallet's own on-chain history, refreshed every 30 min) ----------
 // Progress bar (Dec 3 fix): it used to show max(0, P&L), so it sat at 0% while the bots were down and never moved.
@@ -513,7 +514,7 @@ async function loadMoney() {
     + `<tr><td style="white-space:normal"><b>In the wallet now</b> (SOL + coins)</td><td style="text-align:right"><b>$${now.toFixed(2)}</b></td></tr>`;
   $('moneyNote').textContent = (SNAP ? '' : 'Coin values are only the open trades right now (whole-wallet reading not available). ') + 'From the wallet\'s own Solana history, checked ' + ago(A.at) + '. The rows add up to what is in the wallet. "Closed trades" + "Open trades" above count only what the bots made or lost trading.';
 }
-setInterval(loadMoney, 60e3);
+setInterval(() => { if (document.visibilityState !== 'hidden') loadMoney(); }, 60e3);
 // Dec 4 fix: the hunt board and server-health box below sit outside this block and could not see these helpers
 // ('fromServer is not defined'), so they never loaded. Share them.
 Object.assign(globalThis, {fromServer, $, esc, ago, sgn, usd, short, bandOf});
