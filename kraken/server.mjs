@@ -189,8 +189,14 @@ async function readReal() {
   try {
     const bal = await kraken('/0/private/Balance', {priv: true});
     const tb = await kraken('/0/private/TradeBalance', {priv: true, body: 'asset=ZUSD'}).catch(() => null);
+    const was = real?.ok;
     real = {ok: true, at: now(), totalUsd: tb ? r2(+tb.eb) : null, balances: Object.fromEntries(Object.entries(bal).filter(([, v]) => +v > 0).map(([k, v]) => [k, +v]))};
-  } catch (e) { real = {ok: false, at: now(), error: /permission/i.test(e.message) ? 'Key works but lacks "Query Funds" permission' : e.message}; }
+    if (!was) say(`Kraken key OK (read only use): ${Object.keys(real.balances).length} assets with a balance${real.totalUsd != null ? ', total about $' + real.totalUsd : ''}`);
+  } catch (e) {
+    const err = /permission/i.test(e.message) ? 'Key works but lacks "Query Funds" permission' : e.message;
+    if (real?.error !== err) say('Kraken key check failed: ' + err);
+    real = {ok: false, at: now(), error: err};
+  }
 }
 
 // ---------- loop ----------
