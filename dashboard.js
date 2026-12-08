@@ -78,7 +78,7 @@ async function load() {
         el.innerHTML = `<b>Market: ${lvl}</b> · ${known ? Math.round(b * 100) + '% of ' + (m.n || 'top') + ' top coins up this hour' : ''}${m.med1h != null ? ' · typical coin ' + (m.med1h > 0 ? '+' : '') + m.med1h + '% (1h)' : ''}${trend}<br><span class="sub">${net < 15 ? `The market is costing every coin ${15 - net} confidence points vs a healthy market (it gives ${net >= 0 ? '+' : ''}${net} instead of +15; a buy needs 70+)` : 'The market gives every coin the full +15 confidence points'} · ${age} min ago</span>`; } } }
   { const b = await fromServer('audit-data/breaker.json'); const el = $('breakerBox'); if (el) { el.hidden = !b; if (b) { const age = Math.round((Date.now() - b.at) / 60e3); el.innerHTML = `<b>60% loss stop:</b> ${esc(b.status)} · wallet ${usd(b.current)} vs its highest in the last 24 hours ${usd(b.reference)} (down ${b.declinePct.toFixed(1)}%, trips at 60%) · last reading ${age} min ago${b.source && b.source !== 'whole-wallet reading' ? ' (' + esc(b.source) + ')' : ''}${age > 10 ? ' <b class="dn">(stale)</b>' : ''}. It only stops new buys; open trades keep their own stops.`; } } }
   const ALL = !!$('allDetails')?.open; // Dec 4: the full list renders only when opened (keeps the first load fast)
-  if (ALL) loadFunnel(); loadHealth(); loadFomo();
+  if (ALL) loadFunnel(); loadHealth(); // fomo-off (owner Dec 7 10:20 PM CT): FOMO paper removed; its record is archived on the server
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
   const bots = LIST.map((b, i) => ({...b, S: data[i]})).filter(b => b.S);

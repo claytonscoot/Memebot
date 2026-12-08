@@ -1334,8 +1334,11 @@ setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
 // (the v1 record stays in fomo.json). Nothing here reaches a bot or the wallet.
 let FOMO = null, FOMO_SCAN = {picks: [], at: 0}, fomoTick = 0;
 let fomoBusy = false;
+// fomo-off (owner Dec 7 10:20 PM CT "Just get rid of all"): FOMO paper (main + shadow B) is switched off to free Jupiter
+// calls and memory for coin bots. Its record stays saved in audit-data/fomo2.json (archived, not shown). Env FOMO=on restores it.
+const FOMO_OFF = process.env.FOMO !== 'on';
 setInterval(async () => {
-  if (!started || fomoBusy) return; fomoBusy = true;
+  if (!started || fomoBusy || FOMO_OFF) return; fomoBusy = true;
   const f = `${branchDir('audit-data')}/fomo2.json`;
   try {
     if (!FOMO) { try { FOMO = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { FOMO = {}; } }
