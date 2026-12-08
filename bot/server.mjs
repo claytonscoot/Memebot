@@ -101,7 +101,7 @@ function coinList() {
       try { st = JSON.parse(fs.readFileSync(`${ad}/${key}.json`, 'utf8')); } catch (e) {}
       if (mint && !autoMints.has(mint) && !st.pos) {
         try { fs.unlinkSync(`${ad}/${f}`); } catch (e) {}
-        if (kv) kv.del('f:auto-data/' + f).catch(() => {}); delete cache['auto-data/' + f];
+        if (kv) (kv.del('f:auto-data/' + f).catch(() => {}), kv.del('z:auto-data/' + f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['auto-data/' + f];
         say(`[auto] ${key}: removed from the auto list, so its bot is stopped for good`);
         continue;
       }
@@ -224,7 +224,7 @@ async function bounceWatch() {
   const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
   for (const a of active.slice(MAX_BOUNCE)) {
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
-    if (!st.pos && fs.existsSync(`${dir}/${a.f}`)) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true; say(`[funnel] ${a.cfg.coinName}: over the limit of ${MAX_BOUNCE} rotating bots, stopped (its learning is kept)`); }
+    if (!st.pos && fs.existsSync(`${dir}/${a.f}`)) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['bounce-data/' + a.f]; changed = true; say(`[funnel] ${a.cfg.coinName}: over the limit of ${MAX_BOUNCE} rotating bots, stopped (its learning is kept)`); }
   }
   const hunt = [];
   for (const a of active.slice(0, MAX_BOUNCE)) {
@@ -233,7 +233,7 @@ async function bounceWatch() {
     // minmc-slots (owner 7:43 PM CT "why only 15 coins"): an idle rotating bot under $1M used to keep its slot while
     // being hidden, so 20 slots showed ~13-15 coins. Now it gives the slot back at once (never with a trade or a buy).
     { const mc = mcOf(a.cfg.contract, st); if (!(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') && mc > 0 && mc < MINMC_USD) {
-      try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + a.f).catch(() => {}); delete cache['bounce-data/' + a.f]; changed = true;
+      try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['bounce-data/' + a.f]; changed = true;
       { const fm = fmem[a.cfg.contract] ||= {}; fm.mcBlockUntil = now() + 60 * 60e3; fm.demotedAt = now(); } // no flip-flop (EXFIL came back 1 min later on a different size reading)
       rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: `market cap $${Math.round(mc / 1000)}K is under $1M`}); say(`[funnel] ${a.cfg.coinName} demoted: market cap $${Math.round(mc / 1000)}K is under $1M, slot freed (its learning is kept)`); continue; } }
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
@@ -260,7 +260,7 @@ async function bounceWatch() {
   if (MEM.level >= 2 && dec.promote.length) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory load level ${MEM.level}: ${dec.promote.length} promotion(s) held back`); } dec.promote = []; dec.demote = dec.demote.filter(d => !/^swapped/.test(d.why)); }
   const logEv = (kind, sym, why, extra = {}) => rotEvent({kind, coin: sym, why, ...extra});
   for (const {bot, why} of dec.demote) {
-    try { fs.unlinkSync(`${dir}/${bot.f}`); } catch (e) {} if (kv) kv.del('f:bounce-data/' + bot.f).catch(() => {}); delete cache['bounce-data/' + bot.f];
+    try { fs.unlinkSync(`${dir}/${bot.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + bot.f).catch(() => {}), kv.del('z:bounce-data/' + bot.f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['bounce-data/' + bot.f];
     changed = true; logEv('demoted', bot.name, why); say(`[funnel] ${bot.name} demoted: ${why} (its learning is kept)`);
   }
   for (const c of dec.promote) {
