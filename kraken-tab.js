@@ -28,8 +28,18 @@
       g('kOpen').innerHTML = s.open.length ? s.open.map(p => `<div style="padding:8px 0;border-bottom:1px solid var(--rule)"><b>${e(p.base)}</b> · in ${usd(p.usdIn)} · now <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b><div class="sub" style="font-size:13px">Bought ${px(p.entry)} at ${ct(p.at)} CT · now ${px(p.now)} · stop ${px(p.stop)} (${p.stopPct.toFixed(1)}%)${p.tp1 ? ' · first target ' + px(p.tp1) : ' · first third sold, rest trailing'}</div></div>`).join('') : '<div class="note" style="margin:0">No open paper trades.</div>';
       g('kClosed').innerHTML = s.closed.length ? s.closed.slice(0, 25).map(c => `<tr><td>${e(c.base)}</td><td>${ct(c.at)}</td><td class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</td><td>${e(c.why)}</td></tr>`).join('') : '<tr><td colspan="4">No paper sales yet.</td></tr>';
       g('kWatch').innerHTML = s.watching.map(w => `<b>${e(w.base)}</b>: ${e(w.why)}`).join(' · ') || 'Starting…';
+      const K = s.stocks || {on: false};
+      if (!K.on) { g('sStatus').textContent = 'Off until ALPACA_KEY and ALPACA_SECRET are added in Render (service kraken-paper-bot).'; }
+      else {
+        const sa = K.equity - K.startUsd;
+        g('sEq').textContent = usd(K.equity); g('sAll').innerHTML = `<span class="${cls(sa)}">${sgn(sa)}</span>`; g('sCash').textContent = usd(K.cash); g('sTr').textContent = `${K.trades} (${K.wins})`;
+        g('sStatus').innerHTML = `Session now: <b>${e(K.session)}</b>${K.error ? ' · <span class="dn">' + e(K.error) + '</span>' : ''}`;
+        g('sOpen').innerHTML = K.open.length ? K.open.map(p => `<div style="padding:8px 0;border-bottom:1px solid var(--rule)"><b>${e(p.base)}</b> · in ${usd(p.usdIn)} · now <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b><div class="sub" style="font-size:13px">Bought ${px(p.entry)} at ${ct(p.at)} CT · now ${px(p.now)} · stop ${px(p.stop)} (${p.stopPct.toFixed(1)}%)${p.tp1 ? ' · first target ' + px(p.tp1) : ' · first third sold, rest trailing'}</div></div>`).join('') : '<div class="note" style="margin:0">No open stock trades.</div>';
+        g('sClosed').innerHTML = K.closed.length ? K.closed.slice(0, 25).map(c => `<tr><td>${e(c.base)}</td><td>${ct(c.at)}</td><td class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</td><td>${e(c.why)}</td></tr>`).join('') : '<tr><td colspan="4">No stock sales yet.</td></tr>';
+        g('sWatch').innerHTML = K.watching.map(w => `<b>${e(w.base)}</b>: ${e(w.why)}`).join(' · ') || 'Starting…';
+      }
       const L = s.load;
-      g('kLoad').innerHTML = `Kraken bot (its own free server): <b>${L.memoryMB} MB</b> memory, <b>${L.cpuPct}%</b> CPU, <b>${L.krakenReqLastHour}</b> Kraken requests this hour (${L.krakenErrLastHour} errors).<br>Live Solana bots: 0 MB, 0% CPU, 0 requests used by this bot. It never calls Jupiter or Solana.<br>Saved data: ${e(L.kv || 'not saved yet')}`;
+      g('kLoad').innerHTML = `Kraken bot (its own free server): <b>${L.memoryMB} MB</b> memory, <b>${L.cpuPct}%</b> CPU, <b>${L.krakenReqLastHour}</b> Kraken requests this hour (${L.krakenErrLastHour} errors)${K.on ? `, <b>${K.reqLastHour}</b> Alpaca requests (${K.errLastHour} errors)` : ''}.<br>Live Solana bots: 0 MB, 0% CPU, 0 requests used by this bot. It never calls Jupiter or Solana.<br>Saved data: ${e(L.kv || 'not saved yet')}`;
       g('kLog').textContent = s.log.join('\n');
     } catch (err) { g('kStatus').textContent = 'Could not reach the Kraken bot yet (it may be waking up). Retrying…'; }
     busy = false;

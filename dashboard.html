@@ -255,7 +255,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 </div>
 <div class="view" id="krakenView" hidden>
 <p class="note"><span class="tag test-tag">PAPER ONLY</span> Fake money on live Kraken prices. This bot has no code that can place real orders.</p>
-<section class="hero"><div class="tiny">Kraken paper account</div>
+<section class="hero"><div class="tiny">Crypto paper account (Kraken)</div>
   <div class="minis">
     <div><span>Paper value</span><b id="kEq">–</b></div>
     <div><span>Since start</span><b id="kAll">–</b></div>
@@ -265,9 +265,21 @@ details[open]>summary .chev{transform:rotate(180deg)}
   <div class="now sub" id="kStatus" style="margin-top:8px;font-size:13px">Loading… (the Kraken bot can take up to a minute to wake up)</div>
 </section>
 <section class="panel" style="margin-top:16px"><h2>Real Kraken account</h2><div class="note" id="kReal" style="margin:0">–</div></section>
-<section class="panel" style="margin-top:16px"><h2>Open paper trades</h2><div id="kOpen"></div></section>
-<section class="panel" style="margin-top:16px"><h2>Recent paper sales</h2><div class="scroll"><table><thead><tr><th>Coin</th><th>When (CT)</th><th>Result</th><th>Why</th></tr></thead><tbody id="kClosed"></tbody></table></div></section>
-<section class="panel" style="margin-top:16px"><h2>Watching</h2><div id="kWatch" class="note" style="margin:0"></div></section>
+<section class="panel" style="margin-top:16px"><h2>Open crypto trades</h2><div id="kOpen"></div></section>
+<section class="panel" style="margin-top:16px"><h2>Recent crypto sales</h2><div class="scroll"><table><thead><tr><th>Coin</th><th>When (CT)</th><th>Result</th><th>Why</th></tr></thead><tbody id="kClosed"></tbody></table></div></section>
+<section class="panel" style="margin-top:16px"><h2>Crypto: watching</h2><div id="kWatch" class="note" style="margin:0"></div></section>
+<section class="hero" style="margin-top:16px"><div class="tiny">Stocks paper account (Alpaca data)</div>
+  <div class="minis">
+    <div><span>Paper value</span><b id="sEq">–</b></div>
+    <div><span>Since start</span><b id="sAll">–</b></div>
+    <div><span>Cash</span><b id="sCash">–</b></div>
+    <div><span>Trades (wins)</span><b id="sTr">–</b></div>
+  </div>
+  <div class="now sub" id="sStatus" style="margin-top:8px;font-size:13px">–</div>
+</section>
+<section class="panel" style="margin-top:16px"><h2>Open stock trades</h2><div id="sOpen"></div></section>
+<section class="panel" style="margin-top:16px"><h2>Recent stock sales</h2><div class="scroll"><table><thead><tr><th>Stock</th><th>When (CT)</th><th>Result</th><th>Why</th></tr></thead><tbody id="sClosed"></tbody></table></div></section>
+<section class="panel" style="margin-top:16px"><h2>Stocks: watching</h2><div id="sWatch" class="note" style="margin:0"></div></section>
 <details class="panel" style="margin-top:16px"><summary><b>Load on the servers</b></summary><div id="kLoad" class="note"></div></details>
 <details class="panel" style="margin-top:16px"><summary><b>Bot log</b></summary><pre id="kLog" style="white-space:pre-wrap;font-size:12px"></pre></details>
 </div>
