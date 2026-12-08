@@ -1,7 +1,8 @@
 // Kraken PAPER bot (owner request Dec 7 2026). Runs on its OWN free Render service, never inside memebot-live-bots,
 // so it cannot use the Solana bots' memory, CPU or Jupiter/Solana request limits. No npm packages: Node built-ins only.
 //
-// SAFETY: this file has NO order-placing code at all. The optional Kraken key is used for two read-only calls
+// SAFETY: this file has NO Kraken order code. Real STOCK orders live only in alpaca-live.mjs and run only with STOCK_LIVE=on.
+// (Original note:) this file has NO order-placing code at all. The optional Kraken key is used for two read-only calls
 // (Balance, TradeBalance) so the dashboard can show the real Kraken account. Real trading needs new code + the owner's OK.
 //
 // Strategy (paper, v1 "kr-v1", untested on Kraken, that's what the paper run is for):
@@ -17,6 +18,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
+import {makeLive} from './alpaca-live.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const API = 'https://api.kraken.com';
@@ -237,6 +239,7 @@ function stkSession() {
   return m < 570 ? 'pre' : m < 960 ? 'regular' : 'after';
 }
 const SESSION_NAME = {regular: 'regular hours', pre: 'pre-market', after: 'after-hours', overnight: 'overnight', closed: 'market closed'};
+let live = null;   // real-money stock module, created below; does nothing unless STOCK_LIVE=on
 const stkOn = () => !!(process.env.ALPACA_KEY && process.env.ALPACA_SECRET);
 async function stocksCycle() {
   if (!stkOn()) return;
@@ -254,9 +257,11 @@ async function stocksCycle() {
         try { stk.clock = await alpaca(base + '/v2/clock'); } catch (e2) { throw new Error(e.message + ' on both the paper and live addresses: check the key and secret are a matching pair, with no spaces'); }
       }
       stk.base = base; stk.clockAt = now();
-      if (!stk.keyOk) { stk.keyOk = true; const a = await alpaca(base + '/v2/account').catch(() => null); say(`Alpaca key OK: ${base.includes('paper') ? 'PAPER keys' : 'LIVE keys (used only to read the clock, account status and prices; no order code exists)'}${a ? ', account ' + a.status : ''}. Session now: ${SESSION_NAME[stkSession()]}`); }
+      if (!stk.keyOk) { stk.keyOk = true; const a = await alpaca(base + '/v2/account').catch(() => null); say(`Alpaca key OK: ${base.includes('paper') ? 'PAPER keys' : 'LIVE keys (real stock orders only if STOCK_LIVE=on)'}${a ? ', account ' + a.status : ''}. Session now: ${SESSION_NAME[stkSession()]}`); }
     }
     const sess = stkSession(); stk.session = sess;
+    live ||= makeLive({getS: () => S, say, save, session: stkSession});
+    await live.account();
     const held = Object.keys(B.pos).filter(k => !k.endsWith(':last'));
     if (sess === 'closed') { for (const s of STK_SYMS) stkSig[s] = {base: s, why: 'market closed', at: now()}; return; }
     const syms = [...new Set([...STK_SYMS, ...held.map(k => k.slice(4))])];
@@ -280,7 +285,7 @@ async function stocksCycle() {
       const sg = signal({pair: key});
       const why = sg.ok && !ticks[key] ? 'no clean quote right now' : sg.why;
       stkSig[sym] = {base: sym, why: why === 'BUY' ? `BUY (${SESSION_NAME[sess]}, limit at the ask)` : why, at: now()};
-      if (sg.ok && ticks[key]) buy({pair: key, base: sym}, sg, B);
+      if (sg.ok && ticks[key]) { buy({pair: key, base: sym}, sg, B); live?.onSignal({sym, key, sg, sess, tick: ticks[key], ticks}).catch(e => say('LIVE error: ' + e.message)); }
     }
     const last = B.equity[B.equity.length - 1];
     if (!last || now() - last.t > 15 * 60e3) { B.equity.push({t: now(), v: r2(equity(B))}); B.equity = B.equity.slice(-700); }
@@ -317,7 +322,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
@@ -326,11 +331,12 @@ http.createServer((req, res) => {
   if (req.url.startsWith('/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(view())); }
   else if (req.url.startsWith('/health')) { res.writeHead(200, h); res.end('ok'); }
   else { res.writeHead(302, {...h, location: 'https://memebot-practice.onrender.com/dashboard.html#kraken'}); res.end(); }
-}).listen(PORT, () => say(`Kraken paper bot up on ${PORT}. PAPER ONLY, no order code. Key ${process.env.KRAKEN_API_KEY ? 'set (read-only use)' : 'not set'}. Stocks (Alpaca data) ${stkOn() ? 'ON' : 'off until ALPACA_KEY is set'}.`));
+}).listen(PORT, () => say(`Kraken paper bot up on ${PORT}. Crypto: PAPER ONLY (no Kraken order code). Real stock orders: ${process.env.STOCK_LIVE === 'on' ? 'ON' : 'off (STOCK_LIVE not on)'}. Key ${process.env.KRAKEN_API_KEY ? 'set (read-only use)' : 'not set'}. Stocks (Alpaca data) ${stkOn() ? 'ON' : 'off until ALPACA_KEY is set'}.`));
 
 // Free Render services sleep after 15 min with no visits; a visit to our own public address every 10 min keeps it awake.
 if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}), 10 * 60e3);
 
 await load();
+if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
 await readReal(); setInterval(readReal, 5 * 60e3);
