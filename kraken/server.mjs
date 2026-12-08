@@ -216,7 +216,7 @@ function alpaca(url) {
     await new Promise(r => setTimeout(r, 400));                       // ~150/min max, under Alpaca's free 200/min
     if (now() - stk.hourStart > 3600e3) { stk.hourStart = now(); stk.reqHour = 0; stk.errHour = 0; }
     stk.reqHour++;
-    const res = await fetch(url, {signal: AbortSignal.timeout(15000), headers: {'APCA-API-KEY-ID': process.env.ALPACA_KEY, 'APCA-API-SECRET-KEY': process.env.ALPACA_SECRET}});
+    const res = await fetch(url, {signal: AbortSignal.timeout(15000), headers: {'APCA-API-KEY-ID': (process.env.ALPACA_KEY || '').trim(), 'APCA-API-SECRET-KEY': (process.env.ALPACA_SECRET || '').trim()}});
     if (!res.ok) throw new Error(`Alpaca ${res.status}${res.status === 401 || res.status === 403 ? ' (key refused)' : ''}`);
     return res.json();
   };
@@ -244,9 +244,17 @@ async function stocksCycle() {
   const B = S.stk;
   try {
     if (!stk.clock || now() - stk.clockAt > 5 * 60e3) {
-      const base = process.env.ALPACA_TRADING_URL || 'https://paper-api.alpaca.markets';   // clock only; paper URL on purpose
-      stk.clock = await alpaca(base + '/v2/clock'); stk.clockAt = now();
-      if (!stk.keyOk) { stk.keyOk = true; const a = await alpaca(base + '/v2/account').catch(() => null); say(`Alpaca key OK (${base.includes('paper') ? 'paper' : 'LIVE'} endpoint)${a ? ', account ' + a.status + ', paper cash $' + r2(+a.cash) : ''}. Session now: ${SESSION_NAME[stkSession()]}`); }
+      // Clock + account status only (GET). Tries the paper address first; if the keys are live keys, the live address
+      // answers instead. Either way this file has no order code, so nothing can be bought or sold for real.
+      let base = stk.base || process.env.ALPACA_TRADING_URL || 'https://paper-api.alpaca.markets';
+      try { stk.clock = await alpaca(base + '/v2/clock'); }
+      catch (e) {
+        if (stk.base || !/401|403/.test(e.message)) throw e;
+        base = 'https://api.alpaca.markets';
+        try { stk.clock = await alpaca(base + '/v2/clock'); } catch (e2) { throw new Error(e.message + ' on both the paper and live addresses: check the key and secret are a matching pair, with no spaces'); }
+      }
+      stk.base = base; stk.clockAt = now();
+      if (!stk.keyOk) { stk.keyOk = true; const a = await alpaca(base + '/v2/account').catch(() => null); say(`Alpaca key OK: ${base.includes('paper') ? 'PAPER keys' : 'LIVE keys (used only to read the clock, account status and prices; no order code exists)'}${a ? ', account ' + a.status : ''}. Session now: ${SESSION_NAME[stkSession()]}`); }
     }
     const sess = stkSession(); stk.session = sess;
     const held = Object.keys(B.pos).filter(k => !k.endsWith(':last'));
@@ -277,7 +285,7 @@ async function stocksCycle() {
     const last = B.equity[B.equity.length - 1];
     if (!last || now() - last.t > 15 * 60e3) { B.equity.push({t: now(), v: r2(equity(B))}); B.equity = B.equity.slice(-700); }
     stk.err = '';
-  } catch (e) { stk.err = e.message; say('stocks: ' + e.message); }
+  } catch (e) { if (stk.err !== e.message) say('stocks: ' + e.message); stk.err = e.message; }
 }
 
 // ---------- loop ----------
