@@ -98,7 +98,7 @@ async function save() {
     const info = await kvCmd(['INFO', 'memory']);
     const used = Number((/used_memory:(\d+)/.exec(info) || [])[1] || 0), max = Number((/maxmemory:(\d+)/.exec(info) || [])[1] || 0);
     if (max && used > 0.85 * max) { stats.kvSkips++; stats.kvNote = `not saved: store ${Math.round(used / max * 100)}% full (live bots first)`; return; }
-    const keep = {...S, log: S.log.slice(0, 40), closed: S.closed.slice(0, 200), equity: S.equity.slice(-200)};
+    const keep = {...S, log: S.log.slice(0, 40), closed: S.closed.slice(0, 200), equity: S.equity.slice(-200), ...(S.stk ? {stk: {...S.stk, closed: S.stk.closed.slice(0, 200), equity: S.stk.equity.slice(-200)}} : {})};
     await kvCmd(['SET', STATE_KEY, JSON.stringify(keep)]);
     stats.kvSaves++; stats.kvNote = `saved ${ctTime()}${max ? `, store ${Math.round(used / max * 100)}% full` : ''}`;
   } catch (e) { stats.kvNote = 'save failed: ' + e.message; }
@@ -126,7 +126,7 @@ async function refreshUniverse() {
   say('Watching: ' + universe.map(p => p.base).join(', '));
 }
 async function refreshTicks() {
-  const set = new Set([...universe.map(p => p.pair), ...Object.keys(S.pos)]);
+  const set = new Set([...universe.map(p => p.pair), ...Object.keys(S.pos).filter(k => !k.endsWith(':last'))]);
   if (!set.size) return;
   const t = await kraken('/0/public/Ticker?pair=' + [...set].join(','));
   for (const [k, x] of Object.entries(t)) ticks[k] = {ask: +x.a[0], bid: +x.b[0], last: +x.c[0], t: now()};
@@ -139,7 +139,9 @@ async function refreshCandles(p) {
 }
 
 // ---------- paper trading ----------
-function equity() { let e = S.cash; for (const [k, p] of Object.entries(S.pos)) e += p.qty * (ticks[k]?.bid || p.entry); return e; }
+// A "book" is one paper account: crypto (S itself) or stocks (S.stk). Same rules for both, each with its own costs.
+const CRYPTO = () => S;
+function equity(B = S) { let e = B.cash; for (const [k, p] of Object.entries(B.pos)) if (!k.endsWith(':last')) e += p.qty * (ticks[k]?.bid || p.entry); return e; }
 function signal(p) {
   const c = candles[p.pair]; if (!c?.m15 || !c?.h1 || c.h1.length < 60 || c.m15.length < 30) return {ok: false, why: 'not enough candles'};
   const h1 = c.h1.slice(0, -1), m15 = c.m15.slice(0, -1);        // last row is the still-open candle
@@ -150,38 +152,40 @@ function signal(p) {
   const why = !trend ? '1h trend not up' : !brk ? 'no 2-hour breakout' : !vol ? 'volume too low' : stretched ? 'too stretched' : '';
   return {ok: !why, why: why || 'BUY', lo, a1, candleT: last.t};
 }
-function buy(p, sig) {
+function buy(p, sig, B = S) {
   const t = ticks[p.pair]; if (!t) return;
-  if (S.pos[p.pair]) return;
-  if (S.pos[p.pair + ':last'] === sig.candleT) return;
-  const eq = equity(); const usd = Math.min(S.cash, Math.max(5, eq * 0.10));
+  if (B.pos[p.pair]) return;
+  if (B.pos[p.pair + ':last'] === sig.candleT) return;
+  const fee0 = B.fee ?? FEE, slip = B.slip ?? SLIP;
+  const eq = equity(B); const usd = Math.min(B.cash, Math.max(5, eq * 0.10));
   if (usd < 5) return;
-  const px = t.ask * (1 + SLIP), fee = usd * FEE, qty = (usd - fee) / px;
+  const px = t.ask * (1 + slip), fee = usd * fee0, qty = (usd - fee) / px;
   let stop = sig.lo * 0.997; stop = Math.max(stop, px * 0.90); stop = Math.min(stop, px * 0.99);
   const R = px - stop;
-  S.cash -= usd;
-  S.pos[p.pair] = {base: p.base, entry: px, qty, cost: usd, stop, tp1: px + 2 * R, tp1Done: false, high: px, a1: sig.a1, at: now(), candleT: sig.candleT};
+  B.cash -= usd;
+  B.pos[p.pair] = {base: p.base, entry: px, qty, cost: usd, stop, tp1: px + 2 * R, tp1Done: false, high: px, a1: sig.a1, at: now(), candleT: sig.candleT};
   say(`PAPER BUY ${p.base} $${r2(usd)} at ${px} (stop ${(stop / px * 100 - 100).toFixed(1)}%, first target +${(2 * R / px * 100).toFixed(1)}%)`);
 }
-function sell(pair, frac, why) {
-  const pos = S.pos[pair]; const t = ticks[pair]; if (!pos || !t) return;
-  const qty = pos.qty * frac, px = t.bid * (1 - SLIP), gross = qty * px, fee = gross * FEE, got = gross - fee;
+function sell(pair, frac, why, B = S) {
+  const pos = B.pos[pair]; const t = ticks[pair]; if (!pos || !t) return;
+  const fee0 = B.fee ?? FEE, slip = B.slip ?? SLIP;
+  const qty = pos.qty * frac, px = t.bid * (1 - slip), gross = qty * px, fee = gross * fee0, got = gross - fee;
   const costPart = pos.cost * (qty / pos.qty);
-  S.cash += got; pos.qty -= qty; pos.cost -= costPart;
+  B.cash += got; pos.qty -= qty; pos.cost -= costPart;
   const pnl = got - costPart;
-  S.closed.unshift({base: pos.base, pair, at: now(), heldMin: Math.round((now() - pos.at) / 60e3), entry: pos.entry, exit: px, usdIn: r2(costPart), pnl: r2(pnl), pct: r2(pnl / costPart * 100), why});
-  S.closed.length = Math.min(S.closed.length, 300);
+  B.closed.unshift({base: pos.base, pair, at: now(), heldMin: Math.round((now() - pos.at) / 60e3), entry: pos.entry, exit: px, usdIn: r2(costPart), pnl: r2(pnl), pct: r2(pnl / costPart * 100), why});
+  B.closed.length = Math.min(B.closed.length, 300);
   say(`PAPER SELL ${pos.base} ${frac < 1 ? Math.round(frac * 100) + '% ' : ''}at ${px}: ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`);
-  if (frac >= 1 || pos.qty * px < 0.5) { S.pos[pair + ':last'] = pos.candleT; delete S.pos[pair]; }
+  if (frac >= 1 || pos.qty * px < 0.5) { B.pos[pair + ':last'] = pos.candleT; delete B.pos[pair]; }
 }
-function manage() {
-  for (const [pair, pos] of Object.entries(S.pos)) {
+function manage(B = S) {
+  for (const [pair, pos] of Object.entries(B.pos)) {
     if (pair.endsWith(':last')) continue;
     const t = ticks[pair]; if (!t) continue;
     const bid = t.bid; pos.high = Math.max(pos.high, bid);
-    if (!pos.tp1Done && bid >= pos.tp1) { sell(pair, 1 / 3, 'first target +2R'); pos.tp1Done = true; pos.stop = Math.max(pos.stop, pos.entry * 1.015); }
+    if (!pos.tp1Done && bid >= pos.tp1) { sell(pair, 1 / 3, 'first target +2R', B); pos.tp1Done = true; pos.stop = Math.max(pos.stop, pos.entry * 1.015); }
     if (pos.tp1Done) pos.stop = Math.max(pos.stop, pos.high - 2.5 * pos.a1, pos.entry * 1.015);   // only ever moves up
-    if (S.pos[pair] && bid <= pos.stop) sell(pair, 1, pos.tp1Done ? 'trailing stop' : 'stop');
+    if (B.pos[pair] && bid <= pos.stop) sell(pair, 1, pos.tp1Done ? 'trailing stop' : 'stop', B);
   }
 }
 async function readReal() {
@@ -199,6 +203,82 @@ async function readReal() {
   }
 }
 
+
+// ---------- STOCKS (paper) via Alpaca's free data (IEX feed). Kraken's API does not offer stocks to US accounts. ----------
+// Off until ALPACA_KEY + ALPACA_SECRET are set. Uses ONLY market-data GET calls and the market clock: no order code.
+const STK_SYMS = (process.env.STOCKS || 'SPY,QQQ,IWM,AAPL,MSFT,NVDA,AMZN,META,GOOGL,TSLA,AMD,AVGO,NFLX,PLTR,COIN').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+const STK_START = Number(process.env.STOCK_START_USD || 100);
+const stk = {clock: null, clockAt: 0, reqHour: 0, errHour: 0, hourStart: now(), lastPrices: 0, err: ''};
+const stkSig = {};
+let achain = Promise.resolve();
+function alpaca(url) {
+  const run = async () => {
+    await new Promise(r => setTimeout(r, 400));                       // ~150/min max, under Alpaca's free 200/min
+    if (now() - stk.hourStart > 3600e3) { stk.hourStart = now(); stk.reqHour = 0; stk.errHour = 0; }
+    stk.reqHour++;
+    const res = await fetch(url, {signal: AbortSignal.timeout(15000), headers: {'APCA-API-KEY-ID': process.env.ALPACA_KEY, 'APCA-API-SECRET-KEY': process.env.ALPACA_SECRET}});
+    if (!res.ok) throw new Error(`Alpaca ${res.status}${res.status === 401 || res.status === 403 ? ' (key refused)' : ''}`);
+    return res.json();
+  };
+  const p = achain.then(run, run); achain = p.catch(() => { stk.errHour++; }); return p;
+}
+
+// Alpaca 24/5 sessions (US Eastern): overnight 8 PM-4 AM (Sun night to Fri 4 AM), pre 4-9:30 AM, regular 9:30-4, after 4-8 PM.
+// Outside regular hours Alpaca takes LIMIT orders only, so the paper fills here act like limit orders at the quote.
+function stkSession() {
+  if (process.env.STK_SESSION_TEST) return process.env.STK_SESSION_TEST;
+  const et = new Date(new Date().toLocaleString('en-US', {timeZone: 'America/New_York'}));
+  const d = et.getDay(), m = et.getHours() * 60 + et.getMinutes();
+  if (m >= 1200) return d >= 0 && d <= 4 ? 'overnight' : 'closed';        // Sun-Thu evenings
+  if (m < 240) return d >= 1 && d <= 5 ? 'overnight' : 'closed';          // Mon-Fri early mornings
+  if (d === 0 || d === 6) return 'closed';
+  const holiday = stk.clock && !stk.clock.is_open && m >= 570 && m < 960; // weekday but the regular session is shut
+  if (holiday) return 'closed';
+  return m < 570 ? 'pre' : m < 960 ? 'regular' : 'after';
+}
+const SESSION_NAME = {regular: 'regular hours', pre: 'pre-market', after: 'after-hours', overnight: 'overnight', closed: 'market closed'};
+const stkOn = () => !!(process.env.ALPACA_KEY && process.env.ALPACA_SECRET);
+async function stocksCycle() {
+  if (!stkOn()) return;
+  S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
+  const B = S.stk;
+  try {
+    if (!stk.clock || now() - stk.clockAt > 5 * 60e3) {
+      const base = process.env.ALPACA_TRADING_URL || 'https://paper-api.alpaca.markets';   // clock only; paper URL on purpose
+      stk.clock = await alpaca(base + '/v2/clock'); stk.clockAt = now();
+    }
+    const sess = stkSession(); stk.session = sess;
+    const held = Object.keys(B.pos).filter(k => !k.endsWith(':last'));
+    if (sess === 'closed') { for (const s of STK_SYMS) stkSig[s] = {base: s, why: 'market closed', at: now()}; return; }
+    const syms = [...new Set([...STK_SYMS, ...held.map(k => k.slice(4))])];
+    // Prices: quotes (bid/ask) so the spread is paid. Overnight uses Alpaca's free "overnight" feed (indicative quotes).
+    const feed = sess === 'overnight' ? 'overnight' : 'iex';
+    const q = await alpaca(`https://data.alpaca.markets/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
+    for (const [sym, x] of Object.entries(q.quotes || {})) {
+      const bid = +x.bp, ask = +x.ap;
+      if (bid > 0 && ask > 0 && ask >= bid && (ask - bid) / bid < 0.02) ticks['STK:' + sym] = {bid, ask, last: (bid + ask) / 2, t: Date.parse(x.t)};
+    }
+    stk.lastPrices = now();
+    manage(B);                                                         // stops/targets run in every session (as limit sells at the bid)
+    if (sess === 'overnight') { for (const s of STK_SYMS) stkSig[s] = {base: s, why: 'overnight: managing open trades only (free chart data is 15 min late overnight)', at: now()}; }
+    else for (const sym of STK_SYMS) {
+      const key = 'STK:' + sym, c = candles[key] ||= {};
+      try {
+        const start = new Date(now() - 30 * 86400e3).toISOString();
+        if (!c.t15 || now() - c.t15 > 15 * 60e3) { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=15Min&feed=iex&limit=1000&sort=desc&start=${start}`); c.m15 = (j.bars || []).reverse().map(b => ({t: Date.parse(b.t), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v})).slice(-120); c.t15 = now(); }
+        if (!c.t60 || now() - c.t60 > 60 * 60e3) { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&limit=1000&sort=desc&start=${start}`); c.h1 = (j.bars || []).reverse().map(b => ({t: Date.parse(b.t), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v})).slice(-120); c.t60 = now(); }
+      } catch (e) { stk.err = e.message; continue; }
+      const sg = signal({pair: key});
+      const why = sg.ok && !ticks[key] ? 'no clean quote right now' : sg.why;
+      stkSig[sym] = {base: sym, why: why === 'BUY' ? `BUY (${SESSION_NAME[sess]}, limit at the ask)` : why, at: now()};
+      if (sg.ok && ticks[key]) buy({pair: key, base: sym}, sg, B);
+    }
+    const last = B.equity[B.equity.length - 1];
+    if (!last || now() - last.t > 15 * 60e3) { B.equity.push({t: now(), v: r2(equity(B))}); B.equity = B.equity.slice(-700); }
+    stk.err = '';
+  } catch (e) { stk.err = e.message; say('stocks: ' + e.message); }
+}
+
 // ---------- loop ----------
 const lastSig = {};
 async function cycle() {
@@ -211,6 +291,7 @@ async function cycle() {
       const s = signal(p); lastSig[p.pair] = {base: p.base, why: s.why, at: now()};
       if (s.ok) buy(p, s);
     }
+    await stocksCycle();
     const eq = equity(); const last = S.equity[S.equity.length - 1];
     if (!last || now() - last.t > 15 * 60e3) { S.equity.push({t: now(), v: r2(eq)}); S.equity = S.equity.slice(-700); await save(); }
   } catch (e) { say('cycle error: ' + e.message); }
@@ -225,6 +306,9 @@ function view() {
   return {mode: 'PAPER', strat: STRAT, updated: now(), startedAt: S.startedAt, startUsd: S.startUsd, cash: r2(S.cash), equity: r2(equity()), realized: r2(realized), trades: S.closed.length, wins,
     open, closed: S.closed.slice(0, 50), equityCurve: S.equity.slice(-200), watching: Object.values(lastSig), log: S.log.slice(0, 40), real,
     keySet: !!process.env.KRAKEN_API_KEY,
+    stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
+      const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
@@ -233,7 +317,7 @@ http.createServer((req, res) => {
   if (req.url.startsWith('/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(view())); }
   else if (req.url.startsWith('/health')) { res.writeHead(200, h); res.end('ok'); }
   else { res.writeHead(302, {...h, location: 'https://memebot-practice.onrender.com/dashboard.html#kraken'}); res.end(); }
-}).listen(PORT, () => say(`Kraken paper bot up on ${PORT}. PAPER ONLY, no order code. Key ${process.env.KRAKEN_API_KEY ? 'set (read-only use)' : 'not set'}.`));
+}).listen(PORT, () => say(`Kraken paper bot up on ${PORT}. PAPER ONLY, no order code. Key ${process.env.KRAKEN_API_KEY ? 'set (read-only use)' : 'not set'}. Stocks (Alpaca data) ${stkOn() ? 'ON' : 'off until ALPACA_KEY is set'}.`));
 
 // Free Render services sleep after 15 min with no visits; a visit to our own public address every 10 min keeps it awake.
 if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}), 10 * 60e3);
