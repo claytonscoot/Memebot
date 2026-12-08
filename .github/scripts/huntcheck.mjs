@@ -1,6 +1,8 @@
-const S='https://memebot-live-bots.onrender.com/state/';
-const j=async u=>{try{const r=await fetch(S+u);return r.ok?await r.json():null;}catch(e){return null;}};
-const fn=await j('audit-data/funnel.json');
-for(const h of fn?.hunt||[]) console.log('HUNT',JSON.stringify([h.coin,h.kind,h.section,h.conf,h.stale?'STALE':'',h.discovery,(h.blocked||'').slice(0,90)]));
-const auto=await j('auto-data/coins.json')||[]; for(const a of auto){const s=await j('auto-data/'+a.mint.slice(0,8)+'.json'); console.log('AUTO',a.symbol||a.name,a.mint.slice(0,8),s?.confidence,s?Math.round((Date.now()-(s.updated||0))/6e4)+'m':'nofile',s?.info?.mcap?Math.round(s.info.mcap/1e3)+'K':'', s?.info?.liq?Math.round(s.info.liq/1e3)+'K liq':'',(s?.waiting||'').slice(0,80));}
-const m=await j('audit-data/memory.json'); console.log('BOTS',m?.running,m?.bots);
+const S = 'https://memebot-live-bots.onrender.com/state/';
+const j = async u => { const r = await fetch(u); return r.ok ? r.json() : {status: r.status}; };
+const F = await j(S + 'audit-data/funnel.json'), FL = await j(S + 'bounce-data/funnel-flush.json');
+console.log('FLUSH', JSON.stringify(FL));
+console.log('LEVELS', JSON.stringify(F.levels));
+for (const h of F.hunt || []) console.log('HUNT', h.kind, h.coin, 'conf', h.conf, 'disc', h.discovery, h.holding ? 'HOLDING' : '', h.stale ? 'stale' : '', 'since', h.since ? new Date(h.since - 6 * 3.6e6).toISOString().slice(5, 16) : '');
+for (const w of F.watchlist || []) console.log('WATCH', w.coin, 'disc', w.discovery, w.stale ? 'stale missing ' + (w.missing || []).join('/') : '');
+for (const e of (F.events || []).slice(0, 25)) console.log('EV', new Date(e.at - 6 * 3.6e6).toISOString().slice(11, 16), e.kind, e.coin, String(e.why).slice(0, 90));
