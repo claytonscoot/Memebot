@@ -254,6 +254,28 @@ async function bounceWatch() {
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
+  // fresh-hunt (owner Dec 8 9:42 AM CT "Rotate the coins in the hunt give me all new ones that have a high confidence"): one-time
+  // swap of every hunt bot that was idle when bot/rotate-now.json was committed for the best-scoring new safe $1M+ coins. Bots
+  // holding or buying a trade are never touched; same safety/$1M/calm-coin filters as normal rotation; swapped-out coins can't
+  // come back for 2 h. Up to 10 swaps a minute, one out for one in (memory-neutral), until no old idle bot or no candidate is left.
+  try {
+    let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/rotate-now.json`, 'utf8')); } catch (e) {}
+    const ff = `${dir}/funnel-flush.json`; let FL = {}; try { FL = JSON.parse(fs.readFileSync(ff, 'utf8')); } catch (e) {}
+    const reqAt = Date.parse(req?.at || '');
+    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: []}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
+    if (FL.reqAt && !FL.done) {
+      const gone = new Set(dec.demote.map(d => d.bot.mint)), taken = new Set(dec.promote.map(c => c.mint)), old = new Set(FL.old);
+      const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
+      const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= 55).sort((x, y) => y.score - x.score);
+      const n = Math.min(10, outs.length, ins.length);
+      for (let i = 0; i < n; i++) { const o = outs[i], c = ins[i]; const fm = fmem[o.mint] ||= {}; fm.demotedAt = now(); fm.flushBlockUntil = now() + 2 * 3.6e6;
+        dec.demote.push({bot: o, why: `swapped for ${c.symbol} (fresh hunt, owner Dec 8): it had buy confidence ${o.conf ?? '?'}, discovery ${o.score ?? 'stale'}`});
+        dec.promote.push({...c, why: `fresh hunt (owner Dec 8): discovery score ${c.score}, replaced ${o.name}`});
+        FL.out.push({coin: o.name, conf: o.conf, score: o.score}); FL.in.push({coin: c.symbol, score: c.score, mint: c.mint}); }
+      if (!outs.length || (n < Math.min(outs.length, 10) && now() - FL.startedAt > 15 * 60e3) || now() - FL.startedAt > 2 * 3.6e6) { FL.done = now(); FL.leftOld = outs.slice(n).map(h => h.name); say(`[funnel] fresh hunt finished: ${FL.out.length} swapped out, ${FL.in.length} new coins in${FL.leftOld.length ? ', kept (no better new coin): ' + FL.leftOld.join(', ') : ''}`); }
+      fs.writeFileSync(ff, JSON.stringify(FL));
+    }
+  } catch (e) { say('[funnel] fresh hunt error: ' + e.message); }
   // Resource-aware replacement (ChatGPT 10:33 PM #20-21): at level 1 a promotion may only REPLACE a demoted bot (one out,
   // one in, memory-neutral); net additions wait. At level 2+ nothing new starts.
   if (MEM.level === 1 && dec.promote.length) { const out = dec.demote.length; if (dec.promote.length > out) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory level 1: ${dec.promote.length - out} extra promotion(s) held; swaps still allowed`); } dec.promote = dec.promote.slice(0, out); } }
