@@ -8,8 +8,9 @@
 // paper book leaves a coin the real position is sold the same cycle.
 //
 // Data (all free, no keys):
-//   GeckoTerminal  - Base pool discovery (trending + top volume) every 15 min, hourly candles per coin every 30 min.
-//                    Kept at <= 1 call per 8 s, because the live bots also use GeckoTerminal.
+//   GeckoTerminal  - Base pool discovery only (trending + top volume): 2 calls every 30 min, retry in 5 min after a refusal.
+//                    Kept tiny because the live Solana bots also use GeckoTerminal from Render (Dec 8: first call got 429).
+//                    The 6-hour low comes from our own price record plus DexScreener's 6-hour change, not from candles.
 //   DexScreener    - live price, liquidity, market cap, 5-min volume and buys/sells for up to 30 coins, one call per 30 s.
 //   honeypot.is    - buy/sell simulation: honeypot, buy tax, sell tax.
 //   GoPlus         - contract checks: owner renounced / dangerous powers, open source, holders, LP lock, top holders.
@@ -63,7 +64,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     const run = async () => {
       await sleep(gapMs * gapScale);
       const res = await fetch(url, {signal: AbortSignal.timeout(15000), headers: {accept: 'application/json', 'user-agent': 'paper-bot/1'}});
-      if (res.status === 429) { await sleep(60e3 * gapScale); throw new Error(name + ' 429'); }
+      if (res.status === 429) throw new Error(name + ' 429');
       if (!res.ok) throw new Error(`${name} ${res.status}`);
       return res.json();
     };
@@ -77,8 +78,9 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   async function discover() {
     const found = [];
     for (const path of ['/networks/base/trending_pools?page=1', '/networks/base/pools?sort=h24_volume_usd_desc&page=1']) {
-      try { const j = await gt(path); found.push(...(j.data || [])); } catch (e) { st.err = 'discover: ' + e.message; }
+      try { const j = await gt(path); found.push(...(j.data || [])); } catch (e) { st.err = 'discover: ' + e.message; break; }
     }
+    if (!found.length) { say('Coin list refused by GeckoTerminal (' + st.err + '), retrying in 5 min'); return; }
     const best = {};
     for (const p of found) {
       const a = p.attributes || {}, addr = (p.relationships?.base_token?.data?.id || '').replace(/^base_/, '').toLowerCase();
@@ -112,8 +114,8 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     for (const [a, p] of Object.entries(best)) {
       const c = coins[a], price = +p.priceUsd; if (!(price > 0)) continue;
       Object.assign(c, {price, liq: p.liquidity?.usd || c.liq, mc: p.marketCap || p.fdv || c.mc, m5vol: p.volume?.m5 || 0, h1vol: p.volume?.h1 || 0,
-        buys5: p.txns?.m5?.buys || 0, sells5: p.txns?.m5?.sells || 0, ch1: p.priceChange?.h1 ?? null, ch24: p.priceChange?.h24 ?? null, pt: t});
-      c.series.push([t, price]); while (c.series.length && t - c.series[0][0] > 75 * 60e3) c.series.shift();
+        buys5: p.txns?.m5?.buys || 0, sells5: p.txns?.m5?.sells || 0, ch1: p.priceChange?.h1 ?? null, ch6: p.priceChange?.h6 ?? null, ch24: p.priceChange?.h24 ?? null, born: p.pairCreatedAt || c.born, pt: t});
+      c.series.push([t, price]); while (c.series.length && t - c.series[0][0] > 375 * 60e3) c.series.shift();
     }
     st.lastPrices = t;
   }
@@ -183,9 +185,9 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     if (!upOk) return out('not up on the hour and the day');
     if (!volOk) return out('5-min volume under 2x normal');
     if (!buyOk) return out('more sellers than buyers (5 min)');
-    let h1; try { h1 = await hourly(c); } catch (e) { return out('candles unavailable: ' + e.message); }
-    if (h1.rows.length < 24) return out(`only ${h1.rows.length} hourly candles (needs 1 full day)`);
-    const low6 = Math.min(...h1.rows.slice(-6).map(r => r.l));
+    if (c.born && now() - c.born < 24 * 36e5) return out('pool under 1 day old');
+    if (c.ch6 == null) return out('no 6-hour data');
+    const low6 = Math.min(c.price / (1 + c.ch6 / 100), ...c.series.filter(([t]) => t > now() - 6 * 36e5).map(x => x[1]));
     if (!(c.price >= 1.25 * low6)) return out(`not a runner (only ${r2((c.price / low6 - 1) * 100)}% over 6-h low)`);
     const ls = S.lastSell[addr]; if (ls && ls.pnl < 0 && c.price <= ls.price) return out('re-buy needs price above the last losing sale');
     if (dayKey() !== S.day.key) S.day = {key: dayKey(), realized: 0};
@@ -295,7 +297,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   async function cycle() {
     if (busy) return; busy = true;
     try {
-      if (now() - st.lastDiscover > 15 * 60e3) await discover();
+      if (now() - st.lastDiscover > 30 * 60e3 && now() - (st.discoverTry || 0) > 5 * 60e3) { st.discoverTry = now(); await discover(); }
       await prices();
       for (const a of Object.keys(S.pos)) await manage(a);
       if (live.keyOk) await realSync();
@@ -323,7 +325,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   }
 
   if (autostart) load().then(() => { cycle(); setInterval(cycle, 30e3); });
-  say(`Base PAPER bot starting (${STRAT}). No wallet, no keys, no transactions.`);
+  say(`Base bot starting (${STRAT}). Paper book always on; real money ${live.on() ? "ON" : "OFF"}.`);
   return {view, cycle, state: () => S};
 }
 
