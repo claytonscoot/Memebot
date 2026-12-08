@@ -20,6 +20,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import {makeLive} from './alpaca-live.mjs';
 import {R, sizeUsd, swingStopPct, decide, marketScore} from './mainrules.mjs';
+import {startBase, basePage} from '../base/bot.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
 const API = 'https://api.kraken.com';
@@ -474,9 +475,12 @@ function view() {
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
+let base = null; // Base paper bot, started after load()
 http.createServer((req, res) => {
   const h = {'access-control-allow-origin': '*', 'cache-control': 'no-store'};
-  if (req.url.startsWith('/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(view())); }
+  if (req.url.startsWith('/base/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(base ? base.view() : {on: false})); }
+  else if (req.url === '/base' || req.url.startsWith('/base?') || req.url === '/base/') { res.writeHead(200, {...h, 'content-type': 'text/html; charset=utf-8'}); res.end(basePage()); }
+  else if (req.url.startsWith('/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(view())); }
   else if (req.url.startsWith('/health')) { res.writeHead(200, h); res.end('ok'); }
   else { res.writeHead(302, {...h, location: 'https://memebot-practice.onrender.com/dashboard.html#kraken'}); res.end(); }
 }).listen(PORT, () => say(`Kraken paper bot up on ${PORT}. Crypto: PAPER ONLY (no Kraken order code). Real stock orders: ${process.env.STOCK_LIVE === 'on' ? 'ON' : 'off (STOCK_LIVE not on)'}. Key ${process.env.KRAKEN_API_KEY ? 'set (read-only use)' : 'not set'}. Stocks (Alpaca data) ${stkOn() ? 'ON' : 'off until ALPACA_KEY is set'}.`));
@@ -485,6 +489,8 @@ http.createServer((req, res) => {
 if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}), 10 * 60e3);
 
 await load();
+// Base memecoin PAPER bot (owner Dec 8): same process, so no extra free Render hours. BASE=off turns it off.
+base = process.env.BASE === 'off' ? null : startBase({kvCmd});
 if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
 if (CRYPTO_ON) { await readReal(); setInterval(readReal, 5 * 60e3); }
