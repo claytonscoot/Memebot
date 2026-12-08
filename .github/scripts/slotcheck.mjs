@@ -1,8 +1,5 @@
 const S='https://memebot-live-bots.onrender.com/state/';
-const j=async u=>{try{const r=await fetch(S+u);return r.ok?await r.json():null;}catch(e){return null;}};
-const h=await j('audit-data/rotation-history.json'); const ev=(Array.isArray(h)?h:(h?.events||[])).slice().sort((a,b)=>b.at-a.at);
-console.log('ROT newest');for(const e of ev.slice(0,30)) console.log(' ',new Date(e.at-6*3.6e6).toISOString().slice(5,16),e.kind,e.coin,(e.why||'').slice(0,100));
-const byHr={};for(const e of ev){const k=new Date(e.at-6*3.6e6).toISOString().slice(5,13);byHr[k]=(byHr[k]||0)+(e.kind==='promoted'?1:0);}console.log('PROMOS/hr CT',JSON.stringify(byHr));
-const fn=await j('audit-data/funnel.json');
-console.log('HUNT',JSON.stringify((fn?.hunt||[]).map(x=>[x.coin,x.kind,x.conf,x.holding?'H':'',x.stale?'stale':'',x.discovery??x.score])));
-const act=await j('bounce-data/active.json')||[]; console.log('ACT0',JSON.stringify(act[0]).slice(0,400));
+const m=await (await fetch(S+'audit-data/memory.json')).json();
+console.log(JSON.stringify({level:m.level,state:m.state,bots:m.bots,running:m.running,holding:m.holding,idlePaused:m.idlePaused,idleRunning:m.idleRunning,idleCap:m.idleCap,startQueue:m.startQueue,cont:m.container?.workingSetMiB,limits:m.limits}).slice(0,2500));
+const idx=await (await fetch(S)).json().catch(()=>null); if(idx){const ks=Object.keys(idx).filter(k=>/^(bounce|auto)-data\//.test(k)); console.log('files',ks.length);}
+for (const f of ['bounce-data/BTC.json']) {}
