@@ -1880,7 +1880,9 @@ function exitReason(p, price, prev, info) {
   let r0 = exitReasonRaw(p, price, prev, info);
   // wkstop-v1 (owner Dec 5 9:19 AM CT "Yes to all"): trades bought from now on hold through ordinary stop-outs while the
   // price is above the coin's weekly low (or -30%, whichever is closer); breaking that level sells. Danger exits stay instant.
-  if (p.wkStop && price < p.entry) {
+  // wkstop-off (owner Dec 8 6:52 AM CT "Ok move it to the best option" = sell at the stop; replay of 15 losers: stop -$23.78
+  // vs this hold -$31.53): the weekly-low hold is off for open trades too. Env WKSTOP=on brings it back.
+  if (WKSTOP && p.wkStop && price < p.entry) {
     if (price <= p.wkStop.level) { if (!r0 || !HARD_EXIT_RE.test(String(r0[0] || ''))) r0 = ['Weekly-low stop (' + ((p.wkStop.level / p.entry - 1) * 100).toFixed(0) + '%: ' + (p.wkStop.byLow ? 'broke its 7-day low' : 'the -30% limit') + ')', false]; }
     else if (r0 && !HARD_EXIT_RE.test(String(r0[0] || '')) && /stop|support/i.test(String(r0[0] || '')) && !/^Add trail/.test(String(r0[0]))) {
       if (now() - (p.wkSaid || 0) > 15 * 60e3) { p.wkSaid = now(); log('Holding instead of selling (' + r0[0] + '): waiting for it to come back unless it breaks ' + mcOrPx(p.wkStop.level) + ' (7-day low or -30%).'); }
@@ -2626,7 +2628,7 @@ const MOM_KEEP = process.env.MOM_KEEP !== 'off'; // momkeep-v1 (owner Dec 5 10:4
 const MOM_MIN_CONF = Number(process.env.MOM_MIN_CONF ?? 75);
 const STEPADD = process.env.STEPADD !== 'off', // owner Dec 5 9:19 AM CT "Yes to all"
   STEPADD_USD = 10, STEPADD_STEP = 15, STEPADD_TRAIL = 20;
-const WKSTOP = process.env.WKSTOP !== 'off'; // owner Dec 5 9:19 AM CT "Yes to all"
+const WKSTOP = process.env.WKSTOP === 'on'; // wkstop-off Dec 8 (was on since Dec 5 9:19 AM CT)
 const KEEPHALF = process.env.KEEPHALF !== 'off', KEEPHALF_AT = 10, KEEPHALF_FRAC = 0.5; // keephalf-v1 (owner Dec 7 6:33 AM CT, real money)
 function wkStopFor(entry) {
   const d = (S.bars?.d1 || []).filter(b => b[0] >= now() - 7 * 864e5).map(b => b[2]), h = (S.hist || []).map(x => x[1]);
