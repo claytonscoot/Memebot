@@ -934,6 +934,7 @@ function swingHigh1h() {
 // ---------- whole-market check (owner: when the market is down, almost everything falls) ----------
 let mktAt = 0;
 const MKT_V2 = process.env.MKT_V2 !== 'off'; // owner Dec 5 8:34 AM CT "Yes to all 3"
+const MKT_DAY = process.env.MKT_DAY !== 'off'; // mkt-day-v1 (owner Dec 8 7:38 AM CT): confidence market points use 70% day + 30% hour
 async function refreshMarket() {
   if (cfg.marketFilter === false || process.env.MOCK_MARKET || now() - mktAt < 5 * 60e3) return;
   mktAt = now();
@@ -943,6 +944,10 @@ async function refreshMarket() {
     if (cs.length < 10 || now() - j.updated > 60 * 60e3) { S.market = {unknown: true, why: cs.length < 10 ? 'too few coins in the market reading' : 'market reading is over 1 hour old', at: now()}; return; }
     const v = cs.map(c => c.ch1h).sort((a, b) => a - b);
     S.market = {up1h: cs.filter(c => c.ch1h > 0).length / cs.length, med1h: v[v.length >> 1], n: cs.length, at: now()};
+    // mkt-day-v1 (owner Dec 8 7:38 AM CT "Yes do it" = market score 70% day + 30% hour): the day reading is the 24-hour average
+    // of the server's hourly breadth readings (audit-data/market-history.json). Used only for the confidence market points.
+    try { const h = JSON.parse(fs.readFileSync(process.env.STATE_ROOT + '/audit-data/market-history.json', 'utf8')), w = h.filter(x => x.at > now() - 864e5 && Number.isFinite(x.up1h));
+      if (w.length >= 100) S.market.day = w.reduce((t, x) => t + x.up1h, 0) / w.length; } catch (e) {}
   } catch (e) {
     // Owner (Dec 3, review #5): no fresh market reading counts as a DOWN market (stricter buys), never as healthy.
     // A good reading from the last hour is still used.
@@ -1021,10 +1026,10 @@ function confidence(price, info) {
   // Owner (Dec 3, 2:19 PM CT): a red market is a WEIGHTED part of confidence, not a block. Market health gives 0-15
   // points by breadth (share of the 50 top coins up this hour): 15 at 50%+, 0 at 20% or less. Under 40% there is also
   // a penalty of up to 15 (40% -> 0, 0% -> 15). No reading counts as a weak market (30%), never as healthy.
-  { const known = S.market && !S.market.unknown, b = known && Number.isFinite(S.market.up1h) ? S.market.up1h : 0.3;
+  { const known = S.market && !S.market.unknown, b = known && Number.isFinite(S.market.up1h) ? (MKT_DAY && Number.isFinite(S.market.day) ? 0.7 * S.market.day + 0.3 * S.market.up1h : S.market.up1h) : 0.3;
     const pts = Math.round(15 * clamp01((b - 0.2) / 0.3)), pen = b < 0.4 ? Math.round((0.4 - b) / 0.4 * 15) : 0;
     n += pts - pen;
-    if (pts >= 15) yes.push('market OK'); else no.push((known ? 'market weak (' + Math.round(b * 100) + '% of top coins up)' : 'no market reading (counted as weak)') + ': ' + pts + '/15' + (pen ? ', −' + pen : '')); }
+    if (pts >= 15) yes.push('market OK'); else no.push((known ? 'market weak (' + Math.round(b * 100) + '% of top coins up' + (MKT_DAY && Number.isFinite(S.market.day) ? ', day ' + Math.round(S.market.day * 100) + '% + hour ' + Math.round(S.market.up1h * 100) + '%' : '') + ')' : 'no market reading (counted as weak)') + ': ' + pts + '/15' + (pen ? ', −' + pen : '')); }
   add(info?.buy5m > info?.sell5m, 15, 'more buyers than sellers', 'more sellers than buyers');
   add(uptrend1h(price) === true, 15, '1h trend up', '1h trend not up');
   const sup = S.levels?.support, nearSup = sup && price >= sup * 0.98 && price <= sup * 1.08;
