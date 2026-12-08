@@ -28,6 +28,7 @@ const SLIP = 0.0005;
 const UNIVERSE_N = Number(process.env.KRAKEN_COINS || 15);
 const STATE_KEY = 'kraken:paper:v1';
 const STRAT = 'kr-v1';
+const CRYPTO_ON = process.env.CRYPTO === 'on';
 const STABLE = new Set(['USDT', 'USDC', 'DAI', 'PYUSD', 'USDG', 'RLUSD', 'USD1', 'TUSD', 'FDUSD', 'EUR', 'EURC', 'EURT', 'GBP', 'USDE', 'USDS', 'USDQ', 'USDR', 'UST', 'BUSD', 'PAXG', 'XAUT', 'AUD', 'CAD', 'CHF', 'JPY', 'ZUSD', 'USD']);
 
 const now = () => Date.now();
@@ -420,10 +421,14 @@ async function stocksCycle() {
 const lastSig = {};
 async function cycle() {
   try {
+    // Owner Dec 8 6:42 AM CT: "only focus on stocks". Crypto paper trading is OFF (set CRYPTO=on to bring it back);
+    // its trade history stays saved and is still shown, no new crypto requests are made.
+    if (CRYPTO_ON) {
     if (!universe.length || now() - stats.lastUniverse > 6 * 3600e3) await refreshUniverse();
     await refreshTicks();
     manage();
-    for (const p of universe) {
+    }
+    for (const p of CRYPTO_ON ? universe : []) {
       try { await refreshCandles(p); } catch (e) { continue; }
       const s = signal(p); lastSig[p.pair] = {base: p.base, why: s.why, at: now()};
       if (s.ok) buy(p, s);
@@ -442,7 +447,7 @@ function view() {
   const realized = S.closed.reduce((a, b) => a + b.pnl, 0), wins = S.closed.filter(x => x.pnl > 0).length;
   return {mode: 'PAPER', strat: STRAT, updated: now(), startedAt: S.startedAt, startUsd: S.startUsd, cash: r2(S.cash), equity: r2(equity()), realized: r2(realized), trades: S.closed.length, wins,
     open, closed: S.closed.slice(0, 50), equityCurve: S.equity.slice(-200), watching: Object.values(lastSig), log: S.log.slice(0, 40), real,
-    keySet: !!process.env.KRAKEN_API_KEY,
+    keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
       return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: fomoView(FA()), reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
@@ -462,4 +467,4 @@ if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_
 await load();
 if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
-await readReal(); setInterval(readReal, 5 * 60e3);
+if (CRYPTO_ON) { await readReal(); setInterval(readReal, 5 * 60e3); }
