@@ -15,3 +15,4 @@ console.log('REQS', JSON.stringify(reqs.slice(0, 15), null, 1));
 const st = await fetch('https://memebot-live-bots.onrender.com/state/audit-data/history.json', {headers: {'accept-encoding': 'gzip'}}).catch(e => ({status: 'err ' + e.message}));
 console.log('STATE', st.status, st.headers?.get?.('content-encoding'), st.headers?.get?.('access-control-allow-origin'));
 await b.close();
+for (const f of ['breaker.json', 'equity.json', 'equity-long.json', 'wallet.json']) { try { const r = await fetch('https://memebot-live-bots.onrender.com/state/audit-data/' + f); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {} console.log('F', f, r.status, t.length, Array.isArray(j) ? 'n=' + j.length + ' first=' + JSON.stringify(j[0]) + ' last=' + JSON.stringify(j[j.length - 1]) : j ? 'at=' + new Date(j.at).toISOString() + ' total=' + (j.total ?? j.current) : t.slice(0, 80)); } catch (e) { console.log('F', f, e.message); } }
