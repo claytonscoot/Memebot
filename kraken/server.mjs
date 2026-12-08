@@ -239,6 +239,23 @@ function stkSession() {
   return m < 570 ? 'pre' : m < 960 ? 'regular' : 'after';
 }
 const SESSION_NAME = {regular: 'regular hours', pre: 'pre-market', after: 'after-hours', overnight: 'overnight', closed: 'market closed'};
+
+function overnightSignal(c, t) {
+  if (!t) return {ok: false, why: 'no clean live quote'};
+  if (!c.h1 || c.h1.length < 60) return {ok: false, why: 'not enough 1h chart'};
+  const q = c.q || []; const B = {};
+  for (const x of q) { const k = Math.floor(x.t / 900e3); const b = B[k] ||= {t: k * 900e3, o: x.p, h: x.p, l: x.p, c: x.p, n: 0}; b.h = Math.max(b.h, x.p); b.l = Math.min(b.l, x.p); b.c = x.p; b.n++; }
+  const cur = Math.floor(now() / 900e3);
+  const done = Object.keys(B).map(Number).filter(k => k < cur && B[k].n >= 5).sort((a, b) => a - b).map(k => B[k]);
+  if (done.length < 9) return {ok: false, why: `building live 15-min candles (${done.length}/9)`};
+  const closes = c.h1.slice(0, -1).map(x => x.c), e20 = ema(closes.slice(-80), 20), e50 = ema(closes.slice(-120), 50), a1 = atr(c.h1.slice(0, -1));
+  const last = done[done.length - 1], prev = done.slice(-9, -1);
+  const hi = Math.max(...prev.map(x => x.h)), lo = Math.min(...prev.map(x => x.l));
+  const spread = (t.ask - t.bid) / t.bid;
+  const trend = last.c > e50 && e20 > e50, brk = last.c > hi, tight = spread < 0.005, stretched = last.c > e20 + 3 * a1;
+  const why = !trend ? '1h trend not up' : !brk ? 'no 2-hour breakout' : !tight ? 'spread too wide' : stretched ? 'too stretched' : '';
+  return {ok: !why, why: why || 'BUY', lo, a1, candleT: last.t};
+}
 let live = null;   // real-money stock module, created below; does nothing unless STOCK_LIVE=on
 const stkOn = () => !!(process.env.ALPACA_KEY && process.env.ALPACA_SECRET);
 async function stocksCycle() {
@@ -274,7 +291,22 @@ async function stocksCycle() {
     }
     stk.lastPrices = now();
     manage(B);                                                         // stops/targets run in every session (as limit sells at the bid)
-    if (sess === 'overnight') { for (const s of STK_SYMS) stkSig[s] = {base: s, why: 'overnight: managing open trades only (free chart data is 15 min late overnight)', at: now()}; }
+    if (sess === 'overnight') {
+      // Overnight: Alpaca's free "overnight" quotes are real time, but its overnight bars/trades are 15 min late.
+      // So the bot builds its own 15-min candles from the live quote midpoint (checked every minute).
+      // The trend still comes from the 1-hour chart (regular + extended hours). No volume overnight, so the volume
+      // check is replaced by a tight-spread check (spread under 0.5%), and buys are limit-style at the ask.
+      for (const sym of STK_SYMS) {
+        const key = 'STK:' + sym, c = candles[key] ||= {}, t = ticks[key];
+        if (t) { (c.q ||= []).push({t: now(), p: (t.bid + t.ask) / 2}); c.q = c.q.filter(x => now() - x.t < 4 * 3600e3); }
+        try {
+          if (!c.t60 || now() - c.t60 > 60 * 60e3) { const start = new Date(now() - 30 * 86400e3).toISOString(); const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&limit=1000&sort=desc&start=${start}`); c.h1 = (j.bars || []).reverse().map(b => ({t: Date.parse(b.t), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v})).slice(-120); c.t60 = now(); }
+        } catch (e) { stk.err = e.message; }
+        const sg = overnightSignal(c, t);
+        stkSig[sym] = {base: sym, why: sg.ok ? 'BUY (overnight, live quotes, limit at the ask)' : 'overnight: ' + sg.why, at: now()};
+        if (sg.ok) { buy({pair: key, base: sym}, sg, B); live?.onSignal({sym, key, sg, sess, tick: t, ticks}).catch(e => say('LIVE error: ' + e.message)); }
+      }
+    }
     else for (const sym of STK_SYMS) {
       const key = 'STK:' + sym, c = candles[key] ||= {};
       try {
