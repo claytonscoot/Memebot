@@ -268,6 +268,7 @@ async function bounceWatch() {
       const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
       const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= 55).sort((x, y) => y.score - x.score);
       const n = Math.min(10, outs.length, ins.length);
+      FL.last = {at: now(), outs: outs.length, cands: cands.length, ins: ins.length, top: cands.slice().sort((x, y) => y.score - x.score).slice(0, 8).map(c => `${c.symbol} ${c.score} sw${c.swing == null ? '?' : c.swing.toFixed(1)}`), list: list.length, hunt: hunt.length};
       for (let i = 0; i < n; i++) { const o = outs[i], c = ins[i]; const fm = fmem[o.mint] ||= {}; fm.demotedAt = now(); fm.flushBlockUntil = now() + 2 * 3.6e6;
         dec.demote.push({bot: o, why: `swapped for ${c.symbol} (fresh hunt, owner Dec 8): it had buy confidence ${o.conf ?? '?'}, discovery ${o.score ?? 'stale'}`});
         dec.promote.push({...c, why: `fresh hunt (owner Dec 8): discovery score ${c.score}, replaced ${o.name}`});
