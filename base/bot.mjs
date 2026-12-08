@@ -82,12 +82,13 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     for (const path of ['/token-boosts/top/v1', '/token-boosts/latest/v1', '/token-profiles/latest/v1']) {
       const j = await ds(path); for (const x of Array.isArray(j) ? j : []) if (x.chainId === 'base' && x.tokenAddress) cand.add(x.tokenAddress.toLowerCase());
     }
-    for (const path of [`/token-pairs/v1/base/${WETH}`, `/token-pairs/v1/base/${USDC_ADDR}`, '/latest/dex/search?q=base%20meme', '/latest/dex/search?q=WETH%20base']) {
+    const QUOTES = [WETH, USDC_ADDR, '0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b' /* VIRTUAL */, '0x1111111111166b7fe7bd91427724b487980afc69' /* ZORA */, '0x1bc0c42215582d5a085795f4badbac3ff36d1bcb' /* CLANKER */];
+    for (const path of [...QUOTES.map(q => `/token-pairs/v1/base/${q}`), ...['base', 'base meme', 'WETH', 'VIRTUAL', 'ZORA', 'clanker', 'AERO', 'degen'].map(q => '/latest/dex/search?q=' + encodeURIComponent(q))]) {
       const j = await ds(path); const arr = Array.isArray(j) ? j : j?.pairs || [];
       for (const p of arr) if (p.chainId === 'base') for (const t of [p.baseToken, p.quoteToken]) if (t?.address) cand.add(t.address.toLowerCase());
     }
-    for (const a of [WETH, USDC_ADDR]) cand.delete(a);
-    const list = [...cand].slice(0, 150), best = {};
+    for (const a of QUOTES) cand.delete(a);
+    const list = [...cand].slice(0, 300), best = {};
     for (let i = 0; i < list.length; i += 30) {
       const arr = await ds(`/tokens/v1/base/${list.slice(i, i + 30).join(',')}`);
       for (const p of Array.isArray(arr) ? arr : []) {
@@ -100,11 +101,13 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     }
     if (!Object.keys(best).length) { say('Coin list unavailable (' + st.err + '), retrying in 5 min'); return; }
     const ok = Object.values(best).filter(c => c.mc >= MIN_MC && c.liq >= MIN_LIQ && c.ageH >= MIN_AGE_H).sort((a, b) => b.vol24 - a.vol24).slice(0, WATCH_N);
+    const all = Object.values(best), nMc = all.filter(c => c.mc >= MIN_MC).length, nLiq = all.filter(c => c.mc >= MIN_MC && c.liq >= MIN_LIQ).length;
+    st.funnel = `${list.length} found, ${all.length} priced, ${nMc} at $1M+ MC, ${nLiq} with $50k+ liquidity, ${ok.length} 1 day+ old`;
     const keep = new Set([...ok.map(c => c.addr), ...Object.keys(S.pos), ...Object.keys(S.real?.pos || {})]);
     for (const a of Object.keys(coins)) if (!keep.has(a)) delete coins[a];
     for (const c of ok) coins[c.addr] = Object.assign(coins[c.addr] || {series: []}, {sym: c.sym, pool: c.pool, poolFee: c.poolFee, ageH: c.ageH, mc: c.mc, liq: c.liq});
     st.lastDiscover = now();
-    say(`Watching ${Object.keys(coins).length} Base coins (of ${list.length} found; $1M+ MC, $50k+ liquidity, 1 day+ old): ${ok.slice(0, 12).map(c => c.sym).join(', ')}${ok.length > 12 ? '…' : ''}`);
+    say(`Watching ${Object.keys(coins).length} Base coins (${st.funnel}): ${ok.slice(0, 12).map(c => c.sym).join(', ')}${ok.length > 12 ? '…' : ''}`);
   }
 
   // ---------- live prices (DexScreener, one call for up to 30 coins) ----------
