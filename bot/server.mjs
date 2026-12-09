@@ -67,6 +67,7 @@ function branchDir(branch) {
 // auto-added and bounce watch-list coins under $1M market cap get no bot while they hold nothing. The owner's own bots
 // were spared at first; since 6:45 PM CT (owner: "No get rid of them if they are under 1m") they follow the same rule. Market cap = the bot's last reading, else the screener's. Unknown = kept.
 const MINMC_USD = 1e6, MINMC_SAID = {};
+const LOSS_OUT = process.env.LOSS_OUT !== 'off';
 // Market cap from what we already have: the bot's own reading, the shared Jupiter info feed, the watch-list info read, the screener.
 const listMc = {};
 function mcOf(mint, st = null) {
@@ -226,7 +227,7 @@ async function bounceWatch() {
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
     if (!st.pos && fs.existsSync(`${dir}/${a.f}`)) { fs.unlinkSync(`${dir}/${a.f}`); if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['bounce-data/' + a.f]; changed = true; say(`[funnel] ${a.cfg.coinName}: over the limit of ${MAX_BOUNCE} rotating bots, stopped (its learning is kept)`); }
   }
-  const hunt = [];
+  const hunt = []; let lossOutN = 0;
   for (const a of active.slice(0, MAX_BOUNCE)) {
     if (!fs.existsSync(`${dir}/${a.f}`)) continue;
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
@@ -236,6 +237,17 @@ async function bounceWatch() {
       try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['bounce-data/' + a.f]; changed = true;
       { const fm = fmem[a.cfg.contract] ||= {}; fm.mcBlockUntil = now() + 60 * 60e3; fm.demotedAt = now(); } // no flip-flop (EXFIL came back 1 min later on a different size reading)
       rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: `market cap $${Math.round(mc / 1000)}K is under $1M`}); say(`[funnel] ${a.cfg.coinName} demoted: market cap $${Math.round(mc / 1000)}K is under $1M, slot freed (its learning is kept)`); continue; } }
+    // lossout-v1 (owner Dec 8 8:3x PM CT "If we take a loss on a coin pause that coin for 6 hours ... Then rotate that coin out of
+    // the hunt"; 8:25 PM "we shouldn't see any on this list that we've lost from today"): an idle hunt coin with a losing sale in
+    // the last 6 h or since midnight CT leaves the hunt list and can't come back until 6 h after the loss AND the next CT midnight.
+    // Its freed slot goes to a coin no bot has ever traded. Never touches a bot holding or buying. Env LOSS_OUT=off.
+    { const L = st.lossLock, dayStart = Math.floor((now() - 6 * 3.6e6) / 864e5) * 864e5 + 6 * 3.6e6;
+      if (LOSS_OUT && L?.at && (now() - L.at < 6 * 3.6e6 || L.at >= dayStart) && !(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying')) {
+        try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {})); delete cache['bounce-data/' + a.f]; changed = true;
+        const fm = fmem[a.cfg.contract] ||= {}, until = Math.max(L.at + 6 * 3.6e6, Math.floor((L.at - 6 * 3.6e6) / 864e5) * 864e5 + 864e5 + 6 * 3.6e6);
+        fm.demotedAt = now(); fm.lossBlockUntil = until; fm.flushBlockUntil = Math.max(fm.flushBlockUntil || 0, until); lossOutN++;
+        rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: 'lost money on it today: out of the hunt until ' + new Date(until - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ') + ' CT'});
+        say(`[funnel] ${a.cfg.coinName} demoted: losing sale at ${new Date(L.at - 6 * 3.6e6).toISOString().slice(11, 16)} CT, out of the hunt until ${new Date(until - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ')} CT (slot goes to a never-bought coin)`); continue; } }
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
     const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
     hunt.push({mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score, swing: sc.swing ?? null});
@@ -248,12 +260,22 @@ async function bounceWatch() {
     // owner (Dec 4 1:35 PM CT): a coin at the hot score gets a bot even away from support (momentum mode can buy it)
     // A runner can't reach 70 on the discovery score (it is built for dips at support), so a safe screener coin that is up on
     // the hour and the day with a volume spike also counts as hot (score raised to 70).
-    { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD || fmem[c.mint]?.mcBlockUntil > now()) continue; } // minmc-v1: no new watch-list bot under $1M (or of unknown size)
+    { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD || fmem[c.mint]?.mcBlockUntil > now()) continue; }
+    if (fmem[c.mint]?.lossBlockUntil > now()) continue; // lossout-v1 // minmc-v1: no new watch-list bot under $1M (or of unknown size)
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
+  if (lossOutN > 0) { // lossout-v1: the slots freed by losers go to the best coins no bot has ever traded (non-calm first)
+    const bought = new Set(); for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
+    const freeP = dec.promote.filter(c => /^(hot: )?discovery score \d+ \(/.test(c.why)), swapP = dec.promote.filter(c => !freeP.includes(c)), taken = new Set(swapP.map(c => c.mint));
+    const calm = c => !c.hot && c.swing != null && c.swing < FUNNEL_P.flatSwing;
+    const nb = cands.filter(c => !taken.has(c.mint) && !bought.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now())).sort((x, y) => calm(x) - calm(y) || y.score - x.score).slice(0, lossOutN)
+      .map(c => ({...c, why: `never-bought coin for a slot freed by a loss (owner Dec 8): discovery score ${c.score}`}));
+    const nbSet = new Set(nb.map(c => c.mint));
+    dec.promote = [...swapP, ...nb, ...freeP.filter(c => !nbSet.has(c.mint))].slice(0, swapP.length + Math.max(freeP.length, nb.length));
+  }
   // never-bought pin: the coins brought in for the owner stay on the hunt list 24 h (normal rotation can't swap them out)
   try { const FLp = JSON.parse(fs.readFileSync(`${dir}/funnel-flush.json`, 'utf8')); if (FLp.mode === 'never-bought' && now() - FLp.reqAt < 864e5) {
     const pin = new Set((FLp.in || []).map(c => c.mint)), before = dec.demote.length; dec.demote = dec.demote.filter(d => !pin.has(d.bot.mint));
@@ -287,7 +309,7 @@ async function bounceWatch() {
   } catch (e) { say('[funnel] fresh hunt error: ' + e.message); }
   // Resource-aware replacement (ChatGPT 10:33 PM #20-21): at level 1 a promotion may only REPLACE a demoted bot (one out,
   // one in, memory-neutral); net additions wait. At level 2+ nothing new starts.
-  if (MEM.level === 1 && dec.promote.length) { const out = dec.demote.length; if (dec.promote.length > out) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory level 1: ${dec.promote.length - out} extra promotion(s) held; swaps still allowed`); } dec.promote = dec.promote.slice(0, out); } }
+  if (MEM.level === 1 && dec.promote.length) { const out = dec.demote.length + lossOutN; if (dec.promote.length > out) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory level 1: ${dec.promote.length - out} extra promotion(s) held; swaps still allowed`); } dec.promote = dec.promote.slice(0, out); } }
   if (MEM.level >= 2 && dec.promote.length) { if (now() - (FUNNEL.heldSaid || 0) > 10 * 60e3) { FUNNEL.heldSaid = now(); say(`[funnel] memory load level ${MEM.level}: ${dec.promote.length} promotion(s) held back`); } dec.promote = []; dec.demote = dec.demote.filter(d => !/^swapped/.test(d.why)); }
   const logEv = (kind, sym, why, extra = {}) => rotEvent({kind, coin: sym, why, ...extra});
   for (const {bot, why} of dec.demote) {

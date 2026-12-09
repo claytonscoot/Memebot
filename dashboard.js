@@ -193,10 +193,15 @@ function renderQuick(live, held, H, wallet, closed) {
   $('qTrades').textContent = buys;
   const fresh = b => Date.now() - (b.S.updated || 0) < 3 * 60e3;
   const byV1 = (a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1);
+  // lossout-v1 (owner Dec 8 8:25 PM CT "we shouldn't see any on this list that we've lost from today"): coins with a losing
+  // sale today (or in the last 6 h) can't buy and are left out of this panel.
+  const lostRecent = b => { const at = b.S.lossLock?.at || 0; return at >= dayStart || Date.now() - at < 6 * 3.6e6; };
+  const nLost = live.filter(b => !b.S.pos && fresh(b) && lostRecent(b)).length;
+  live = live.filter(b => b.S.pos || !lostRecent(b));
   const pass = live.filter(b => !b.S.pos && fresh(b) && PASS_RE.test(b.S.waiting || '')).sort(byV1).slice(0, 5);
   const cashOnly = live.filter(b => !b.S.pos && fresh(b) && CASH_RE.test(b.S.waiting || '')).sort(byV1);
   const watching = live.filter(b => !b.S.pos && fresh(b)).length;
-  $('qBuyNote').textContent = '(' + pass.length + ' of ' + watching + ' watched coins pass every buy check)';
+  $('qBuyNote').textContent = '(' + pass.length + ' of ' + watching + ' watched coins pass every buy check' + (nLost ? '; ' + nLost + ' lost today, paused and hidden' : '') + ')';
   const cashNote = cashOnly.length ? `<div class="empty" style="padding:10px 14px">Blocked only by cash (not in the top 5): ${cashOnly.map(b => esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, '')) + ' (V1 ' + (b.S.confidence ?? '–') + ')').join(', ')}</div>` : '';
   $('topBuy').innerHTML = pass.map(b => { const S = b.S, ch = S.info?.ch1h;
     return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span></div><div class="r">${pctPill(ch)}<span class="sub">1h</span></div></div></div>`; }).join('')
