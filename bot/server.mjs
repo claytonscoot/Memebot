@@ -68,6 +68,9 @@ function branchDir(branch) {
 // were spared at first; since 6:45 PM CT (owner: "No get rid of them if they are under 1m") they follow the same rule. Market cap = the bot's last reading, else the screener's. Unknown = kept.
 const MINMC_USD = 1e6, MINMC_SAID = {};
 const LOSS_OUT = process.env.LOSS_OUT !== 'off';
+// dip-v1 (owner Dec 9 4:45 AM CT, sub-$1M coins only): up to DIP_SLOTS of the MAX_BOUNCE hunt slots hold safe screener coins
+// worth $250K-$1M for the dip rule (they can't buy any other way). The rest of the hunt is unchanged ($1M+). Env DIP=off.
+const DIP_ON = process.env.DIP !== 'off', DIP_SLOTS = Number(process.env.DIP_SLOTS || 8), DIP_MIN_MC = Number(process.env.DIP_MIN_MC || 250e3);
 // Market cap from what we already have: the bot's own reading, the shared Jupiter info feed, the watch-list info read, the screener.
 const listMc = {};
 function mcOf(mint, st = null) {
@@ -80,6 +83,7 @@ function smallIdle(dir, key, mint) {
   if (st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') return false;
   const sr = (SCR?.coins || []).find(r => r.mint === mint), mc = st.info?.mcap ?? (st.price && st.info?.supply ? st.price * st.info.supply : null) ?? (sr?.mcap || null);
   if (!(Number.isFinite(mc) && mc > 0 && mc < MINMC_USD)) return false;
+  if (DIP_ON && st.cfg?.dip && mc >= DIP_MIN_MC) return false; // dip-v1 slot
   if (now() - (MINMC_SAID[key] || 0) > 60 * 60e3) { MINMC_SAID[key] = now(); say(`[minmc] ${st.cfg?.coinName || key}: market cap $${Math.round(mc / 1000)}K is under $1M, so no bot (watch list rule)`); }
   return true;
 }
@@ -233,7 +237,7 @@ async function bounceWatch() {
     let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${a.key}.json`, 'utf8')); } catch (e) {}
     // minmc-slots (owner 7:43 PM CT "why only 15 coins"): an idle rotating bot under $1M used to keep its slot while
     // being hidden, so 20 slots showed ~13-15 coins. Now it gives the slot back at once (never with a trade or a buy).
-    { const mc = mcOf(a.cfg.contract, st); if (!(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') && mc > 0 && mc < MINMC_USD) {
+    { const mc = mcOf(a.cfg.contract, st); if (!(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') && mc > 0 && mc < (DIP_ON && a.cfg.dip ? DIP_MIN_MC : MINMC_USD)) {
       try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {}) /* kvz-del: the compressed copy too, or the bot comes back on restart */); delete cache['bounce-data/' + a.f]; changed = true;
       { const fm = fmem[a.cfg.contract] ||= {}; fm.mcBlockUntil = now() + 60 * 60e3; fm.demotedAt = now(); } // no flip-flop (EXFIL came back 1 min later on a different size reading)
       rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: `market cap $${Math.round(mc / 1000)}K is under $1M`}); say(`[funnel] ${a.cfg.coinName} demoted: market cap $${Math.round(mc / 1000)}K is under $1M, slot freed (its learning is kept)`); continue; } }
@@ -250,7 +254,7 @@ async function bounceWatch() {
         say(`[funnel] ${a.cfg.coinName} demoted: losing sale at ${new Date(L.at - 6 * 3.6e6).toISOString().slice(11, 16)} CT, out of the hunt until ${new Date(until - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ')} CT (slot goes to a never-bought coin)`); continue; } }
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
     const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
-    hunt.push({mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score, swing: sc.swing ?? null});
+    hunt.push({dip: !!a.cfg.dip, mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score, swing: sc.swing ?? null});
   }
   const cands = [];
   for (const c of list) {
@@ -266,7 +270,29 @@ async function bounceWatch() {
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
-  const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
+  const dipHunt = hunt.filter(h => h.dip), normHunt = hunt.filter(h => !h.dip);
+  const dec = rotate({cands, hunt: normHunt, mem: fmem, slots: MAX_BOUNCE - (DIP_ON ? DIP_SLOTS : 0)});
+  // dip-v1 pool: fill DIP_SLOTS with safe $250K-$1M screener coins, most dipped first (from the screener's 2-hour 5-min chart);
+  // an idle dip coin that stays out of any dip (<5% under its recent high) for 45+ min is swapped for a better one. To make room
+  // the first time, the weakest idle normal bots (not holding/buying) leave, up to 4 a minute.
+  if (DIP_ON) try {
+    const inHunt = new Set(hunt.map(h => h.mint)), offOf = r => { const a = (r?.spark5m || []).filter(x => x > 0); if (a.length < 6) return null; return (1 - a[a.length - 1] / Math.max(...a)) * 100; };
+    const dc = (SCR?.coins || []).filter(r => r.safe && r.mcap >= DIP_MIN_MC && r.mcap < MINMC_USD && !inHunt.has(r.mint) && !running.has(r.mint) && !(fmem[r.mint]?.lossBlockUntil > now()) && !(fmem[r.mint]?.dipOutUntil > now()))
+      .map(r => ({mint: r.mint, symbol: r.symbol, score: Math.round(offOf(r) ?? 0), off: offOf(r), pool: watch[r.mint]?.pool || '', dip: true})).sort((x, y) => (y.off ?? -1) - (x.off ?? -1));
+    const out = [];
+    for (const b of dipHunt) { const r = scrRow[b.mint], off = offOf(r), m = fmem[b.mint] ||= {};
+      if (off != null && off < 5) m.dipFlatSince ||= now(); else m.dipFlatSince = 0;
+      if (!b.holding && !b.buying && (!r?.safe || (m.dipFlatSince && now() - m.dipFlatSince > 45 * 60e3)) && dc.length > out.length && now() - (b.startedAt || 0) > 45 * 60e3) out.push(b); }
+    const used = hunt.length - dec.demote.length + dec.promote.length, free = Math.max(0, MAX_BOUNCE - used);
+    const want = Math.min(dc.length, Math.max(0, DIP_SLOTS - dipHunt.length + out.length));
+    const normOver = Math.max(0, normHunt.length - dec.demote.length + dec.promote.length - (MAX_BOUNCE - DIP_SLOTS));
+    const gone = new Set(dec.demote.map(d => d.bot.mint));
+    const makeRoom = normHunt.filter(h => !h.holding && !h.buying && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1)).slice(0, Math.min(4, normOver, Math.max(0, want - out.length - free)));
+    const ins = dc.slice(0, Math.min(want, out.length + free + makeRoom.length));
+    for (const b of out) { fmem[b.mint].dipOutUntil = now() + 2 * 3.6e6; dec.demote.push({bot: b, why: 'dip slot: no dip for 45+ min, swapped for a more dipped sub-$1M coin'}); }
+    for (const b of makeRoom) dec.demote.push({bot: b, why: `made room for the dip-rule slots (owner Dec 9): buy confidence ${b.conf ?? '?'}`});
+    for (const c of ins) dec.promote.push({...c, why: `dip-rule slot (sub-$1M, owner Dec 9): ${c.off == null ? '?' : c.off.toFixed(1)}% under its 2-hour high`});
+  } catch (e) { say('[funnel] dip pool error: ' + e.message); }
   { // lossout-v1: the slots freed by losers go to the best coins no bot has ever traded (non-calm first). The count is kept
     // until filled, because right after a restart there are no fresh coin scores yet.
     const R = fmem._lossRefill ||= {n: 5 /* first run: the 5 slots freed from Dec 8's losers at 8:30 PM CT */}; if (lossOutN) { R.n = Math.min(MAX_BOUNCE, (R.n || 0) + lossOutN); R.demotedAt = now(); }
@@ -327,7 +353,7 @@ async function bounceWatch() {
     fs.writeFileSync(`${dir}/${key}-config.json`, JSON.stringify({
       _note: `HUNT LIST (owner, Dec 3 rotation): promoted ${new Date().toISOString().slice(0, 16)} UTC, ${c.why}. Rug-checked, bounce rule only, every normal buy rule applies. Real money, sized as a % of the balance.`,
       _startedAt: now(), _promotedWhy: c.why,
-      coinName: c.symbol, contract: c.mint, pool: c.pool || '', auto: true, bounceOnly: true,
+      coinName: c.symbol, contract: c.mint, pool: c.pool || '', auto: true, bounceOnly: true, ...(c.dip ? {dip: true} : {}),
       budget: 25, buySize: 25, takeProfitPct: 30, stopLossPct: 15, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
       maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5, dailyLossLimit: 8, totalLossLimit: 25, maxBuysPerDay: 4,
       minLiquidity: 50000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));

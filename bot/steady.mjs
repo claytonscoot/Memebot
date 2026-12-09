@@ -1473,9 +1473,24 @@ function aboveLow6h(price) { return low6h(price).pct; }
 // MB-50 (ChatGPT 10:33 PM): a buy that memory pressure blocks is DEFERRED, never queued. The full rules run first; only a
 // buy that would otherwise go ahead is counted as deferred. Nothing is reserved or remembered: the next tick re-runs every
 // check from scratch with fresh prices and a fresh quote. Sells, stops and the fast stop watch never come here.
+// c5close-v1 (owner Dec 9 4:43 AM CT "Go with 1 and 2 now"): no mid-candle buys. A new buy happens only in the first 90 s of a
+// 5-min candle, and only if every buy check was still passing at the end of the candle that just closed (the last check in
+// it) and still passes now. Adds to open trades are not affected. Env C5_ENTRY=off reverts.
+const C5_ENTRY = process.env.C5_ENTRY !== 'off';
+function candleGate(pass) {
+  if (!C5_ENTRY) return null;
+  const bar = Math.floor(now() / 300e3), c = S.c5 ||= {};
+  if (c.bar !== bar) { c.closePass = !!c.lastPass && c.bar === bar - 1; c.closeBar = c.bar; c.bar = bar; }
+  c.lastPass = pass;
+  if (!pass) return null;
+  if (c.closePass && c.closeBar === bar - 1 && now() - bar * 300e3 < 90e3) return null;
+  return 'Buy signal on: waiting for the 5-min candle to close with it still on (buys only after a closed candle)';
+}
 function canBuy(price, info) {
-  const why = canBuyRules(price, info);
-  if (why || !(MEMLV >= 3 && Date.now() - MEMAT < 30e3)) return why;
+  const rules = canBuyRules(price, info), memHigh = MEMLV >= 3 && Date.now() - MEMAT < 30e3;
+  const why = rules || (S.dipBuy || S.buyNow || memHigh ? null : candleGate(true)); // owner one-time "buy now" and dip signals skip the candle wait
+  if (rules) candleGate(false);
+  if (why || !memHigh) return why;
   const d = S.memDeferrals || (S.memDeferrals = {n: 0, log: []});
   if (Date.now() - (d.lastAt || 0) > 60e3) { d.n++; d.log.push({at: Date.now(), price, conf: S.confidence ?? null}); d.log = d.log.slice(-20); log('Buy deferred: server memory is high. Nothing is queued; it will be re-checked from scratch with fresh prices when memory recovers. Stops and sells keep running.'); }
   d.lastAt = Date.now();
@@ -1544,7 +1559,8 @@ function canBuyRules(price, info) {
   if ((info.liq ?? 0) < cfg.minLiquidity) return 'Liquidity under ' + usd(cfg.minLiquidity, 0);
   // minmc-v1 (Dec 4 ~6 PM CT, owner idea "stop buying coins less than 1 million"): new buys need market cap $1M+.
   // MINMC_ALL=false spares the owner's own bots (STEADY, LEAN, WARREN...); only screener/bounce coins are gated. Open trades untouched.
-  if (minMcBlocks({on: MINMC_ON, all: MINMC_ALL, screener: SCREENER_BOT, mcap: info.mcap, min: MINMC_USD})) { decide('minmc_block', {mcap: info.mcap}); return 'Market cap ' + k(info.mcap) + ' is under the $1M minimum for new buys'; }
+  const subMc = DIP_ON && info.mcap >= DIP_MIN_MC && info.mcap < MINMC_USD; // dip-v1: sub-$1M coins may buy, but ONLY by the dip rule
+  if (!subMc && minMcBlocks({on: MINMC_ON, all: MINMC_ALL, screener: SCREENER_BOT, mcap: info.mcap, min: MINMC_USD})) { decide('minmc_block', {mcap: info.mcap}); return 'Market cap ' + k(info.mcap) + ' is under the $1M minimum for new buys'; }
   // Owner (Dec 3, 4:12 AM CT): every bot needs the daily AND hourly trend up (daily may be flat), read from Jupiter's
   // own 24h/1h change so the daily reading is never missing. Real money also needs a coin with at least 1 full day of
   // trading history; younger coins are practice only.
@@ -1558,15 +1574,16 @@ function canBuyRules(price, info) {
   // post-pump, late buy, chasing, swing fit) but NOT the safety checks above or the rug, loss-limit and buy-limit checks below.
   S.momBuy = null; let M = null; try { M = momCheck(price, info); } catch (e) { M = {ok: false, why: 'error: ' + String(e.message).slice(0, 60)}; }
   S.momSig = {at: now(), ok: !!M.ok, why: M.why}; if (M.ok) momShadow(price, M);
-  const momOk = !!(M.ok && MOM_FUNDED);
+  const momOk = !!(M.ok && MOM_FUNDED && !subMc);
+  S.dipBuy = null; const D = subMc ? dipCheck(price, info) : {ok: false}, dipOk = !!D.ok && !momOk; S.dipSig = subMc ? {at: now(), ok: dipOk, why: D.why} : null;
   // Owner (Dec 3, 1:55 PM CT): "down today" is one weighted factor, not a hard block. A coin down on the day loses the
   // 10 "up on the day" points plus a penalty that grows with the drop (1 point per 3%, max 15, inside confidence()),
   // and then needs confidence 70+ to buy. A recovering coin with strong flow, trend and support can still qualify.
-  if (!momOk && info.ch24h < -1) { const C = confidence(price, info); if (C.score < 70) return 'Down today (' + info.ch24h.toFixed(1) + '%): confidence ' + C.score + '/100 after the down-day penalty, needs 70+'; }
+  if (!momOk && !dipOk && info.ch24h < -1) { const C = confidence(price, info); if (C.score < 70) return 'Down today (' + info.ch24h.toFixed(1) + '%): confidence ' + C.score + '/100 after the down-day penalty, needs 70+'; }
   // Owner (Dec 3, 5:36 PM CT, "Yes enact all of them"): "up this hour" is a WEIGHTED factor, no longer a hard block.
   // The simulation and the skipped-buy tracker showed the hard block stopped more winners (12) than losers (7). A coin
   // not up on the hour misses the 15 "1h trend up" points inside confidence and needs confidence 70+ to buy.
-  if (!momOk && (info.ch1h == null || !(info.ch1h > 0))) { const C = confidence(price, info); if (C.score < 70) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour): confidence ' + C.score + '/100, needs 70+ when not up on the hour'; }
+  if (!momOk && !dipOk && (info.ch1h == null || !(info.ch1h > 0))) { const C = confidence(price, info); if (C.score < 70) return 'Hourly trend not up (' + (info.ch1h == null ? '?' : info.ch1h.toFixed(1) + '%') + ' this hour): confidence ' + C.score + '/100, needs 70+ when not up on the hour'; }
   // lossfix-v1 (owner Dec 5 "it shouldn't buy again until the analysis makes changes"): after a loss, NO re-buy of this
   // coin (momentum included) until a lesson from that loss has changed how it buys. Lessons at the sell count; if none
   // applies, after 4 h the default lesson raises this coin's confidence bar 5 above the losing buy (max 90).
@@ -1578,14 +1595,14 @@ function canBuyRules(price, info) {
   // after ANY losing sale this coin can't buy for 6 h (momentum too), whatever the loss review decided. Env LOSS_PAUSE_H (0 = off).
   if (LOSS_PAUSE_H > 0 && S.lossLock?.at && now() - S.lossLock.at < LOSS_PAUSE_H * 3.6e6) return 'Lost on this coin: paused ' + LOSS_PAUSE_H + ' h after the loss (buys allowed again at ' + new Date(S.lossLock.at + LOSS_PAUSE_H * 3.6e6 - 6 * 3.6e6).toISOString().slice(11, 16) + ' CT)';
   if (LOSSFIX && S.lossLock && !S.lossLock.changed) return 'Lost on this coin: no re-buy until its loss review changes how it buys (default lesson at ' + new Date(S.lossLock.at + 4 * 3.6e6 - 6 * 3.6e6).toISOString().slice(11, 16) + ' CT)';
-  if (!momOk) { const g = reviewGate(price); if (g) return g; }
+  if (!momOk && !dipOk) { const g = reviewGate(price); if (g) return g; }
   { // Review strategy fix 2 (Dec 3): post-pump guard. A coin can be "up today" while it is dumping from a spike, so also
     // check how far it sits under its 24h high. Far under the high (35%+), or 20%+ under after a 100%+ day, while the
     // last 15 min is still falling = a fading pump: no buy.
     const hi = high24();
     if (hi) {
       const off = (1 - price / hi) * 100, h15 = S.hist.filter(([t]) => t >= now() - 15 * 60e3), falling = h15.length >= 3 && price < h15[0][1];
-      if (!momOk && falling && (off >= 35 || (off >= 20 && info.ch24h >= 100)) && !PP_SKIP) { ppShadow(price, info, off); return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)'; }
+      if (!momOk && !dipOk && falling && (off >= 35 || (off >= 20 && info.ch24h >= 100)) && !PP_SKIP) { ppShadow(price, info, off); return 'Fading after a pump: ' + off.toFixed(0) + '% under its 24h high and still falling (last 15 min)'; }
     }
   }
   if (!momOk && S.tune?.needBuyers && !(info?.buy5m > info?.sell5m)) return 'Lesson from a loss on this coin: needs more buyers than sellers (5 min) first';
@@ -1609,6 +1626,8 @@ function canBuyRules(price, info) {
   if (momOk && MOM_NO_REBUY && momLostToday(S.closed, dayKey, now())) { decide('mom_norebuy', {}); return 'Momentum: lost on this coin today, no momentum re-buy until tomorrow'; }
   if (momOk) { const md = momDayPnl(); if (md == null || md <= -MOM_DAY_LOSS_USD) { decide('mom_day_stop', {pnl: md}); return md == null ? 'Momentum buys paused: could not read today\'s momentum results' : 'Momentum daily loss stop: ' + usd(md) + ' today (limit -$' + MOM_DAY_LOSS_USD + '), no new momentum buys until tomorrow'; } }
   if (momOk) { S.momBuy = {...M, price}; S.momCost = null; S.bounceBuy = null; S.buyAt = price * 1.01; decide('mom_buy_signal', {price, why: M.why, stop: M.stop}); return null; }
+  if (dipOk) { S.dipBuy = {...D, price}; S.bounceBuy = null; S.buyAt = price * 1.01; decide('dip_buy_signal', {v: DIP_VERSION, price, why: D.why, off: D.off, mcap: info.mcap}); return null; }
+  if (subMc) return 'Under $1M MC: only the dip rule can buy this coin (' + (D.why || 'no dip signal') + ')';
   S.downMarket = false;
   if (marketDown()) {
     // Owner (Dec 3, 2:19 PM CT): "the red market should not stop buys if confidence is high". The old down-market block
@@ -1708,6 +1727,12 @@ function startReview(t, p, why) {
   //  - bought a calm coin (per-bar swing under 1.2%) -> the next buy needs an hourly swing of 3.5%+ (room to beat ~3% costs)
   if (/more sellers than buyers/.test(c.confWhy || '') && !T.needBuyers) { tuneLog('needBuyers', false, true, 'lost after buying while sellers outnumbered buyers', t.at); T.needBuyers = true; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: next buy needs more buyers than sellers (this loss was bought with sellers ahead)'); }
   if (c.noise != null && c.noise < 1.2 && !(T.minSwing >= 3.5)) { tuneLog('minSwing', T.minSwing ?? null, 3.5, 'lost on a calm coin (' + c.noise.toFixed(2) + '% per bar)', t.at); T.minSwing = 3.5; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: next buy needs an hourly swing of 3.5%+ (this loss was a calm coin)'); }
+  // lossbar-v1 (owner Dec 9 4:43 AM CT): the next buy of this coin (normal or momentum) needs confidence ABOVE the losing buy's
+  // confidence (CLAUDIA lost at 91 and the old 4-h lesson only asked 90+). No cap. Env LOSS_BAR=off.
+  if (LOSS_BAR && c.conf != null) { const m = Math.ceil(c.conf) + 1;
+    if (m > (T.minConf || 0)) { tuneLog('minConf', T.minConf ?? null, m, 'loss bought at confidence ' + c.conf + ': next buy needs more than that', t.at); T.minConf = m; }
+    if (m > (T.momMinConf || 0)) { tuneLog('momMinConf', T.momMinConf ?? null, m, 'loss bought at confidence ' + c.conf + ': next momentum buy needs more than that', t.at); T.momMinConf = m; }
+    T.notes = T.notes || []; T.notes.unshift(new Date().toISOString().slice(5, 16).replace('T', ' ') + ' UTC: after the loss: next buy needs confidence ' + m + '+ (lost at ' + c.conf + ')'); T.notes = T.notes.slice(0, 8); }
   S.lossLock = {at: t.at, conf: c.conf ?? null, mom: !!p.mom, changed: !p.mom && (S.tuneLog || []).some(x => x.lossAt === t.at)}; // momentum losses: confidence lessons don't touch momentum buys, so wait for the 4-h lesson
   if (LOSSFIX) log(S.lossLock.changed ? 'Loss lesson applied at the sell: re-buys allowed under the changed settings.' : 'No lesson applied yet: no re-buy of ' + cfg.coinName + ' until the loss review changes something (4 h at most).');
   log('Quick loss review: a re-buy in the next ' + REVIEW_H + 'h needs the price back above ' + mcOrPx(t.exit) + (T.minConf ? ' and confidence ' + T.minConf + '+' : '') + '.');
@@ -2085,7 +2110,7 @@ const ADOPT_COST = {
 };
 
 // ---------- Review A/B/G helpers (Dec 3) ----------
-const RULES_VERSION = '2026-12-08b'; // 08b (Dec 8 ~8:40 PM CT, owner "pause that coin for 6 hours"): losspause-v1, no buy of a coin for 6 h after any losing sale. // 08a (Dec 8 8:18 PM CT, owner "Set it up and turn it on"): trail4-v1, after +4% a break-even floor and a 7-20% swing-sized trail. // // 07b (Dec 7 6:33 AM CT, owner "put on live on real money right now"): keephalf-v1, once a trade has been up 10% it sells if it falls back to half of its best gain. // 07a (Dec 7 6:20 AM CT, owner "1. Yes"): size-35-20, confidence 75+ = 35% of account, 50-74 = 20%, else 10%. // 06a (Dec 6 10:15 AM CT, owner "No cap. change it now"): nocap-v1, no $ per-coin cap; buys (momentum too) = confidence % of the whole account (75+ 25%, 50-74 15%, else 10%). // 05g (Dec 5 10:45 PM CT, owner "Yes do it"): momkeep-v1, momentum floor keeps 40% of the peak gain once +15%. // 05f (Dec 5 9:20 AM CT, owner "25%"): minloss-size-v1 scaled, a loss-sale needs the trade down 25% of its cost, at least $1, at most $5 (still 15+ min old). 05e (Dec 5 9:19 AM CT, owner "Yes to all"): stepadd-v1 ($10 add at every +15% over the first buy, own 20% trail, no coin cap) and wkstop-v1 (new trades hold through stop-outs until the 7-day low or -30%, whichever is closer). 05d: 05d (Dec 5 8:34 AM CT, owner "Yes to all 3"): ltp-cosign-v1 (Jupiter limit sells co-signed after a strict check), lossfix-v1 (no re-buy after a loss until a lesson changed the coin's buy rules; momentum too), mkt-v2 (market = $1M+ memecoins, no stables/stocks/staked). 05c: lossfix built. 05b: chase-mkt-v1. // 05a (Dec 5 7:47 AM CT, owner "change to 15 minute"): minhold 30 -> 15 min (loss-sale still needs down $5). 04n (Dec 4 10:23 PM CT, owner): adds while confidence 70+, no rise or falling check. 04m (Dec 4 10:16 PM CT, owner "Yes do it"): addwin-v1, adds to winners skip the confidence-rise check (other add checks kept). 04l (Dec 4 ~6:15 PM CT, owner): soft rug warnings must hold 10 min while holding before a sale (rug10-v1).  LIVE Dec 4 ~6:10 PM CT (owner "Launch it now"): 04k only; 04j items (rugc-v1, mom-norebuy-v1) and minmc-v1 are built but OFF. 04k (Dec 4 ~6:10 PM CT, owner): no sale for a gain under $1 (minprofit-v1); no loss-sale in the first 30 min after a buy (minhold-v1); no loss-sale while the whole trade is down less than $5 (minloss-v1); crash/freeze/mint/suspicious/dev-selling exits stay instant. 04j (Dec 4 ~5:45 PM CT, owner): no momentum re-buy of a coin after a losing momentum sale that day (mom-norebuy-v1); while holding, a liquidity-drop rug sell needs the drop held 3 min (rugc-v1) unless price is 10%+ under its 10-min high. 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
+const RULES_VERSION = '2026-12-09a'; // 09a (Dec 9 4:43 AM CT, owner "Go with 1 and 2 now"): c5close-v1 new buys only right after a closed 5-min candle with the signal still on; lossbar-v1 next buy after a loss needs confidence above the losing buy's. // 08b (Dec 8 ~8:40 PM CT, owner "pause that coin for 6 hours"): losspause-v1, no buy of a coin for 6 h after any losing sale. // 08a (Dec 8 8:18 PM CT, owner "Set it up and turn it on"): trail4-v1, after +4% a break-even floor and a 7-20% swing-sized trail. // // 07b (Dec 7 6:33 AM CT, owner "put on live on real money right now"): keephalf-v1, once a trade has been up 10% it sells if it falls back to half of its best gain. // 07a (Dec 7 6:20 AM CT, owner "1. Yes"): size-35-20, confidence 75+ = 35% of account, 50-74 = 20%, else 10%. // 06a (Dec 6 10:15 AM CT, owner "No cap. change it now"): nocap-v1, no $ per-coin cap; buys (momentum too) = confidence % of the whole account (75+ 25%, 50-74 15%, else 10%). // 05g (Dec 5 10:45 PM CT, owner "Yes do it"): momkeep-v1, momentum floor keeps 40% of the peak gain once +15%. // 05f (Dec 5 9:20 AM CT, owner "25%"): minloss-size-v1 scaled, a loss-sale needs the trade down 25% of its cost, at least $1, at most $5 (still 15+ min old). 05e (Dec 5 9:19 AM CT, owner "Yes to all"): stepadd-v1 ($10 add at every +15% over the first buy, own 20% trail, no coin cap) and wkstop-v1 (new trades hold through stop-outs until the 7-day low or -30%, whichever is closer). 05d: 05d (Dec 5 8:34 AM CT, owner "Yes to all 3"): ltp-cosign-v1 (Jupiter limit sells co-signed after a strict check), lossfix-v1 (no re-buy after a loss until a lesson changed the coin's buy rules; momentum too), mkt-v2 (market = $1M+ memecoins, no stables/stocks/staked). 05c: lossfix built. 05b: chase-mkt-v1. // 05a (Dec 5 7:47 AM CT, owner "change to 15 minute"): minhold 30 -> 15 min (loss-sale still needs down $5). 04n (Dec 4 10:23 PM CT, owner): adds while confidence 70+, no rise or falling check. 04m (Dec 4 10:16 PM CT, owner "Yes do it"): addwin-v1, adds to winners skip the confidence-rise check (other add checks kept). 04l (Dec 4 ~6:15 PM CT, owner): soft rug warnings must hold 10 min while holding before a sale (rug10-v1).  LIVE Dec 4 ~6:10 PM CT (owner "Launch it now"): 04k only; 04j items (rugc-v1, mom-norebuy-v1) and minmc-v1 are built but OFF. 04k (Dec 4 ~6:10 PM CT, owner): no sale for a gain under $1 (minprofit-v1); no loss-sale in the first 30 min after a buy (minhold-v1); no loss-sale while the whole trade is down less than $5 (minloss-v1); crash/freeze/mint/suspicious/dev-selling exits stay instant. 04j (Dec 4 ~5:45 PM CT, owner): no momentum re-buy of a coin after a losing momentum sale that day (mom-norebuy-v1); while holding, a liquidity-drop rug sell needs the drop held 3 min (rugc-v1) unless price is 10%+ under its 10-min high. 04h (Dec 4, owner: "enact this now", "trailing stop loss", "dont put hard caps"): momentum mode mom-v2, breakout of the 1-hour high on 2x volume by a runner; stop 3% under the 15-min low (-4% to -18%); break-even at +10%, 20% trailing stop from +20%, no cap, no adds, up to $20. Real money only with MOM_FUNDED (owner exact yes); paper record always on. 04g (Dec 4 ~12:10 PM CT, owner: "Don't go past 18%"): new buys' initial stop = normal hourly swing + 3 points, never past -18% (swstop-v1); swing-fit gate blocks swing over 15.5%. 04f (Dec 4, Job 1c, owner-approved line): $10 Jupiter limit take-profit at +15% after each live buy of $10+ (ltp-v1); third-off at tp1 skipped while it is open; stops cancel it first. Only when JUP_API_KEY is set. 04e (Dec 4 8:57 AM CT, owner-approved): $20 per-coin cap also on the first buy. 04d: 04d (Dec 4 8:24 AM CT, owner-approved): daily buy limit counts only losing buys (buylim-v1). 04c: 04c (Dec 4 ~8:30 AM CT, owner-approved): no 6-hour low = skip funded buy; size from min(score, scoreOld). 04b: // 04b: volume-climax +5 now needs net buying (vc-dir-v1). 04a: // Dec 4 7:10 AM CT: late-buy block (25%+ over 6-h low), demand + volume-climax weights // bump when buy/exit rules change, so results can be compared by version
 // Ownership fencing (MB-50 follow-up): the server says whether THIS copy (its generation) still owns this coin. Buys fail
 // closed (no answer = no buy). Sells fail OPEN on a missing answer (a protective sell must not wait on the server), but
 // stop when the server clearly says another bot or a newer copy owns the coin.
@@ -2595,6 +2620,7 @@ async function step() {
     if (S.momBuy) { const M = S.momBuy, stop = Math.min(r.entry * 0.96, Math.max(M.stop, r.entry * 0.82));
       S.pos.mom = {v: MOM_VERSION, why: M.why, stop, cost: S.momCost || null, fillVsSignalPct: M.price ? +((r.entry / M.price - 1) * 100).toFixed(2) : null}; S.pos.stopFloor = stop; S.pos.ctx.mom = true; S.momBuy = null;
       log('MOMENTUM BUY: ' + M.why + '. Stop ' + mcOrPx(stop) + ' (' + ((stop / r.entry - 1) * 100).toFixed(1) + '%). Break-even once +' + MOM_BE_PCT + '%, then a ' + MOM_TRAIL_PCT + '% trailing stop once +' + MOM_TRAIL_AT + '%, no cap.'); }
+    if (S.dipBuy) { S.pos.dip = {v: DIP_VERSION, why: S.dipBuy.why, off: S.dipBuy.off, hi6: S.dipBuy.hi6}; S.pos.ctx.dip = true; S.pos.ctx.rules = RULES_VERSION + ' ' + DIP_VERSION; log('DIP BUY (' + DIP_VERSION + ', sub-$1M coin): ' + S.dipBuy.why + '. Normal stop and exits.'); S.dipBuy = null; }
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
     S.pos.exec = execRecord('buy', px.coin, r.cost, r.qty, r);
@@ -2655,7 +2681,28 @@ const STEPADD = process.env.STEPADD !== 'off', // owner Dec 5 9:19 AM CT "Yes to
   STEPADD_USD = 10, STEPADD_STEP = 15, STEPADD_TRAIL = 20;
 const WKSTOP = process.env.WKSTOP === 'on'; // wkstop-off Dec 8 (was on since Dec 5 9:19 AM CT)
 const TRAIL4 = process.env.TRAIL4 !== 'off', TRAIL4_AT = 4;
-const LOSS_PAUSE_H = Number(process.env.LOSS_PAUSE_H ?? 6); // trail4-v1 (owner Dec 8 8:18 PM CT)
+const LOSS_PAUSE_H = Number(process.env.LOSS_PAUSE_H ?? 6);
+const LOSS_BAR = process.env.LOSS_BAR !== 'off';
+// dip-v1 (owner Dec 9 4:45 AM CT "Add the dip buy rule now" + "only allow coins under 1 million to use that rule"): from the
+// Dec 8 settings sweep. Buys a coin 15-20% under its 6-hour high on the first green completed 5-min candle (close above the
+// previous close, after a candle that wasn't), 7 AM-7 PM CT only, market 40%+ of top coins up. ONLY for coins under $1M MC
+// (floor DIP_MIN_MC); those coins can buy no other way. Normal size, normal swing stop (max -18%) and normal exits. Env DIP=off.
+const DIP_ON = process.env.DIP !== 'off', DIP_VERSION = 'dip-v1', DIP_MIN_MC = Number(process.env.DIP_MIN_MC || 250e3);
+function closeOfBar(b) { let c = null; for (const [t, v] of S.hist || []) if (Math.floor(t / 300e3) === b) c = v; return c; }
+function dipCheck(price, info) {
+  const no = why => ({ok: false, why});
+  if (!(info?.mcap > 0 && info.mcap < MINMC_USD)) return no('not a sub-$1M coin');
+  const ctH = new Date(now() - 6 * 3.6e6).getUTCHours(); if (ctH < 7 || ctH >= 19) return no('dip rule runs 7 AM-7 PM CT only');
+  if (!S.market || S.market.unknown || !(S.market.up1h >= 0.40)) return no('dip rule needs 40%+ of top coins up (now ' + (S.market?.up1h != null ? Math.round(S.market.up1h * 100) + '%' : '?') + ')');
+  const hi6 = Math.max(0, ...(S.hi || []).filter(([t]) => t >= now() - 6 * 3.6e6).map(x => x[1])); if (!(hi6 > 0)) return no('no 6-hour high yet');
+  const b = Math.floor(now() / 300e3), c1 = closeOfBar(b - 1), c2 = closeOfBar(b - 2), c3 = closeOfBar(b - 3);
+  if (!(c1 > 0 && c2 > 0 && c3 > 0)) return no('waiting for 3 closed 5-min candles');
+  const off = (1 - c1 / hi6) * 100;
+  if (off < 15 || off > 20) return no('dip rule: ' + off.toFixed(1) + '% under the 6-hour high (needs 15-20%)');
+  if (!(c1 > c2 && !(c2 > c3))) return no('dip rule: in the zone (' + off.toFixed(1) + '% under), waiting for the first green 5-min candle');
+  if (now() - b * 300e3 > 90e3) return no('dip rule: green candle closed over 90 s ago, waits for the next one');
+  return {ok: true, why: 'dip ' + off.toFixed(1) + '% under the 6-hour high, first green 5-min candle closed', off: +off.toFixed(1), hi6};
+} // trail4-v1 (owner Dec 8 8:18 PM CT)
 const KEEPHALF = process.env.KEEPHALF !== 'off', KEEPHALF_AT = 10, KEEPHALF_FRAC = 0.5; // keephalf-v1 (owner Dec 7 6:33 AM CT, real money)
 function wkStopFor(entry) {
   const d = (S.bars?.d1 || []).filter(b => b[0] >= now() - 7 * 864e5).map(b => b[2]), h = (S.hist || []).map(x => x[1]);
