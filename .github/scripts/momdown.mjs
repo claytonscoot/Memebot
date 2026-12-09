@@ -12,7 +12,7 @@ const dayAt = t => { const w = MH.filter(x => x.at <= t && x.at > t - 864e5 && x
 // 25%+ over the 6-h low, up on the day and the hour, close above the prior 1-h high, 5-min volume 2x the prior hour's average.
 // (The live rule also needs more buying than selling in that 5 min: not in candles, so this set is a bit looser.)
 const scr = await get('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + Date.now());
-const coins = (scr?.coins || []).filter(c => c.safe && c.mcap >= 1e6).sort((a, b) => b.liq - a.liq).slice(0, 110);
+const coins = (scr?.coins || []).filter(c => c.safe && c.mcap >= 1e6).sort((a, b) => b.liq - a.liq).slice(0, 80);
 console.log('coins', coins.length, 'market readings', MH.length, MH[0] ? ct(MH[0].at) : '');
 const out = [];
 for (const c of coins) {
