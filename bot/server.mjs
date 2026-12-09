@@ -66,7 +66,7 @@ function branchDir(branch) {
 // minmc-v1 (owner, Dec 4 6:39 PM CT: "get rid of the coin bots less than 1 million ... the ones on the watch list"):
 // auto-added and bounce watch-list coins under $1M market cap get no bot while they hold nothing. The owner's own bots
 // were spared at first; since 6:45 PM CT (owner: "No get rid of them if they are under 1m") they follow the same rule. Market cap = the bot's last reading, else the screener's. Unknown = kept.
-const MINMC_USD = 1e6, MINMC_SAID = {};
+const MINMC_USD = Number(process.env.MINMC_USD || 5e5), MINMC_SAID = {}; // mc500-v1 (owner Dec 9 7:47 AM CT): was $1M
 const LOSS_OUT = process.env.LOSS_OUT !== 'off';
 // dip-v1 (owner Dec 9 4:45 AM CT, sub-$1M coins only): up to DIP_SLOTS of the MAX_BOUNCE hunt slots hold safe screener coins
 // worth $250K-$1M for the dip rule (they can't buy any other way). The rest of the hunt is unchanged ($1M+). Env DIP=off.
@@ -277,7 +277,7 @@ async function bounceWatch() {
   // the first time, the weakest idle normal bots (not holding/buying) leave, up to 4 a minute.
   if (DIP_ON) try {
     const inHunt = new Set(hunt.map(h => h.mint)), offOf = r => { const a = (r?.spark5m || []).filter(x => x > 0); if (a.length < 6) return null; return (1 - a[a.length - 1] / Math.max(...a)) * 100; };
-    const dc = (SCR?.coins || []).filter(r => r.safe && r.mcap >= DIP_MIN_MC && r.mcap < MINMC_USD && !inHunt.has(r.mint) && !running.has(r.mint) && !(fmem[r.mint]?.lossBlockUntil > now()) && !(fmem[r.mint]?.dipOutUntil > now()))
+    const dc = (SCR?.coins || []).filter(r => r.safe && r.mcap >= DIP_MIN_MC && r.mcap < 1e6 && !inHunt.has(r.mint) && !running.has(r.mint) && !(fmem[r.mint]?.lossBlockUntil > now()) && !(fmem[r.mint]?.dipOutUntil > now()))
       .map(r => ({mint: r.mint, symbol: r.symbol, score: Math.round(offOf(r) ?? 0), off: offOf(r), pool: watch[r.mint]?.pool || '', dip: true})).sort((x, y) => (y.off ?? -1) - (x.off ?? -1));
     const out = [];
     for (const b of dipHunt) { const r = scrRow[b.mint], off = offOf(r), m = fmem[b.mint] ||= {};
@@ -309,7 +309,7 @@ async function bounceWatch() {
     }
   }
   // never-bought pin: the coins brought in for the owner stay on the hunt list 24 h (normal rotation can't swap them out)
-  try { const FLp = JSON.parse(fs.readFileSync(`${dir}/funnel-flush.json`, 'utf8')); if (FLp.mode === 'never-bought' && now() - FLp.reqAt < 864e5) {
+  try { const FLp = JSON.parse(fs.readFileSync(`${dir}/funnel-flush.json`, 'utf8')); if ((FLp.mode === 'never-bought' || FLp.mode === 'never-used') && now() - FLp.reqAt < 864e5) {
     const pin = new Set((FLp.in || []).map(c => c.mint)), before = dec.demote.length; dec.demote = dec.demote.filter(d => !pin.has(d.bot.mint));
     const cut = before - dec.demote.length; if (cut > 0) dec.promote = dec.promote.slice(0, Math.max(0, dec.promote.length - cut)); } } catch (e) {}
   // fresh-hunt (owner Dec 8 9:42 AM CT "Rotate the coins in the hunt give me all new ones that have a high confidence"): one-time
@@ -323,11 +323,12 @@ async function bounceWatch() {
     if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
     if (FL.reqAt && !FL.done) {
       const gone = new Set(dec.demote.map(d => d.bot.mint)), taken = new Set(dec.promote.map(c => c.mint)), old = new Set(FL.old);
-      const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
+      const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !h.dip /* dip-v1 slots keep their own pool */ && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
       // never-bought (owner Dec 8 10:25 AM CT "Rotate the coins in hunt with ones that we've never bought before I want to see 10"):
       // only coins no bot has ever traded (no sale, no open or past position in any state file); calm coins allowed; stops at `count`.
-      const nb = FL.mode === 'never-bought', bought = new Set();
-      if (nb) for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
+      const nb = FL.mode === 'never-bought' || FL.mode === 'never-used', bought = new Set(); // never-used (owner Dec 9 7:48 AM CT "Ones we never used before"): no state file at all = never watched or traded
+      if (nb) for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (FL.mode === 'never-used' || v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
+      if (FL.mode === 'never-used') for (const [m, v] of Object.entries(fmem)) if (v?.demotedAt) bought.add(m);
       const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && (nb ? !bought.has(c.mint) : (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin)).sort((x, y) => y.score - x.score);
       const n = Math.min(10, outs.length, ins.length, Math.max(0, (FL.count || 99) - FL.in.length));
       FL.last = {at: now(), outs: outs.length, cands: cands.length, ins: ins.length, top: cands.slice().sort((x, y) => y.score - x.score).slice(0, 20).map(c => `${c.symbol} ${c.score} sw${c.swing == null ? '?' : c.swing.toFixed(1)}`), list: list.length, hunt: hunt.length};

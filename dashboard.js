@@ -129,7 +129,7 @@ async function load() {
   // Owner (Dec 4 10:16 PM CT): coins under $1M (and bots the server stopped) take no space. A coin with a trade always shows.
   const mcOfS = S => S?.info?.mcap ?? (S?.price && supplyOf(S) ? S.price * supplyOf(S) : null);
   for (const b of live) { const pk = b.mint && PARKED.get(b.mint); const old = Date.now() - (b.S.updated || 0) >= 15 * 60e3; if (!b.S.pos && old && pk) { b.S = {...b.S, updated: Date.now(), waiting: 'Parked: watched cheaply, wakes up when a setup forms' + (pk.signal ? ' (' + pk.signal + ')' : ''), blocked: null}; } else if (!b.S.pos && old && /^bounce-/.test(b.key) && !live.some(o => o !== b && o.mint === b.mint)) { b.S = {...b.S, updated: Date.now(), waiting: 'Has a slot, waiting for server memory to start its bot', blocked: null}; } }
-  const shown = live.filter(b => (b.S.pos && b.S.pos.qty) || (Date.now() - (b.S.updated || 0) < 15 * 60e3 && (b.S.cfg?.dip || !(mcOfS(b.S) > 0 && mcOfS(b.S) < 1e6)))); // dip-v1: sub-$1M dip-rule coins are shown
+  const shown = live.filter(b => (b.S.pos && b.S.pos.qty) || (Date.now() - (b.S.updated || 0) < 15 * 60e3 && (b.S.cfg?.dip || !(mcOfS(b.S) > 0 && mcOfS(b.S) < 5e5)))); // mc500-v1 (was 1e6); dip-v1: sub-$1M dip-rule coins are shown
   renderQuick(shown, held, H, wallet, liveClosed);
   if (!ALL) return; // everything below lives in "Show all tickers and details"
   // Owner (Dec 5 7:53 AM CT): the experimental trade card is the main display. The older card is folded under it.
