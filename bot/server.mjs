@@ -15,6 +15,7 @@ import {poolOf, loadLines, linesFrom, levelsAt} from './levels.mjs';
 import * as RES from './resource.mjs';
 import {claim, applyClaims, fenceCheck as fenceCheckX} from './fence.mjs';
 import {perfMeter} from './perfmeter.mjs';
+import {cmSave, cmExtract} from './coinmem.mjs';
 import * as POOLX from './pool.mjs';
 import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
 import {fomoStep, FOMO_VERSION, FP2, FP2B, FP2C, FOMO2_LISTS, rankFomo2} from './fomo.mjs';
@@ -117,6 +118,22 @@ function coinList() {
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
   const bd = branchDir('bounce-data'); if (started) poolLoad(); // after the memory-store restore
+  // coinmem-v1 (owner Dec 9 1:37 PM CT "get rid of the duplicate and check others"): a hunt-list bot whose coin already has
+  // an owner bot or an auto bot is a duplicate. If it holds nothing, its loss memory goes into the coin's shared memory
+  // (coin-mem/<mint>.json) and its config is removed for good (its state file is kept). Parked bots are checked too.
+  if (started && process.env.COIN_MEM !== 'off') {
+    const others = new Set(out.map(x => { try { return JSON.parse(fs.readFileSync(x.cfg, 'utf8')).contract; } catch (e) { return null; } }).filter(Boolean));
+    for (const f of fs.readdirSync(bd).filter(f => f.endsWith('-config.json'))) {
+      const key = f.replace('-config.json', ''); let mint = null, st = {}; try { mint = JSON.parse(fs.readFileSync(`${bd}/${f}`, 'utf8')).contract; } catch (e) {}
+      if (!mint || !others.has(mint)) continue;
+      try { st = JSON.parse(fs.readFileSync(`${bd}/${key}.json`, 'utf8')); } catch (e) {}
+      if (st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying' || bots.get('bounce-' + key)?.proc) continue;
+      try { cmSave(`${ROOT}/.data`, mint, cmExtract(st, `bounce-data/${key}.json`)); } catch (e) { say(`[dedupe] ${key}: shared memory save failed (${e.message}), kept`); continue; }
+      try { fs.unlinkSync(`${bd}/${f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + f).catch(() => {}), kv.del('z:bounce-data/' + f).catch(() => {})); delete cache['bounce-data/' + f];
+      if (POOL.parked?.[key]) delete POOL.parked[key];
+      say(`[dedupe] ${st.coin || st.cfg?.coinName || key}: duplicate hunt-list bot removed (another bot already trades this coin); its loss memory is now shared with that bot`);
+    }
+  }
   for (const f of fs.readdirSync(bd).filter(f => f.endsWith('-config.json'))) {
     const key = f.replace('-config.json', '');
     if (POOL.parked[key]) { // parked in the shared pool: no thread, unless it somehow holds a trade or has a transaction open
@@ -187,6 +204,7 @@ async function bounceWatch() {
   { const have = new Set(list.map(c => c.mint)); for (const r of SCR?.coins || []) if (r.safe && !have.has(r.mint) && !NEVER_MINTS.has(r.mint)) { list.push({mint: r.mint, symbol: r.symbol, src: 'screener'}); have.add(r.mint); } }
   list = list.filter(c => !NEVER_MINTS.has(c.mint));
   const dir = branchDir('bounce-data'), running = new Set([...bots.values()].map(b => { try { return JSON.parse(b.cfgText).contract; } catch (e) { return null; } }));
+  { const ad = branchDir('auto-data'); for (const f of fs.readdirSync(ad).filter(f => f.endsWith('-config.json'))) { try { running.add(JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract); } catch (e) {} } } // coinmem-v1: never promote a coin that has an auto bot
   let fetches = 0, changed = false;
   if (now() - (listMc._at || 0) > 10 * 60e3) { listMc._at = now(); // watch-list market caps (minmc-slots), 50 per call
     const need = list.map(c => c.mint).filter(m => !infos[m]);

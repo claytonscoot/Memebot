@@ -75,7 +75,9 @@ async function candles(pool, ageHours) {
 // ---- pick candidates from the screener ----
 let scr;
 try { scr = await j('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + Date.now()); } catch (e) { console.log('No screener list yet: ' + e.message); process.exit(0); }
-const have = new Set([...coins.map(x => x.mint), ...manual]);
+// coinmem-v1 (owner Dec 9 1:37 PM CT): a coin already on the hunt list (bounce-data) never gets a second, auto bot.
+const hunt = (() => { const d = DIR.replace(/auto-data\/?$/, 'bounce-data'); try { return fs.readdirSync(d).filter(f => f.endsWith('-config.json')).map(f => { try { return JSON.parse(fs.readFileSync(`${d}/${f}`, 'utf8')).contract; } catch (e) { return null; } }).filter(Boolean); } catch (e) { return []; } })();
+const have = new Set([...coins.map(x => x.mint), ...manual, ...hunt]);
 const cands = (scr.coins || []).filter(x => x.safe && !x.isNew && (x.ageHours ?? 0) >= 72 && (x.holders ?? 0) >= 2000 && (x.liq ?? 0) >= 50000 && (x.top10Pct ?? 100) <= 35 && !have.has(x.mint) && !NEVER.has(x.mint)
   && !(checked[x.mint] && Date.now() - checked[x.mint].at < 12 * 3.6e6))
   .sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, MAX_CHECKS);
