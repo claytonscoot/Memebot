@@ -8,39 +8,27 @@ const ct = t => new Date(t - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', 
 const MH = await get(S + 'audit-data/market-history.json') || [];
 const hourAt = t => { let m = null; for (const x of MH) { if (x.at <= t) m = x; else break; } return m && t - m.at < 30 * 60e3 ? m.up1h : null; };
 const dayAt = t => { const w = MH.filter(x => x.at <= t && x.at > t - 864e5 && x.up1h != null); return w.length >= 100 ? w.reduce((a, x) => a + x.up1h, 0) / w.length : null; };
-// decision files
-let names = new Set();
-const lst = await fetch(S + 'decisions/').then(r => r.ok ? r.text() : '').catch(() => '');
-console.log('listing', lst.slice(0, 200).replace(/\s+/g, ' '));
-try { const L = JSON.parse(lst); for (const x of (Array.isArray(L) ? L : L.files || [])) { const n = String(x.name || x).replace(/-\d{4}-\d\d-\d\d\.json$/, ''); if (n) names.add(n); } } catch (e) { for (const m of lst.matchAll(/([a-z]+-data-[A-Za-z0-9]+)-\d{4}-\d\d-\d\d\.json/g)) names.add(m[1]); }
-if (!names.size) {
-  const H = await get(S + 'audit-data/history.json'); for (const t of H?.trades || []) if (t.file) names.add(t.file.replace(/\.json$/, '').split('/').slice(-2).join('-'));
-  const A = await get(S + 'bounce-data/active.json'); for (const x of (Array.isArray(A) ? A : A?.active || [])) if (x?.key) names.add('bounce-data-' + x.key);
-  const F = await get(S + 'audit-data/funnel.json'); for (const e of F?.events || F?.rot || []) if (e?.key) names.add('bounce-data-' + e.key);
-}
-console.log('decision files', names.size);
-const scr = await get('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json');
-const mints = (scr?.coins || scr?.rows || scr || []).map?.(c => c.mint || c.address).filter(Boolean) || [];
-const sig = [], res = {};
-for (const n of names) for (const d of ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09']) {
-  const arr = await get(S + 'decisions/' + n + '-' + d + '.json'); if (!Array.isArray(arr)) continue;
-  for (const r of arr) { if (r.type === 'mom_signal') sig.push({...r, file: n}); if (r.type === 'mom_result') res[n + '|' + r.at] = r; }
-}
-console.log('momentum signals', sig.length);
-const pools = {}, candles = {}, out = [];
-for (const s of sig.sort((a, b) => a.at - b.at)) {
-  const h = hourAt(s.at), dd = dayAt(s.at); if (h == null) continue;
-  const key = s.file.split('-').pop(); let mint = s.mint || mints.find(m => m.startsWith(key));
-  if (!mint) { const st = await get(S + s.file.replace(/-([^-]+)$/, '/$1') + '.json'); mint = st?.cfg?.contract; }
-  if (!mint) { out.push({coin: s.coin, at: s.at, h, err: 'no mint'}); continue; }
-  if (!(mint in pools)) { await sleep(2200); const p = await gt(`${GT}/tokens/${mint}/pools?page=1`); const p0 = p?.data?.[0]; pools[mint] = p0 ? {a: p0.attributes.address, liq: +p0.attributes.reserve_in_usd} : null; }
-  const P = pools[mint]; if (!P) { out.push({coin: s.coin, at: s.at, h, err: 'no pool'}); continue; }
-  if (!candles[mint]) { await sleep(2200); const c = await gt(`${GT}/pools/${P.a}/ohlcv/minute?aggregate=5&limit=1000&before_timestamp=${Math.floor(Date.now() / 1000)}&currency=usd&token=base`);
-    candles[mint] = (c?.data?.attributes?.ohlcv_list || []).map(([ts, o, hi, l, cl]) => ({t: ts * 1000, h: +hi, l: +l, c: +cl})).sort((a, b) => a.t - b.t); }
-  const C = candles[mint]; if (!C.length || C[0].t > s.at - 4 * 3.6e6) { out.push({coin: s.coin, at: s.at, h, err: 'candles start ' + (C[0] ? ct(C[0].t) : 'none')}); continue; }
-  const pre = C.filter(x => x.t < s.at && x.t >= s.at - 6 * 3.6e6), hi4 = Math.max(...C.filter(x => x.t < s.at - 60 * 60e3 && x.t >= s.at - 4 * 3.6e6).map(x => x.h)), lo6 = Math.min(...pre.map(x => x.l));
-  const after = C.filter(x => x.t >= s.at && x.t <= s.at + 48 * 3.6e6);
-  out.push({coin: s.coin, at: s.at, h, d: dd, conf: s.conf, px: s.price, stop: s.stop, liq: P.liq, over4h: (s.price / hi4 - 1) * 100, up6: (s.price / lo6 - 1) * 100, after, paper: res[s.file + '|' + s.at]?.netPct ?? null, funded: s.funded});
+// Signals rebuilt from 5-min candles of every safe $1M+ screener coin (the bot universe) with the live momBreakout rule:
+// 25%+ over the 6-h low, up on the day and the hour, close above the prior 1-h high, 5-min volume 2x the prior hour's average.
+// (The live rule also needs more buying than selling in that 5 min: not in candles, so this set is a bit looser.)
+const scr = await get('https://raw.githubusercontent.com/claytonscoot/Memebot/screener-data/screener.json?t=' + Date.now());
+const coins = (scr?.coins || []).filter(c => c.safe && c.mcap >= 1e6).sort((a, b) => b.liq - a.liq).slice(0, 110);
+console.log('coins', coins.length, 'market readings', MH.length, MH[0] ? ct(MH[0].at) : '');
+const out = [];
+for (const c of coins) {
+  await sleep(2100); const p = await gt(`${GT}/tokens/${c.mint}/pools?page=1`); const p0 = p?.data?.[0]; if (!p0) continue;
+  await sleep(2100); const o = await gt(`${GT}/pools/${p0.attributes.address}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=base`);
+  const C = (o?.data?.attributes?.ohlcv_list || []).map(([ts, op, hi, l, cl, v]) => ({t: ts * 1000, h: +hi, l: +l, c: +cl, v: +v})).sort((a, b) => a.t - b.t);
+  let lastSig = 0;
+  for (let i = 288; i < C.length - 1; i++) {
+    const x = C[i], pxx = x.c; if (x.t - lastSig < 30 * 60e3) continue;
+    const lo6 = Math.min(...C.slice(i - 72, i + 1).map(y => y.l)), hi1 = Math.max(...C.slice(i - 12, i).map(y => y.h)), avgV = C.slice(i - 12, i).reduce((a, y) => a + y.v, 0) / 12;
+    if (!(pxx >= lo6 * 1.25 && pxx > C[i - 288].c && pxx > C[i - 12].c && pxx > hi1 && x.v >= 2 * avgV && avgV > 0)) continue;
+    lastSig = x.t; const t = x.t + 5 * 60e3, h = hourAt(t); if (h == null) continue;
+    const low15 = Math.min(...C.slice(i - 2, i + 1).map(y => y.l)), stop = Math.min(pxx * 0.96, Math.max(low15 * 0.97, pxx * 0.82));
+    const hi4 = Math.max(...C.slice(i - 48, i - 12).map(y => y.h));
+    out.push({coin: c.symbol, at: t, h, d: dayAt(t), conf: null, px: pxx, stop, liq: c.liq, mc: c.mcap, over4h: (pxx / hi4 - 1) * 100, up6: (pxx / lo6 - 1) * 100, after: C.slice(i + 1).filter(y => y.t <= t + 48 * 3.6e6)});
+  }
 }
 // simulator: entry +0.5%, exits per live rules; sale 0.2% under the trigger; fees ~$0.01 each side.
 function sim(t, {cap = null, size = 10} = {}) {
@@ -73,11 +61,12 @@ const V = {
   'up from 6h low <=30%': [down.filter(t => t.up6 <= 30), t => sim(t)],
   'liquidity $200K+ (today)': [down.filter(t => t.liq >= 2e5), t => sim(t)],
   'liquidity $500K+ (today)': [down.filter(t => t.liq >= 5e5), t => sim(t)],
-  'confidence 75+': [down.filter(t => t.conf >= 75), t => sim(t)],
-  'confidence 85+': [down.filter(t => t.conf >= 85), t => sim(t)],
+  'MC $10M+': [down.filter(t => t.mc >= 1e7), t => sim(t)],
+  'breadth under 25% (very red)': [down.filter(t => t.h < 25), t => sim(t)],
+  'breadth 25-40%': [down.filter(t => t.h >= 25), t => sim(t)],
   'chase<=10 + stop -8%': [down.filter(t => t.over4h <= 10), t => sim(t, {cap: 8})],
   'chase<=10 + liq200K + stop -8%': [down.filter(t => t.over4h <= 10 && t.liq >= 2e5), t => sim(t, {cap: 8})],
   'half size ($5)': [down, t => sim(t, {size: 5})],
 };
 for (const [k, [A, f]] of Object.entries(V)) console.log('  DOWN variant', k, JSON.stringify(sum(A, f)));
-for (const t of down) console.log(' d', t.coin, ct(t.at), 'breadth', Math.round(t.h) + '%', 'conf', t.conf, 'over4h', t.over4h.toFixed(1), 'up6', t.up6.toFixed(0), 'liq', Math.round(t.liq / 1e3) + 'K', 'stop', ((1 - t.stop / t.px) * 100).toFixed(1), 'sim', sim(t).toFixed(2), 's8', sim(t, {cap: 8}).toFixed(2), 'paper', t.paper, t.funded ? 'FUNDED' : '');
+for (const t of down) console.log(' d', t.coin, ct(t.at), 'breadth', Math.round(t.h) + '%', 'mc', Math.round(t.mc / 1e6) + 'M', 'over4h', t.over4h.toFixed(1), 'up6', t.up6.toFixed(0), 'liq', Math.round(t.liq / 1e3) + 'K', 'stop', ((1 - t.stop / t.px) * 100).toFixed(1), 'sim', sim(t).toFixed(2), 's8', sim(t, {cap: 8}).toFixed(2));
