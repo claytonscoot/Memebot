@@ -13,9 +13,9 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (node ../.github/scripts/claudia.mjs) > check.txt 2>&1 || true
+          (node ../.github/scripts/probotfetch.mjs) > check.txt 2>&1 || true
           cat check.txt
       - run: |
-          git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && git add check.txt
+          git init -q d && cd d && git checkout -q -b probot-data && cp ../out/check.txt ../out/*.gz . && git add .
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm check
-          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git webcheck-data2
+          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git probot-data
