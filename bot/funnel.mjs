@@ -95,7 +95,7 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
   const out = {promote: [], demote: []};
   for (const c of cands) { const m = mem[c.mint] ||= {}; m.okChecks = c.score >= P.promoteMin ? (m.okChecks || 0) + 1 : 0; m.hiChecks = c.score >= P.reentryScore ? (m.hiChecks || 0) + 1 : 0; m.lastScore = c.score; }
   for (const b of hunt) { const m = mem[b.mint] ||= {}; if (b.score != null && b.score < P.demoteBelow) m.lowSince ||= t; else m.lowSince = 0; m.lastScore = b.score; }
-  const idle = b => !b.holding && !b.buying && t - (b.startedAt || 0) >= P.minStayMin * 60e3;
+  const idle = b => !b.holding && !b.buying && !b.upBoth && t - (b.startedAt || 0) >= P.minStayMin * 60e3; // updh-v1: a coin up on the hour and the day is never swapped out
   // rot-flat-v1 (owner Dec 6 2:56 PM CT "do they need to be swapped out"): calm coins (normal hourly swing under 3%) scored
   // 80-100 on discovery and buy confidence but could never pass the swing check, and confidence 60/70+ protected them from
   // swaps, so ~10 of 30 slots sat on coins that can't be bought. Now: a calm coin is not promoted (unless it is a hot runner),
@@ -131,7 +131,7 @@ export function rotate({cands, hunt, mem, slots, t = Date.now()}) {
   // (stale) first, then the lowest buy confidence, then the lowest discovery score. Holding/buying bots are never touched,
   // nor bots at 70+ confidence themselves.
   const taken = new Set(out.promote.map(c => c.mint));
-  for (const c of cands.filter(c => c.score >= HOT_SCORE && !taken.has(c.mint) && !(mem[c.mint].demotedAt && t - mem[c.mint].demotedAt < 10 * 60e3)).sort((a, b) => b.score - a.score)) {
+  for (const c of cands.filter(c => c.score >= HOT_SCORE && !taken.has(c.mint) && !(mem[c.mint].demotedAt && t - mem[c.mint].demotedAt < 10 * 60e3)).sort((a, b) => (b.upBoth ? 1 : 0) - (a.upBoth ? 1 : 0) || b.score - a.score)) {
     if (free > 0) { out.promote.push({...c, why: `hot: discovery score ${c.score} (${HOT_SCORE}+)`}); free--; continue; }
     if (swaps >= P.swapsPerMin) break;
     const gone = new Set(out.demote.map(d => d.bot.mint)), cf = b => b.conf ?? -1;

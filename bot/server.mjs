@@ -159,6 +159,7 @@ function coinList() {
   return out;
 }
 const OWN = {dropped: [], conflicts: []};
+const UPDH_ON = process.env.UPDH !== 'off'; // updh-v1 (owner Dec 9 2:05-2:06 PM CT)
 // Ownership fencing (ChatGPT 11:09 PM #17-18): one bot id may trade each contract. When two bots hold the same coin, the
 // first in onePerMint order is the ONE seller (it sells the real wallet balance, which covers both records); the other's
 // sends are refused and the conflict is reported. Checked by the bot right before signing (/own) and before a buy reserves cash.
@@ -275,7 +276,8 @@ async function bounceWatch() {
         say(`[funnel] ${a.cfg.coinName} demoted: losing sale at ${new Date(L.at - 6 * 3.6e6).toISOString().slice(11, 16)} CT, out of the hunt until ${new Date(until - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ')} CT (slot goes to a never-bought coin)`); continue; } }
     let startedAt = a.cfg._startedAt || 0; if (!startedAt) { try { startedAt = fs.statSync(`${dir}/${a.f}`).mtimeMs; } catch (e) {} }
     const sc = scoreOf(a.cfg.contract, a.cfg.coinName);
-    hunt.push({dip: !!a.cfg.dip, mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score, swing: sc.swing ?? null});
+    { const r = scrRow[a.cfg.contract], i = st.info || {}; var upB = !!(UPDH_ON && ((i.ch1h >= 1 && i.ch24h >= 1) || (r?.ch1h >= 1 && r?.ch24h >= 1))); }
+    hunt.push({upBoth: upB, dip: !!a.cfg.dip, mint: a.cfg.contract, name: a.cfg.coinName, key: a.key, f: a.f, holding: !!(st.pos || st.pendingTx || st.exitPending), buying: st.waiting === 'Buying', conf: st.confidence ?? null, startedAt, score: sc.stale ? null : sc.score, swing: sc.swing ?? null});
   }
   const cands = [];
   for (const c of list) {
@@ -288,6 +290,9 @@ async function bounceWatch() {
     { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD || fmem[c.mint]?.mcBlockUntil > now()) continue; }
     if (fmem[c.mint]?.lossBlockUntil > now() || BANNED.has(c.mint)) continue; // lossout-v1, ban-v1 // minmc-v1: no new watch-list bot under $1M (or of unknown size)
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
+    // updh-v1 (owner Dec 9 2:06 PM CT "they should always be the ones on top"): a safe $500K+ coin up 1%+ on the hour and the day is hot: first claim on a slot.
+    const upBoth = !!(UPDH_ON && sr?.safe && sr.ch1h >= 1 && sr.ch24h >= 1);
+    if (upBoth) { cands.push({mint: c.mint, symbol: c.symbol, score: Math.max(sc.stale ? 0 : sc.score, HOT_SCORE), pool: watch[c.mint]?.pool || c.pool || '', hot: true, upBoth: true, swing: sc.swing ?? null}); continue; }
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
@@ -474,15 +479,16 @@ function funnelSnap() {
     hunt.push({id: b.c.id, coin: cfg.coinName, mint: cfg.contract, kind: /^bounce-/.test(b.c.id) ? 'rotating' : /^auto-/.test(b.c.id) ? 'screener' : 'owner',
       holding: !!st.pos, pnlPct: st.pos && st.price && st.pos.entry ? +((st.price / st.pos.entry - 1) * 100).toFixed(1) : null, conf, ...bd, stale,
       blocked: st.pos ? null : String(st.blocked || st.waiting || '').slice(0, 140), discovery: FUNNEL.scores[cfg.contract]?.score ?? null,
+      upBoth: !st.pos && UPDH_ON && st.info?.ch1h >= 1 && st.info?.ch24h >= 1 && (st.info?.mcap ?? 0) >= MINMC_USD, ch1h: st.info?.ch1h ?? null, ch24h: st.info?.ch24h ?? null,
       setup: st.opp2?.primary || null, promotedWhy: cfg._promotedWhy || null, since: cfg._startedAt || null});
   }
-  const sec = h => h.holding ? 'OPEN POSITIONS' : h.band === 'PRIME' ? 'PRIME' : h.band === 'STRONG' ? 'IN THE HUNT' : h.band === 'DEVELOPING' ? 'DEVELOPING' : 'BROADER WATCHLIST';
+  const sec = h => h.holding ? 'OPEN POSITIONS' : h.upBoth ? 'UP ON THE HOUR AND THE DAY' : h.band === 'PRIME' ? 'PRIME' : h.band === 'STRONG' ? 'IN THE HUNT' : h.band === 'DEVELOPING' ? 'DEVELOPING' : 'BROADER WATCHLIST';
   for (const h of hunt) h.section = sec(h);
   // ticker status, separate from worker status (ChatGPT 11:20 PM #17): Funded / Execution-ready / Developing / Hunt for coins
   // with a thread; parked coins are listed in pool.parked as Parked or Developing (parked). A thread gives no ticker preference.
   for (const h of hunt) { const k = h.id.replace(/^bounce-/, ''), tr = POOLX.confTrend(POOL.confHist?.[k], t);
     h.status = h.holding ? 'Funded' : h.stale ? 'Data loading' : h.conf >= 70 ? 'Execution-ready' : (tr != null && tr >= POOLX.P.risingPts) || h.conf >= 50 ? 'Developing' : 'Hunt'; }
-  const order = {'OPEN POSITIONS': 0, PRIME: 1, 'IN THE HUNT': 2, DEVELOPING: 3, 'BROADER WATCHLIST': 4};
+  const order = {'OPEN POSITIONS': 0, 'UP ON THE HOUR AND THE DAY': 0.5, PRIME: 1, 'IN THE HUNT': 2, DEVELOPING: 3, 'BROADER WATCHLIST': 4};
   hunt.sort((a, b) => order[a.section] - order[b.section] || (b.conf ?? -1) - (a.conf ?? -1));
   const inHunt = new Set(hunt.map(h => h.mint));
   const watchlist = Object.values(FUNNEL.scores).filter(s => !inHunt.has(s.mint)).sort((a, b) => (b.stale ? -1 : b.score) - (a.stale ? -1 : a.score)).slice(0, 40)

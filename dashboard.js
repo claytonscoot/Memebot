@@ -579,7 +579,7 @@ async function loadFunnel() {
   const F = await fromServer('audit-data/funnel.json'), box = $('huntBoard'); if (!box) return;
   if (!F || !F.levels) { box.innerHTML = '<div class="empty" style="padding:14px">Hunt board loading (the server writes it once a minute).</div>'; return; }
   const L = F.levels, n = v => v == null ? '–' : Number(v).toLocaleString(), age = Math.round((Date.now() - F.at) / 60e3);
-  const sec = ['OPEN POSITIONS', 'PRIME', 'IN THE HUNT', 'DEVELOPING', 'BROADER WATCHLIST'];
+  const sec = ['OPEN POSITIONS', 'UP ON THE HOUR AND THE DAY', 'PRIME', 'IN THE HUNT', 'DEVELOPING', 'BROADER WATCHLIST'];
   const line = h => { const [bn, cl] = h.holding ? ['HOLDING', h.pnlPct >= 0 ? 'c-g' : 'c-r'] : bandOf(h.conf, h.stale);
     return `<div class="hrow"><span class="dotc ${cl}"></span><b>${esc(h.coin || '?')}</b> <span class="sub">${h.holding ? (h.pnlPct == null ? '' : (h.pnlPct >= 0 ? '+' : '') + h.pnlPct + '%') : (h.conf ?? '–') + ' · ' + bn}${h.setup ? ' · ' + esc(h.setup) : ''}${h.kind === 'rotating' ? ' · rotating' : h.kind === 'screener' ? ' · screener' : ''}</span>${!h.holding && h.blocked ? `<div class="sub">${esc(short(h.blocked, 90))}</div>` : ''}</div>`; };
   let html = `<p class="note" style="margin:0 0 6px"><b>Funnel:</b> ${n(L.broad)} found → ${n(L.liquidityOk)} with $40K+ liquidity → ${n(L.screened)} screened → <b>${n(L.qualified)}</b> pass every safety check → <b>${n(L.detailed)}</b> scored → <b>${n(L.hunt)}</b> in the hunt → <b>${n(L.funded)}</b> funded${age > 5 ? ` <b class="dn">(${age} min old)</b>` : ''}</p>`;
