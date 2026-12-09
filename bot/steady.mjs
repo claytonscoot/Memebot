@@ -2811,10 +2811,15 @@ function wkStopFor(entry) {
 // recheck-v1 (owner Dec 6 10:04 PM CT "leave notes and recommended action but don't change yet"): NOTES ONLY. When a trade's
 // planned hold time passes (scalp 30 min, intraday 6 h, day 24 h, swing 7 days; then again every hold period), re-score it
 // and record a verdict plus a recommended action on the trade. Nothing is bought, sold or moved because of it.
+const RECHECK_FIRST = {scalp: 5 * 60e3, intraday: 30 * 60e3, day: 6 * 3.6e6, swing: 864e5};
 const HOLD_MS = {scalp: 30 * 60e3, intraday: 6 * 3.6e6, day: 24 * 3.6e6, swing: 7 * 864e5};
 function holdRecheck(p, price, info, C) {
   if (!p) return; // recheck-v2 (owner Dec 7 7:39 AM CT "all of the tokens"): momentum trades get notes too (they count as intraday, 6 h)
-  const per = HOLD_MS[p.thesis?.cls || 'intraday'] || HOLD_MS.intraday, n = Math.floor((now() - p.at) / per);
+  // recheck-v3 (owner Dec 9 5:37 PM CT "the review should come when it first hits ... maybe do it in one hour stance ... if it's
+  // scalping ... after five minutes"): first note at the START of the planned window (scalp 5 min, intraday 30 min, day 6 h,
+  // swing 1 day), then every hour (scalp: every 5 min until 30 min, then hourly). Still notes only.
+  const cls = p.thesis?.cls || 'intraday', first = RECHECK_FIRST[cls] || RECHECK_FIRST.intraday, age = now() - p.at;
+  const n = age < first ? 0 : cls === 'scalp' && age < 30 * 60e3 ? 1 + Math.floor((age - first) / 5 / 60e3) : (cls === 'scalp' ? 6 : 1) + Math.floor((age - (cls === 'scalp' ? 30 * 60e3 : first)) / 3.6e6);
   if (n < 1 || (p.recheck && p.recheck.n >= n)) return;
   const g = (price / p.entry - 1) * 100, sup = S.levels?.support, up1h = uptrend1h(price) === true, buyers = info?.buy5m > info?.sell5m;
   const conf0 = p.thesis?.entryConf ?? p.ctx?.conf ?? null, weak = [];
@@ -2825,11 +2830,11 @@ function holdRecheck(p, price, info, C) {
   const verdict = weak.length >= 2 ? 'weakening' : 'still OK';
   const action = verdict === 'still OK' ? 'keep the current plan'
     : p.keepHalfLine ? 'keep-half already locks +' + p.keepHalfLine + '%; keep it'
-    : p.stopFloor >= p.entry * 1.015 ? 'stop already locks +' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '% profit; keep it'
-    : g > 1.5 ? 'move the stop up to break-even (+1.5%) so this winner cannot turn into a loss'
+    : p.stopFloor >= p.entry * BE_FLOOR ? 'stop already locks +' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '% profit; keep it'
+    : g > (BE_FLOOR - 1) * 100 ? 'move the stop up to the profit floor (' + BE_LBL + ') so this winner cannot turn into a loss'
     : 'no forced sale; let the normal stop decide';
   p.recheck = {n, at: now(), verdict, why: weak.join(', ') || 'trend, buyers and support still fine', action, pct: +g.toFixed(1), conf: C.score, notesOnly: true};
-  log('Hold-time re-check #' + n + ' (' + (p.thesis?.expectedHold || 'planned hold') + ' passed): ' + verdict + (weak.length ? ' (' + weak.join(', ') + ')' : '') + '. Recommended: ' + action + '. NOTE ONLY, nothing changed.');
+  log('Re-check #' + n + ' (' + Math.round(age / 60e3) + ' min in; planned hold ' + (p.thesis?.expectedHold || '?') + '): ' + verdict + (weak.length ? ' (' + weak.join(', ') + ')' : '') + '. Recommended: ' + action + '. NOTE ONLY, nothing changed.');
   decide('hold_recheck', p.recheck);
 }
 async function stepAdd(p, px, info, T) {
