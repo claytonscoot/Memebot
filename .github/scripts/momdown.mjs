@@ -6,8 +6,8 @@ const get = async u => { try { const r = await fetch(u); return r.ok ? await r.j
 const gt = async u => { for (let k = 0; k < 8; k++) { const r = await fetch(u, {headers: {accept: 'application/json'}}); if (r.ok) return r.json(); if (r.status !== 429) return null; await sleep(6000 * (k + 1)); } return null; };
 const ct = t => new Date(t - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ');
 const MH = await get(S + 'audit-data/market-history.json') || [];
-const hourAt = t => { let m = null; for (const x of MH) { if (x.at <= t) m = x; else break; } return m && t - m.at < 30 * 60e3 ? m.up1h : null; };
-const dayAt = t => { const w = MH.filter(x => x.at <= t && x.at > t - 864e5 && x.up1h != null); return w.length >= 100 ? w.reduce((a, x) => a + x.up1h, 0) / w.length : null; };
+const hourAt = t => { let m = null; for (const x of MH) { if (x.at <= t) m = x; else break; } return m && t - m.at < 30 * 60e3 && m.up1h != null ? (m.up1h <= 1 ? m.up1h * 100 : m.up1h) : null; };
+const dayAt = t => { const w = MH.filter(x => x.at <= t && x.at > t - 864e5 && x.up1h != null); return w.length >= 100 ? w.reduce((a, x) => a + (x.up1h <= 1 ? x.up1h * 100 : x.up1h), 0) / w.length : null; };
 // Signals rebuilt from 5-min candles of every safe $1M+ screener coin (the bot universe) with the live momBreakout rule:
 // 25%+ over the 6-h low, up on the day and the hour, close above the prior 1-h high, 5-min volume 2x the prior hour's average.
 // (The live rule also needs more buying than selling in that 5 min: not in candles, so this set is a bit looser.)
