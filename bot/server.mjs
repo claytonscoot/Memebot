@@ -267,14 +267,20 @@ async function bounceWatch() {
   }
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dec = rotate({cands, hunt, mem: fmem, slots: MAX_BOUNCE});
-  if (lossOutN > 0) { // lossout-v1: the slots freed by losers go to the best coins no bot has ever traded (non-calm first)
-    const bought = new Set(); for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
-    const freeP = dec.promote.filter(c => /^(hot: )?discovery score \d+ \(/.test(c.why)), swapP = dec.promote.filter(c => !freeP.includes(c)), taken = new Set(swapP.map(c => c.mint));
-    const calm = c => !c.hot && c.swing != null && c.swing < FUNNEL_P.flatSwing;
-    const nb = cands.filter(c => !taken.has(c.mint) && !bought.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now())).sort((x, y) => calm(x) - calm(y) || y.score - x.score).slice(0, lossOutN)
-      .map(c => ({...c, why: `never-bought coin for a slot freed by a loss (owner Dec 8): discovery score ${c.score}`}));
-    const nbSet = new Set(nb.map(c => c.mint));
-    dec.promote = [...swapP, ...nb, ...freeP.filter(c => !nbSet.has(c.mint))].slice(0, swapP.length + Math.max(freeP.length, nb.length));
+  { // lossout-v1: the slots freed by losers go to the best coins no bot has ever traded (non-calm first). The count is kept
+    // until filled, because right after a restart there are no fresh coin scores yet.
+    const R = fmem._lossRefill ||= {n: 5 /* first run: the 5 slots freed from Dec 8's losers at 8:30 PM CT */}; if (lossOutN) { R.n = Math.min(MAX_BOUNCE, (R.n || 0) + lossOutN); R.demotedAt = now(); }
+    if (R.n > 0) {
+      const swapP = dec.promote.filter(c => !/^(hot: )?discovery score \d+ \(/.test(c.why)), freeP = dec.promote.filter(c => !swapP.includes(c)), taken = new Set(swapP.map(c => c.mint));
+      const free = Math.max(0, MAX_BOUNCE - hunt.length + dec.demote.length - swapP.length);
+      const bought = new Set(); for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
+      const calm = c => !c.hot && c.swing != null && c.swing < FUNNEL_P.flatSwing;
+      const nb = cands.filter(c => !taken.has(c.mint) && !bought.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now())).sort((x, y) => calm(x) - calm(y) || y.score - x.score).slice(0, Math.min(R.n, free))
+        .map(c => ({...c, why: `never-bought coin for a slot freed by a loss (owner Dec 8): discovery score ${c.score}`}));
+      const nbSet = new Set(nb.map(c => c.mint));
+      dec.promote = [...swapP, ...nb, ...freeP.filter(c => !nbSet.has(c.mint))].slice(0, swapP.length + free);
+      R.n -= nb.length; R.demotedAt = now();
+    }
   }
   // never-bought pin: the coins brought in for the owner stay on the hunt list 24 h (normal rotation can't swap them out)
   try { const FLp = JSON.parse(fs.readFileSync(`${dir}/funnel-flush.json`, 'utf8')); if (FLp.mode === 'never-bought' && now() - FLp.reqAt < 864e5) {
