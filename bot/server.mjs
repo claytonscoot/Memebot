@@ -68,6 +68,8 @@ function branchDir(branch) {
 // were spared at first; since 6:45 PM CT (owner: "No get rid of them if they are under 1m") they follow the same rule. Market cap = the bot's last reading, else the screener's. Unknown = kept.
 const MINMC_USD = Number(process.env.MINMC_USD || 5e5), MINMC_SAID = {}; // mc500-v1 (owner Dec 9 7:47 AM CT): was $1M
 const LOSS_OUT = process.env.LOSS_OUT !== 'off';
+// ban-v1 (owner Dec 9 8:36 AM CT): coins in bot/banned.json never get a hunt bot (an idle one is removed).
+const BANNED = (() => { try { return new Set(JSON.parse(fs.readFileSync(ROOT + '/bot/banned.json', 'utf8')).map(b => b.mint)); } catch (e) { return new Set(); } })();
 // dip-v1 (owner Dec 9 4:45 AM CT, sub-$1M coins only): up to DIP_SLOTS of the MAX_BOUNCE hunt slots hold safe screener coins
 // worth $250K-$1M for the dip rule (they can't buy any other way). The rest of the hunt is unchanged ($1M+). Env DIP=off.
 const DIP_ON = process.env.DIP !== 'off', DIP_SLOTS = Number(process.env.DIP_SLOTS || 8), DIP_MIN_MC = Number(process.env.DIP_MIN_MC || 250e3);
@@ -245,6 +247,7 @@ async function bounceWatch() {
     // the hunt"; 8:25 PM "we shouldn't see any on this list that we've lost from today"): an idle hunt coin with a losing sale in
     // the last 6 h or since midnight CT leaves the hunt list and can't come back until 6 h after the loss AND the next CT midnight.
     // Its freed slot goes to a coin no bot has ever traded. Never touches a bot holding or buying. Env LOSS_OUT=off.
+    if (BANNED.has(a.cfg.contract) && !(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying')) { try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {})); delete cache['bounce-data/' + a.f]; changed = true; rotEvent({kind: 'demoted', coin: a.cfg.coinName, why: 'banned by the owner'}); say(`[funnel] ${a.cfg.coinName} removed: banned by the owner (never buy again)`); continue; }
     { const L = st.lossLock, dayStart = Math.floor((now() - 6 * 3.6e6) / 864e5) * 864e5 + 6 * 3.6e6;
       if (LOSS_OUT && L?.at && (now() - L.at < 6 * 3.6e6 || L.at >= dayStart) && !(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying')) {
         try { fs.unlinkSync(`${dir}/${a.f}`); } catch (e) {} if (kv) (kv.del('f:bounce-data/' + a.f).catch(() => {}), kv.del('z:bounce-data/' + a.f).catch(() => {})); delete cache['bounce-data/' + a.f]; changed = true;
@@ -265,7 +268,7 @@ async function bounceWatch() {
     // A runner can't reach 70 on the discovery score (it is built for dips at support), so a safe screener coin that is up on
     // the hour and the day with a volume spike also counts as hot (score raised to 70).
     { const mc = mcOf(c.mint); if (!(mc > 0) || mc < MINMC_USD || fmem[c.mint]?.mcBlockUntil > now()) continue; }
-    if (fmem[c.mint]?.lossBlockUntil > now()) continue; // lossout-v1 // minmc-v1: no new watch-list bot under $1M (or of unknown size)
+    if (fmem[c.mint]?.lossBlockUntil > now() || BANNED.has(c.mint)) continue; // lossout-v1, ban-v1 // minmc-v1: no new watch-list bot under $1M (or of unknown size)
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
@@ -277,7 +280,7 @@ async function bounceWatch() {
   // the first time, the weakest idle normal bots (not holding/buying) leave, up to 4 a minute.
   if (DIP_ON) try {
     const inHunt = new Set(hunt.map(h => h.mint)), offOf = r => { const a = (r?.spark5m || []).filter(x => x > 0); if (a.length < 6) return null; return (1 - a[a.length - 1] / Math.max(...a)) * 100; };
-    const dc = (SCR?.coins || []).filter(r => r.safe && r.mcap >= DIP_MIN_MC && r.mcap < 1e6 && !inHunt.has(r.mint) && !running.has(r.mint) && !(fmem[r.mint]?.lossBlockUntil > now()) && !(fmem[r.mint]?.dipOutUntil > now()))
+    const dc = (SCR?.coins || []).filter(r => r.safe && r.mcap >= DIP_MIN_MC && r.mcap < 1e6 && !inHunt.has(r.mint) && !running.has(r.mint) && !BANNED.has(r.mint) && !(fmem[r.mint]?.lossBlockUntil > now()) && !(fmem[r.mint]?.dipOutUntil > now()))
       .map(r => ({mint: r.mint, symbol: r.symbol, score: Math.round(offOf(r) ?? 0), off: offOf(r), pool: watch[r.mint]?.pool || '', dip: true})).sort((x, y) => (y.off ?? -1) - (x.off ?? -1));
     const out = [];
     for (const b of dipHunt) { const r = scrRow[b.mint], off = offOf(r), m = fmem[b.mint] ||= {};
