@@ -1,0 +1,6 @@
+const qs=['two strangers','twostrangers','strangers','2strangers'];const seen=new Map();
+for(const q of qs){try{const r=await fetch('https://lite-api.jup.ag/tokens/v2/search?query='+encodeURIComponent(q));const a=await r.json();for(const t of a||[])seen.set(t.id,t);}catch(e){console.log('ERR',q,e.message)}}
+const L=[...seen.values()].sort((a,b)=>(b.mcap||0)-(a.mcap||0)).slice(0,15);
+for(const t of L)console.log('TOK',JSON.stringify({name:t.name,sym:t.symbol,mint:t.id,mcap:Math.round(t.mcap||0),liq:Math.round(t.liquidity||0),holders:t.holderCount,ch1h:t.stats1h?.priceChange,ch24h:t.stats24h?.priceChange,vol24:Math.round((t.stats24h?.buyVolume||0)+(t.stats24h?.sellVolume||0)),org:t.organicScore,verified:t.isVerified,mintAuth:t.audit?.mintAuthorityDisabled,freeze:t.audit?.freezeAuthorityDisabled,top10:t.audit?.topHoldersPercentage,sus:t.audit?.isSus,created:t.firstPool?.createdAt,dev:t.dev}));
+const S='https://memebot-live-bots.onrender.com/state/';
+try{const F=await (await fetch(S+'audit-data/funnel.json')).json();const ids=new Set(L.map(t=>t.id));for(const h of F.hunt||[])if(ids.has(h.mint))console.log('HUNT',JSON.stringify(h).slice(0,600));for(const w of F.watchlist||[])if(ids.has(w.mint)||/strang/i.test(w.coin))console.log('WATCH',JSON.stringify(w).slice(0,400));}catch(e){console.log('funnel err',e.message)}
