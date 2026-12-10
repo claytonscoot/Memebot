@@ -38,7 +38,8 @@ export function makeLive({getS, say, save, session}) {
   // Account check on the LIVE address (read only). Runs even when STOCK_LIVE is off, so we can report funding.
   async function account(force) {
     if (!force && now() - st.acctAt < 60e3 && st.acct) return st.acct;
-    try { st.acct = await req('GET', LIVE_URL + '/v2/account'); st.acctAt = now(); if (st.keyLive !== true) say(`Alpaca LIVE account: ${st.acct.status}, cash $${r2(+st.acct.cash)}, equity $${r2(+st.acct.equity)}${st.acct.trading_blocked ? ', TRADING BLOCKED' : ''}`); st.keyLive = true; }
+    try { st.acct = await req('GET', LIVE_URL + '/v2/account'); st.acctAt = now(); if (st.keyLive !== true) say(`Alpaca LIVE account: ${st.acct.status}, cash $${r2(+st.acct.cash)}, equity $${r2(+st.acct.equity)}${st.acct.trading_blocked ? ', TRADING BLOCKED' : ''}`); st.keyLive = true;
+      const sig = `${r2(+st.acct.cash)}|${r2(+st.acct.buying_power)}|${st.acct.status}`; if (st.lastSig && st.lastSig !== sig) say(`Alpaca LIVE account changed: cash $${r2(+st.acct.cash)}, buying power $${r2(+st.acct.buying_power)}, equity $${r2(+st.acct.equity)}, ${st.acct.status}`); st.lastSig = sig; }
     catch (e) { if (st.keyLive !== false) say('Alpaca LIVE address refused this key (' + e.message + '). Live stock trading cannot run with it.'); st.keyLive = false; st.acct = null; }
     return st.acct;
   }
@@ -143,7 +144,7 @@ export function makeLive({getS, say, save, session}) {
   function view() {
     const l = L(); const a = st.acct;
     return {on: on(), kill: kill(), copiesPaper: true, dailyLossUsd: maxLoss(), hardStopPct: HARD_STOP * 100, keyLive: st.keyLive,
-      account: a ? {status: a.status, cash: r2(+a.cash), equity: r2(+a.equity), blocked: !!(a.trading_blocked || a.account_blocked)} : null,
+      account: a ? {status: a.status, cash: r2(+a.cash), buyingPower: r2(+a.buying_power), equity: r2(+a.equity), blocked: !!(a.trading_blocked || a.account_blocked)} : null,
       today: r2(today().realized), whyNoBuy: whyNoBuy(), note: st.note,
       open: Object.values(l.pos).map(p => { const b = st.quotes[p.base] || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), at: p.at}; }),
       closed: l.closed.slice(0, 50)};
