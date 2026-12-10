@@ -1318,7 +1318,8 @@ async function saveKV() {
     await kvStats();
     for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size + ':' + st.ino; // inode: atomic saves (rename) change it
       if (cache[k] === mark) continue;
-      if (KVS.skipDecisions && (k.startsWith('decisions/') || k.startsWith('conf-data/'))) continue; // conflog-v1: confidence history is dropped from the store first when it is full const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
+      if (KVS.skipDecisions && (k.startsWith('decisions/') || k.startsWith('conf-data/'))) continue; // conflog-v1: confidence history is dropped from the store first when it is full
+      const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
       try { await kv.set('z:' + k, zPack(t)); } catch (e) { await kv.del('f:' + k); await kv.set('z:' + k, zPack(t)); } // full store: drop the plain copy first
       await kv.del('f:' + k); cache[k] = mark; }
   } catch (e) { say('memory save failed: ' + e.message); }
@@ -1334,6 +1335,21 @@ async function restoreKV() {
     fs.writeFileSync(`${branchDir(b)}/${f}`, t); { const st = fs.statSync(`${branchDir(b)}/${f}`); cache[`${b}/${f}`] = st.mtimeMs + ':' + st.size + ':' + st.ino; } n++;
   }
   say(`Restored ${n} saved files from memory.`);
+}
+// savefix-v1 (Dec 10): from 11:56 AM to ~2 PM CT every memory save failed (a code comment swallowed a line), so the store
+// held 11:56 AM files and each restart brought back old trades (JOB, baton, NIO without its adds). bot/restore-pack.json.gz
+// is a copy of every live file taken from the running server just before this fix; it is applied ONCE (store flag + 90 min
+// age limit), after the normal restore, so the bots continue from where they really were.
+async function applyRestorePack() {
+  let P; try { P = JSON.parse(zlib.gunzipSync(fs.readFileSync(`${ROOT}/bot/restore-pack.json.gz`)).toString('utf8')); } catch (e) { return; }
+  if (!P?.id || !P.files || !(now() - P.at < 90 * 60e3)) return say('[restore-pack] ' + (P?.id || '?') + ' not applied (too old or empty)');
+  if (kv) { try { if (await kv.get('pack:' + P.id)) return say('[restore-pack] ' + P.id + ' was already applied'); } catch (e) {} }
+  let n = 0;
+  for (const [k, v] of Object.entries(P.files)) { const [b, f] = k.split('/');
+    if (!/^[a-z0-9-]+$/.test(b) || !/^[A-Za-z0-9_-]+\.json$/.test(f)) continue;
+    try { fs.writeFileSync(`${branchDir(b)}/${f}`, JSON.stringify(v)); n++; } catch (e) {} }
+  if (kv) { try { await kv.set('pack:' + P.id, String(now()), {PX: 7 * 864e5}); } catch (e) {} }
+  say(`[restore-pack] ${P.id}: ${n} files written from the copy taken ${Math.round((now() - P.at) / 60e3)} min ago (${P.note || ''})`);
 }
 // Review A2 (Dec 3): the lock is renewed atomically (only if it is still ours), and every bot thread re-checks a lease
 // file right before it sends anything. Lost lock = nothing is sent; a memory-store outage still lets sells out for 10 min.
@@ -1441,6 +1457,7 @@ await takeLock();
 if (kv && !LIVE && (await kv.get('mode')) === 'live') { await kv.del('mode'); say('Live trading is off here, so saved memory was cleared (GitHub results are used next time it goes live).'); }
 for (const b of ['auto-data', 'bounce-data', 'audit-data']) branchDir(b);
 await restoreKV();
+try { await applyRestorePack(); } catch (e) { say("[restore-pack] failed: " + e.message); }
 started = true;
 reconcile();
 setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
