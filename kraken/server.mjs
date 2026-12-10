@@ -641,4 +641,21 @@ await load();
 baseBot = process.env.BASE === 'off' ? null : startBase({kvCmd});
 if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
+// Data check (owner Dec 10 "Are you sure the market data is correct?"): compare the free IEX feed the bot trades on with the
+// full-market SIP feed (free when 16+ min old). Logs 'DATA CHECK' every 30 min while the market is open. Read-only.
+async function dataCheck() {
+  if (!process.env.ALPACA_KEY || !['regular', 'after'].includes(stkSession())) return;
+  const syms = ['SPY', 'QQQ', ...(fomoSt.movers || []).slice(0, 6).map(g => g.symbol)], end = new Date(now() - 17 * 60e3).toISOString();
+  const day = new Date().toLocaleDateString('en-CA', {timeZone: 'America/New_York'}), start = new Date(`${day}T14:30:00Z`).toISOString();
+  const out = [];
+  for (const sym of syms) { try {
+    const get = f => alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Min&feed=${f}&limit=1000&start=${start}&end=${end}`).then(j => j.bars || []);
+    const [iex, sip] = [await get('iex'), await get('sip')], vol = b => b.reduce((a, x) => a + x.v, 0), lc = b => b[b.length - 1]?.c;
+    const rv = b => { const n = b.length; if (n < 15) return null; const v5 = vol(b.slice(-5)) / 5, v10 = vol(b.slice(-15, -5)) / 10 || 1; return +(v5 / v10).toFixed(2); };
+    const g = (fomoSt.movers || []).find(x => x.symbol === sym);
+    out.push(`${sym}: price IEX ${lc(iex) ?? '-'} vs all ${lc(sip) ?? '-'}, volume IEX ${vol(iex)} vs all ${vol(sip)} (${vol(sip) ? (100 * vol(iex) / vol(sip)).toFixed(1) : '-'}%), 1-min bars ${iex.length} vs ${sip.length}, rel-vol IEX ${rv(iex)} vs all ${rv(sip)}${g ? `, day ${(+g.percent_change).toFixed(0)}%` : ''}`);
+  } catch (e) { out.push(`${sym}: ${String(e.message || e).slice(0, 60)}`); } }
+  console.log('DATA CHECK (IEX = what the bot sees, all = whole market, 17 min old): ' + out.join(' | '));
+}
+setTimeout(dataCheck, 90e3); setInterval(dataCheck, 30 * 60e3);
 if (CRYPTO_ON) { await readReal(); setInterval(readReal, 5 * 60e3); }
