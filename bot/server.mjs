@@ -70,7 +70,9 @@ function branchDir(branch) {
 const MINMC_USD = Number(process.env.MINMC_USD || 5e5), MINMC_SAID = {}; // mc500-v1 (owner Dec 9 7:47 AM CT): was $1M
 const LOSS_OUT = process.env.LOSS_OUT !== 'off';
 // ban-v1 (owner Dec 9 8:36 AM CT): coins in bot/banned.json never get a hunt bot (an idle one is removed).
-const BAN_LIST = (() => { try { return JSON.parse(fs.readFileSync(ROOT + '/bot/banned.json', 'utf8')); } catch (e) { return []; } })();
+// read lazily: ROOT (the repo clone) is created at startup AFTER this line runs, so a read here always found nothing (the
+// server-side ban never worked; only the bots' own buy check did)
+let BAN_CACHE = null; const BAN_LIST = {some: f => { if (!BAN_CACHE || now() - BAN_CACHE.at > 60e3) { let L = BAN_CACHE?.L || []; try { L = JSON.parse(fs.readFileSync(ROOT + '/bot/banned.json', 'utf8')); } catch (e) {} BAN_CACHE = {at: now(), L}; } return BAN_CACHE.L.some(f); }};
 // ban-until (owner Dec 10 2:04 PM CT "swap the coins out" about NIO): an entry with `until` only applies until that time
 const BANNED = {has: m => BAN_LIST.some(b => b.mint === m && (!b.until || Date.parse(b.until) > now()))};
 // dip-v1 (owner Dec 9 4:45 AM CT, sub-$1M coins only): up to DIP_SLOTS of the MAX_BOUNCE hunt slots hold safe screener coins
