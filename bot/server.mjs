@@ -1318,7 +1318,7 @@ async function saveKV() {
     await kvStats();
     for (const [k, p] of stateList()) { let st; try { st = fs.statSync(p); } catch (e) { continue; } const mark = st.mtimeMs + ':' + st.size + ':' + st.ino; // inode: atomic saves (rename) change it
       if (cache[k] === mark) continue;
-      if (KVS.skipDecisions && k.startsWith('decisions/')) continue; const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
+      if (KVS.skipDecisions && (k.startsWith('decisions/') || k.startsWith('conf-data/'))) continue; // conflog-v1: confidence history is dropped from the store first when it is full const t = fs.readFileSync(p, 'utf8'); try { JSON.parse(t); } catch (e) { continue; } // never store a half-written file
       try { await kv.set('z:' + k, zPack(t)); } catch (e) { await kv.del('f:' + k); await kv.set('z:' + k, zPack(t)); } // full store: drop the plain copy first
       await kv.del('f:' + k); cache[k] = mark; }
   } catch (e) { say('memory save failed: ' + e.message); }
