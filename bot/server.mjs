@@ -116,7 +116,7 @@ function coinList() {
         continue;
       }
     }
-    if (started) { let m = null; try { m = JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract; } catch (e) {} if (smallIdle(ad, key, m)) continue;
+    { let m = null; try { m = JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract; } catch (e) {} if (started && smallIdle(ad, key, m)) continue;
       if (m && BANNED.has(m)) { let st2 = {}; try { st2 = JSON.parse(fs.readFileSync(`${ad}/${key}.json`, 'utf8')); } catch (e) {} if (!st2.pos) continue; } } // ban-until: an idle banned screener bot is not run (config kept)
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
