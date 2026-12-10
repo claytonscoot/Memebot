@@ -337,6 +337,10 @@ function switchToV9() {
 
 // Market 0-100 for the stock FOMO confidence (main-bot style: 70% day + 30% hour breadth) over the 15 watched stocks.
 const mkt = {score: 0, at: 0};
+// Owner Dec 10 3:15 PM CT: "Leave the market data off for the stock option": stock confidence = the stock's own score only (was 80% stock + 20% market). STK_MKT_W=0.2 restores.
+const MKT_W = Number(process.env.STK_MKT_W ?? 0);
+// Owner Dec 10 3:17 PM CT "Yes" (stocks buy at the signal): no planned dip wait; buy right away at confidence 70+, limit at the ask + slippage. STK_PLAN=on restores the wait.
+const STK_PLAN = process.env.STK_PLAN === 'on';
 function updateMarket() {
   const todayET = new Date().toLocaleDateString('en-US', {timeZone: 'America/New_York'});
   const rows = STK_SYMS.map(sym => { const k = 'STK:' + sym, t = ticks[k], h1 = candles[k]?.h1 || []; if (!t) return {};
@@ -357,7 +361,7 @@ function fomoCheck(F, v9, g, t, bars, night = false) {
   const sym = g.symbol, c = fomoConf(bars, t);
   if (!c) return {why: night ? `building price history from live quotes (${(qMem[sym] || []).length} of 12 min)` : 'too few trades on IEX'};
   const h = hourStats(bars), updh = v9 && h.ch != null && h.ch >= 0.01 && g.percent_change >= 1 && h.usd >= 5000;
-  const conf = Math.round(0.8 * c.score + 0.2 * (updh ? 100 : mkt.score));
+  const conf = Math.round((1 - MKT_W) * c.score + MKT_W * (updh ? 100 : mkt.score));
   const spr = (t.ask - t.bid) / t.bid, wide = spr > (night ? 0.01 : 0.03) ? `spread ${(spr * 100).toFixed(1)}% too wide${night ? ' (before/after hours needs under 1%)' : ''}` : '';
   const base = wide ? wide : c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : '';
   if (!v9) {
@@ -369,7 +373,7 @@ function fomoCheck(F, v9, g, t, bars, night = false) {
   if (!why && m.lossConf != null && m.lossConf + 1 > need) need = m.lossConf + 1;
   if (!why && conf < need) why = `confidence ${conf} (needs ${need}${need > R10.buyConf ? ', above the losing buy' : ''})`;
   for (const l of m.lessons || []) if (!why) {
-    if (l.mktLow && !updh && mkt.score < 40) why = 'lesson: lost on it before with the market under 40';
+    if (MKT_W > 0 && l.mktLow && !updh && mkt.score < 40) why = 'lesson: lost on it before with the market under 40';
     else if (l.hourNotUp && !(h.ch > 0)) why = 'lesson: lost on it before when it was not up over the hour';
   }
   return {conf, c, h, updh, why};
@@ -402,7 +406,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
       const bid = t.bid * (1 - SLIP); p.lastBid = bid; const age = (now() - p.at) / 60e3;
       let c = null; if (open) { try { c = fomoConf(await getBars(sym), t); } catch (e) {} }
-      if (c) { p.conf = Math.round(0.8 * c.score + 0.2 * mkt.score); p.low = p.conf < (v9 && (p.conf0 ?? 0) >= 80 ? R10.hiExitConf : v9 && (p.conf0 ?? 0) >= 70 ? 60 : 40) ? (p.low || 0) + 1 : 0; confNote(sym, p.conf, bid, c, true); }
+      if (c) { p.conf = Math.round((1 - MKT_W) * c.score + MKT_W * mkt.score); p.low = p.conf < (v9 && (p.conf0 ?? 0) >= 80 ? R10.hiExitConf : v9 && (p.conf0 ?? 0) >= 70 ? 60 : 40) ? (p.low || 0) + 1 : 0; confNote(sym, p.conf, bid, c, true); }
       const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
       for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; copy('onSell', {sym, frac: l.qty / (p.qty + p.lots.reduce((a, x) => a + x.qty, 0)), why: 'step-add lot 20% trail', bid: t.bid}); sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {
@@ -468,12 +472,12 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       seen.push({base: sym, ch: g.percent_change, conf: ck.conf, why: ck.why || (ck.updh ? 'BUY (up on the hour and the day: market skipped)' : 'BUY')});
       if (ck.why) continue;
       const sig = t.ask * (1 + SLIP);
-      if (v9) {
+      if (v9 && STK_PLAN) {
         const lo = ck.h.low, L = lo ? (sig + lo) / 2 : sig;
         if (L < sig * 0.997) { F.plan[sym] = {at: now(), sig, L: +L.toPrecision(6), lo1h: lo, conf: ck.conf, dayGain: g.percent_change, hourCh: ck.h.ch};
           say(`${tag} STOCK SIGNAL ${sym} at ${sig.toPrecision(6)}: limit set at ${F.plan[sym].L} (halfway to the 1-hour low ${lo}), waits up to 60 min`); continue; }
       }
-      const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? 'already at the planned entry' : 'market buy', {bhour: ck.h?.ch});
+      const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? (STK_PLAN ? 'already at the planned entry' : 'buy at the signal') : 'market buy', {bhour: ck.h?.ch});
       if (ok && allIn) break;
     }
     if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}, hidden: ${night ? fomoSt.nightSkipped + ' not tradable overnight, ' : ''}${fomoSt.noQuote || 0} with no quote on the free feed): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
