@@ -67,11 +67,11 @@ export function marketScore(rows) {
 
 // ---- Dec 9 memecoin rules, copied to the stock FOMO paper books (owner Dec 9 8:20 PM CT: "update the rules over there with
 // the ones we have here"). The Dec 8 version above keeps running in a comparison book (S.fomoOld). Paper only.
-//   swstop-min12: stop never tighter than -12% (hourly swing + 3 if bigger), max -18%            (memecoin 09h)
+//   swstop-min18: stop -18% (memecoin 09k, Dec 9 evening: owner moved the 12% back to 18%)
 //   floor3 + trail4: once up +4%, stop = max(entry +3%, best price - trail), trail = stop % clamped 7-20  (memecoin 08a/09g)
 //   minnet1: a winning sale needs $1+ net (bid already includes slippage; Alpaca has no commission)  (memecoin 09i)
 //   kept: keep-half after +10% (above the +3% floor), step-add $10 per +15%, 15-min hold on loss sales, conf<40 twice.
-export const R9 = {stopMin: 12, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60)};
+export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60)};
 export function swingStopPct9(h1) { return Math.round(Math.min(R.stopCap, Math.max(R9.stopMin, swingStopPct(h1))) * 10) / 10; }
 export function decide9(p, bid, now, cashFree) {
   p.high = Math.max(p.high, bid);
