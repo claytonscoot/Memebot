@@ -180,7 +180,7 @@ export const SWSTOP_MIN = Number((typeof process !== 'undefined' && process.env?
 export const swingStopFor = (sw, ceil = SWSTOP_CEIL) => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(ceil, Math.max(SWSTOP_MIN, Math.max(3, sw) + SWSTOP_CUSHION)) * 10) / 10;
 export const swingTooBig = (sw, ceil = SWSTOP_CEIL) => sw > ceil - SWSTOP_MIN_CUSHION;
 // Per-coin stop ceiling overrides (owner, Dec 4 ~10:31 PM CT: "just do it for Nio not others"). Every other coin keeps -18%.
-export const SWSTOP_COIN_CEIL = {'7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump': 20}; // NIO
+export const SWSTOP_COIN_CEIL = {'7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump': 20, 'BJL6UgRceGFc5JVtX7EPrVQdCbertqNtyVdAFWyHETCH': 22}; // NIO; OPCAT -22% (owner Dec 9 11:22 PM CT "increase it for Opcat": hourly swing ~18%)
 export const swCeilFor = mint => SWSTOP_COIN_CEIL[mint] ?? SWSTOP_CEIL;
 
 // ---------- Momentum mode (owner, Dec 4 ~1:03 PM CT: "those are the winners we need to get in ... wait for a slight
