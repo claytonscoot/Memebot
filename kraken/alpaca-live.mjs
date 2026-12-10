@@ -55,7 +55,7 @@ export function makeLive({getS, say, save, session}) {
     return '';
   }
   async function asset(sym) { if (!st.assets[sym] || now() - st.assets[sym].t > 6 * 3600e3) st.assets[sym] = {t: now(), a: await req('GET', LIVE_URL + '/v2/assets/' + sym)}; return st.assets[sym].a; }
-  const fracOk = (as, sess) => as.fractionable && (sess === 'regular' || (as.attributes || []).includes('fractional_eh_enabled'));
+  const fracOk = (as, sess, price = 1) => price >= 1 && as.fractionable && (sess === 'regular' || (as.attributes || []).includes('fractional_eh_enabled'));
   const roundQty = (q, frac) => frac ? Math.floor(q * 1e6) / 1e6 : Math.floor(q);
 
   // Place a limit order and wait up to `wait` ms for it to fill; cancel what's left. Returns {qty, avg}.
@@ -79,7 +79,7 @@ export function makeLive({getS, say, save, session}) {
     st.busy.add(sym);
     try {
       const as = await asset(sym); if (!as.tradable) { st.note = `${sym} not tradable on Alpaca`; return; }
-      const usd = Math.min(+a.cash * 0.98, +a.equity * share), limit = px(ask * 1.002), frac = fracOk(as, sess);
+      const usd = Math.min(+a.cash * 0.98, +a.equity * share), limit = px(ask * 1.002), frac = fracOk(as, sess, limit);
       const qty = roundQty(usd / limit, frac);
       if (!(qty > 0) || qty * limit < 1) { st.note = `skipped ${sym}: $${r2(usd)} buys no ${frac ? '' : 'whole '}share`; say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} skipped: $${r2(usd)} is too small${frac ? '' : ' for a whole share (no fractions in this session)'}`); return; }
       const f = await order(sym, 'buy', qty, limit, sess, 60e3);
@@ -99,7 +99,7 @@ export function makeLive({getS, say, save, session}) {
     st.busy.add(sym);
     try {
       const as = await asset(sym);
-      const qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess));
+      const qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess, bid));
       if (!(qty > 0)) return;
       const f = await order(sym, 'sell', qty, px(bid * 0.995), sess, 30e3);
       if (!f.qty) { say(`LIVE SELL ${sym} not filled (${f.status}): the 15-second check will retry if it is a stop`); p.retry = {why, at: now()}; return; }

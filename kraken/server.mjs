@@ -387,7 +387,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
   if ((!open || F.off) && !held.length) return;
   const tag = `FOMO${allIn ? ' ALL-IN' : ''}${v9 ? '' : ' OLD-RULES'}`;
   try {
-    if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca(`https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=50`); let mv = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= 2 && /^[A-Z]{1,5}$/.test(g.symbol));
+    if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca(`https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=50`); let mv = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= Number(process.env.STK_MIN_PRICE ?? 0.10) &&   /* owner Dec 10 1:22 PM CT: penny stocks OK (was $2) */ /^[A-Z]{1,5}$/.test(g.symbol));
       if (night) { const ok = []; for (const g of mv) if (await overnightOk(g.symbol)) ok.push(g); fomoSt.nightSkipped = mv.length - ok.length; if (!ok.length) console.log(`FOMO scan (overnight): none of ${mv.length} movers can trade overnight right now`); mv = ok; } else fomoSt.nightSkipped = 0;
       fomoSt.movers = mv; fomoSt.lastScan = now(); fomoSt.err = ''; }
     const syms = [...new Set([...held, ...Object.keys(F.plan), ...(open ? fomoSt.movers.map(g => g.symbol) : [])])]; if (!syms.length) return;
