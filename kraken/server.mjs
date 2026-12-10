@@ -298,8 +298,9 @@ function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask)
 const ontCache = {};
 async function overnightOk(sym) { const c = ontCache[sym]; if (c && now() - c.t < 12 * 3600e3) return c.ok;
   try { const a = await alpaca((stk.base || 'https://paper-api.alpaca.markets') + '/v2/assets/' + sym); const at = a.attributes || [];
-    const ok = a.tradable !== false && at.includes('overnight_tradable') && !at.includes('overnight_halted'); ontCache[sym] = {t: now(), ok}; return ok; }
-  catch (e) { return null; } }
+    const ok = a.tradable !== false && at.includes('overnight_tradable') && !at.includes('overnight_halted'); ontCache[sym] = {t: now(), ok};
+    if ((fomoSt.ontLogged = (fomoSt.ontLogged || 0) + 1) <= 3) console.log(`overnight check ${sym}: ${ok ? 'tradable' : 'not tradable'} (attributes: ${at.join(',') || 'none'})`); return ok; }
+  catch (e) { if (!fomoSt.ontErr) console.log('overnight check failed: ' + e.message); fomoSt.ontErr = e.message; return null; } }
 const quoteBars = sym => (qMem[sym] || []).slice(-60);
 const FO = () => (S.fomo ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
 // All-in test (owner Dec 7): one trade at a time with the WHOLE paper balance, winnings reinvested, same buy/sell rules,
@@ -374,7 +375,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
   const tag = `FOMO${allIn ? ' ALL-IN' : ''}${v9 ? '' : ' OLD-RULES'}`;
   try {
     if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca(`https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=${night ? 50 : 20}`); let mv = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= 2 && /^[A-Z]{1,5}$/.test(g.symbol));
-      if (night) { const ok = []; for (const g of mv) if (await overnightOk(g.symbol)) ok.push(g); fomoSt.nightSkipped = mv.length - ok.length; mv = ok; } else fomoSt.nightSkipped = 0;
+      if (night) { const ok = []; for (const g of mv) if (await overnightOk(g.symbol)) ok.push(g); fomoSt.nightSkipped = mv.length - ok.length; if (!ok.length) console.log(`FOMO scan (overnight): none of ${mv.length} movers can trade overnight right now`); mv = ok; } else fomoSt.nightSkipped = 0;
       fomoSt.movers = mv; fomoSt.lastScan = now(); fomoSt.err = ''; }
     const syms = [...new Set([...held, ...Object.keys(F.plan), ...(open ? fomoSt.movers.map(g => g.symbol) : [])])]; if (!syms.length) return;
     const feed = sess === 'overnight' ? 'overnight' : 'iex';
