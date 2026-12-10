@@ -280,7 +280,7 @@ function fomoConf(bars, t) {
   if (!bars || bars.length < 12 || !t) return null;
   const last = bars[bars.length - 1], up5 = last.c / bars[bars.length - 6].c - 1;
   const avg30 = bars.slice(-30).reduce((a, b) => a + b.c, 0) / Math.min(30, bars.length), dev = last.c / avg30 - 1;
-  const v5 = bars.slice(-5).reduce((a, b) => a + b.v, 0) / 5, v10 = bars.slice(-15, -5).reduce((a, b) => a + b.v, 0) / 10 || 1, rv = v5 / v10;
+  const v5 = bars.slice(-5).reduce((a, b) => a + b.v, 0) / 5, v10 = bars.slice(-15, -5).reduce((a, b) => a + b.v, 0) / 10 || 1, rv = bars.rvSip != null ? bars.rvSip : v5 / v10;
   const spr = (t.ask - t.bid) / t.bid;
   const score = 30 * lin(up5, -0.01, 0.005) + 30 * lin(dev, -0.01, 0.01) + 25 * lin(rv, 0.6, 1.2) + 15 * (1 - lin(spr, 0.002, 0.01));
   return {score: Math.round(score), up5, rv, parts: {mom: Math.round(30 * lin(up5, -0.01, 0.005)), trend: Math.round(30 * lin(dev, -0.01, 0.01)), vol: Math.round(25 * lin(rv, 0.6, 1.2)), spread: Math.round(15 * (1 - lin(spr, 0.002, 0.01)))}};
@@ -314,6 +314,22 @@ async function overnightOk(sym) { const c = ontCache[sym]; if (c && now() - c.t 
     if ((fomoSt.ontLogged = (fomoSt.ontLogged || 0) + 1) <= 3) console.log(`overnight check ${sym}: ${ok ? 'tradable' : 'not tradable'} (attributes: ${at.join(',') || 'none'})`); return ok; }
   catch (e) { if (!fomoSt.ontErr) console.log('overnight check failed: ' + e.message); fomoSt.ontErr = e.message; return null; } }
 const quoteBars = sym => (qMem[sym] || []).slice(-60);
+// Owner Dec 10 4:17 PM CT "Yes fix it" (fix the stock data): the free IEX feed has only 0.3-3% of trades, so its relative volume
+// was often badly wrong and thin stocks showed stale prices. During regular + after hours:
+//   prices/momentum/trend = the bot's own 1-min bars from live quote midpoints (once 12+ min are collected, else IEX trade bars)
+//   relative volume = whole-market (SIP) 1-min bars, free when 16+ min old (last 5 vs previous 10 complete minutes)
+//   skip a buy when the last IEX trade and the live quote disagree by 3%+ (stale price)
+// STK_DATA_FIX=off restores the old IEX-only data.
+const STK_DATA_FIX = process.env.STK_DATA_FIX !== 'off';
+const sipCache = {};
+async function sipRv(sym) { const c = sipCache[sym]; if (c && now() - c.t < 60e3) return c.rv;
+  let rv = null; try { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Min&feed=sip&limit=30&sort=desc&start=${new Date(now() - 4 * 3600e3).toISOString()}&end=${new Date(now() - 16 * 60e3).toISOString()}`);
+    const b = (j.bars || []).reverse(); if (b.length >= 15) { const v5 = b.slice(-5).reduce((a, x) => a + x.v, 0) / 5, v10 = b.slice(-15, -5).reduce((a, x) => a + x.v, 0) / 10; if (v10 > 0) rv = v5 / v10; } } catch (e) {}
+  sipCache[sym] = {t: now(), rv}; return rv; }
+async function dayBars(sym) {
+  const iex = await fomoBars(sym), q = quoteBars(sym), b = q.length >= 12 ? q.slice() : iex.slice();
+  b.rvSip = await sipRv(sym); b.lastTrade = iex[iex.length - 1]?.c ?? null; b.lastTradeAt = iex[iex.length - 1]?.t ?? null; b.src = q.length >= 12 ? 'quotes' : 'iex';
+  return b; }
 const FO = () => (S.fomo ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
 // All-in test (owner Dec 7): one trade at a time with the WHOLE paper balance, winnings reinvested, same buy/sell rules,
 // no scale-in. Separate paper account so it can be compared with the normal version.
@@ -363,7 +379,8 @@ function fomoCheck(F, v9, g, t, bars, night = false) {
   const h = hourStats(bars), updh = v9 && h.ch != null && h.ch >= 0.01 && g.percent_change >= 1 && h.usd >= 5000;
   const conf = Math.round((1 - MKT_W) * c.score + MKT_W * (updh ? 100 : mkt.score));
   const spr = (t.ask - t.bid) / t.bid, wide = spr > (night ? 0.01 : 0.03) ? `spread ${(spr * 100).toFixed(1)}% too wide${night ? ' (before/after hours needs under 1%)' : ''}` : '';
-  const base = wide ? wide : c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : '';
+  const mid = (t.ask + t.bid) / 2, lt = bars.lastTrade, stale = lt && mid > 0 && Math.abs(lt / mid - 1) >= 0.03 && bars.lastTradeAt && now() - Date.parse(bars.lastTradeAt) < 3 * 60e3 ? `price data disagree (last trade ${lt} vs quote ${mid.toPrecision(4)})` : '';
+  const base = wide ? wide : stale ? stale : c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : '';
   if (!v9) {
     const lossAt = F.lossAt?.[sym], need = R.buyConf + (lossAt && new Date(lossAt).toDateString() === new Date().toDateString() ? R.lossConfAdd : 0);
     return {conf, c, h, why: base || (conf < need ? `confidence ${conf} (needs ${need})` : '')};
@@ -384,7 +401,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
   if (F.day !== day) { F.day = day; F.lostToday = {}; }
   const open = sess === 'regular' || sess === 'after' || sess === 'pre' || sess === 'overnight', night = sess === 'overnight', main = F === S.fomo;
   // Pre-market too: free IEX bars are too thin before the open, so use the bot's own 1-min bars from live quotes.
-  const qb = night || sess === 'pre', getBars = qb ? async sym => quoteBars(sym) : fomoBars;
+  const qb = night || sess === 'pre', getBars = qb ? async sym => quoteBars(sym) : STK_DATA_FIX ? dayBars : fomoBars;
   F.plan ||= {};
   if (!open || F.off) for (const sym of Object.keys(F.plan)) { delete F.plan[sym]; say(`FOMO${allIn ? ' ALL-IN' : ''} planned entry ${sym} dropped (session ended)`); }
   const held = Object.keys(F.pos);
