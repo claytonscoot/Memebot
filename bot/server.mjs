@@ -351,7 +351,7 @@ async function bounceWatch() {
     let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/rotate-now.json`, 'utf8')); } catch (e) {}
     const ff = `${dir}/funnel-flush.json`; let FL = {}; try { FL = JSON.parse(fs.readFileSync(ff, 'utf8')); } catch (e) {}
     const reqAt = Date.parse(req?.at || '');
-    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99, maxConf: req.maxConf}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
+    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99, maxConf: req.maxConf, mints: req.mints}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
     if (FL.reqAt && !FL.done) {
       const gone = new Set(dec.demote.map(d => d.bot.mint)), taken = new Set(dec.promote.map(c => c.mint)), old = new Set(FL.old);
       const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !h.dip /* dip-v1 slots keep their own pool */ && !gone.has(h.mint) && (FL.mode !== 'any' || (h.conf ?? -1) < (FL.maxConf ?? 50))).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
@@ -362,8 +362,8 @@ async function bounceWatch() {
       if (FL.mode === 'never-used') for (const [m, v] of Object.entries(fmem)) if (v?.demotedAt) bought.add(m);
       // any (owner Dec 10 2:04 PM CT "Swap the coins out man"): coins watched before are fine and calm coins are allowed; only
       // hunt coins under maxConf (default 50) go out; hot coins first, then by discovery score
-      const anyM = FL.mode === 'any';
-      const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !BANNED.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && !(fmem[c.mint]?.lossBlockUntil > now()) && (nb ? !bought.has(c.mint) : anyM ? c.score >= FUNNEL_P.promoteMin : (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin)).sort((x, y) => anyM ? ((y.hot ? 1 : 0) - (x.hot ? 1 : 0)) || y.score - x.score : y.score - x.score);
+      const anyM = FL.mode === 'any', want = Array.isArray(FL.mints) && FL.mints.length ? new Set(FL.mints) : null; // mints: only these coins come in (owner picks)
+      const ins = cands.filter(c => (!want || want.has(c.mint)) && !taken.has(c.mint) && !old.has(c.mint) && !BANNED.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && !(fmem[c.mint]?.lossBlockUntil > now()) && (nb ? !bought.has(c.mint) : anyM ? c.score >= FUNNEL_P.promoteMin : (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin)).sort((x, y) => anyM ? ((y.hot ? 1 : 0) - (x.hot ? 1 : 0)) || y.score - x.score : y.score - x.score);
       const n = Math.min(10, outs.length, ins.length, Math.max(0, (FL.count || 99) - FL.in.length));
       FL.last = {at: now(), outs: outs.length, cands: cands.length, ins: ins.length, top: cands.slice().sort((x, y) => y.score - x.score).slice(0, 20).map(c => `${c.symbol} ${c.score} sw${c.swing == null ? '?' : c.swing.toFixed(1)}`), list: list.length, hunt: hunt.length};
       for (let i = 0; i < n; i++) { const o = outs[i], c = ins[i]; const fm = fmem[o.mint] ||= {}; fm.demotedAt = now(); fm.flushBlockUntil = now() + 2 * 3.6e6;
