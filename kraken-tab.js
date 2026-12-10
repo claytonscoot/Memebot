@@ -48,6 +48,10 @@
           + (F.watching && F.watching.length ? '<div class="sub" style="margin-top:6px">Running stocks: ' + F.watching.slice(0, 12).map(w => `${e(w.base)} +${(+w.ch).toFixed(0)}%${w.conf != null ? ' (conf ' + w.conf + ')' : ''}: ${e(w.why)}`).join(' · ') + '</div>' : '');
       };
       fomoBox('fNorm', K.fomo); fomoBox('fAll', K.fomoAll);
+      const hide = (id, off) => { const el = g(id) && g(id).closest('section'); if (el) el.style.display = off ? 'none' : ''; };
+      hide('fAll', K.fomoAll && K.fomoAll.rules === 'OFF');
+      for (const id of ['sEq', 'sOpen', 'sClosed', 'sWatch']) hide(id, K.on && K.breakoutOn === false && !(K.open || []).length);
+      if (K.fomo && K.fomo.plans && K.fomo.plans.length) g('fNorm').innerHTML += '<div class="sub" style="margin-top:6px">Waiting to buy: ' + K.fomo.plans.map(p => `${e(p.base)} limit ${px(p.limit)} (signal ${px(p.signal)}, ${p.min} of 60 min)`).join(' · ') + '</div>';
       const LV = K.live;
       g('sLive').innerHTML = !LV ? 'Not checked yet.' : `${LV.keyLive ? 'Key works' : 'Key not working'}${LV.account ? ` · account ${e(LV.account.status)} · cash <b>${usd(LV.account.cash)}</b>` : ''} · real trading <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.kill ? ' · KILL SWITCH ON' : ''} · ${LV.tradePct}% per trade · stops new buys after −$${LV.dailyLossUsd} in a day${LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''}`
         + (LV.open.length ? '<div>' + LV.open.map(p => `<div><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b> · stop ${p.stopPct.toFixed(1)}%</div>`).join('') + '</div>' : '');
@@ -68,13 +72,14 @@
       const K = (await r.json()).stocks || {};
       if (!K.on) { g('fomoNote').textContent = 'Stock bot is off.'; return; }
       const sum = F => { const all = F.equity - F.startUsd; return `${usd(F.equity)} (${sgn(all)}), ${F.trades} sales, ${F.wins} wins`; };
-      g('fomoNote').textContent = `Normal: ${sum(K.fomo)} · All-in: ${sum(K.fomoAll)} · ${K.session}. No real money.`;
+      const allOff = !K.fomoAll || K.fomoAll.rules === 'OFF';
+      g('fomoNote').textContent = `${sum(K.fomo)}${allOff ? '' : ' · All-in: ' + sum(K.fomoAll)} · ${K.session}. No real money.`;
       const book = (title, F) => `<h3 class="hs">${title}</h3>`
         + (F.open.length ? F.open.map(p => `<div class="hrow"><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b><div class="sub">Confidence ${p.conf ?? '–'} (sells under 40) · stop -${p.stopPct}% · stock up ${(+p.dayGain).toFixed(1)}% today${p.adds ? ' · ' + p.adds + ' step-add' + (p.adds > 1 ? 's' : '') : ''} · bought ${ct(p.at)} CT${p.wait ? '<br>' + e(p.wait) : ''}</div></div>`).join('') : '<div class="empty">No open trade.</div>')
         + (F.closed.length ? '<div class="sub" style="margin:4px 0 8px">Recent sales: ' + F.closed.slice(0, 8).map(c => `${e(c.base)} <span class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</span> ${e(c.why)}, ${ct(c.at)}`).join(' · ') + '</div>' : '');
       const w = (K.fomo.watching || []).slice(0, 10);
-      box.innerHTML = '<p class="note" style="margin:0 0 6px">Paper only. Same rules as the main bot (since Dec 8 8:30 AM CT): finds stocks up 5%+ today (Alpaca top gainers, $2+) still rising on volume; buys at confidence 70+ (stock 80% + market 20%) with 35% / 20% / 10% of the book; stop = hourly swing + 3 (max −18%), break-even +1.5% after +10%, keeps half the best gain after +10%, adds $10 at every +15% (own 20% trail); a losing sale needs the trade 15+ min old (no minimum loss for stocks); a winning sale waits until it has been up $1; after a loss, 4 h pause on that stock. All-in test: whole balance, one trade at a time, no adds. Runs 8:30 AM – 7 PM CT.</p>'
-        + book('NORMAL: main-bot sizing 35/20/10%', K.fomo) + book('ALL-IN TEST: whole balance, one trade at a time', K.fomoAll)
+      box.innerHTML = '<p class="note" style="margin:0 0 6px">Paper only. Same rules as the memecoin bot (since Dec 9 8:28 PM CT): finds stocks up 5%+ today (Alpaca top gainers, $2+) still rising; buys at confidence 70+ (stock 80% + market 20%; market skipped if the stock is up 1%+ on the hour and the day) with 35% / 20% / 10% of the book; the buy rests halfway down to the 1-hour low for up to 60 min, then buys at the market only if still above the signal; stop −18%; once up +4% it never sells under +3% and trails 7–20% under the best; keeps half the best gain after +10%; adds $10 at every +15%; a winning sale needs $1+; after a loss, 6 h pause on that stock and the next buy needs higher confidence. Trades 24/5: overnight it uses live overnight quotes (spread under 1%).</p>'
+        + book('STOCK FOMO BOT', K.fomo) + (allOff ? '' : book('ALL-IN TEST: whole balance, one trade at a time', K.fomoAll))
         + '<h3 class="hs">RUNNING STOCKS NOW</h3>' + (w.length ? w.map(x => `<div class="hrow"><b>${e(x.base)}</b> <span class="sub">+${(+x.ch).toFixed(1)}% today${x.conf != null ? ' · confidence ' + x.conf : ''} · ${e(x.why)}</span></div>`).join('') : '<div class="empty">None right now (the list fills after the 8:30 AM CT open).</div>');
     } catch (err) { if (g('fomoNote')) g('fomoNote').textContent = 'Could not reach the stock bot yet (it may be waking up).'; }
   }
