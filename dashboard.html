@@ -155,7 +155,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <nav class="tabs" role="tablist">
   <a href="#real" id="tabReal" role="tab" aria-selected="true">Real account</a>
   <a href="#tests" id="tabTests" role="tab" aria-selected="false">Tests &amp; Screener</a>
-  <a href="#kraken" id="tabKraken" role="tab" aria-selected="false">Kraken</a>
+  <a href="#kraken" id="tabKraken" role="tab" aria-selected="false">Alpaca</a>
 </nav>
 <div class="view" id="realView">
 <!-- Dec 4 (owner): one-screen default view. Display only: nothing here changes how the bots trade. -->
@@ -257,13 +257,14 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <div class="view" id="krakenView" hidden>
 <!-- Owner Dec 9 11:23 PM CT: "I only want to see one thing on the kraken app. Similar to how the main bot looks." Display only. -->
 <section class="hero">
-  <div class="tiny"><span class="tag test-tag">PAPER ONLY</span> Stock FOMO bot</div>
+  <div class="tiny"><span class="tag test-tag">PAPER</span> Stock bot (Alpaca)</div>
   <div class="minis">
     <div><span>Paper value</span><b id="sfEq">–</b></div>
     <div><span>Since start</span><b id="sfAll">–</b></div>
     <div><span>In open trades</span><b id="sfRisk">–</b></div>
     <div><span>Sales (wins)</span><b id="sfTr">–</b></div>
   </div>
+  <div class="now sub" id="sfReal" style="margin-top:8px;font-size:13px"></div>
   <div class="now sub" id="sfStatus" style="margin-top:8px;font-size:13px">Loading… (the stock bot can take up to a minute to wake up)</div>
 </section>
 <h2 class="sec">Current positions <span class="sub">(tap for details)</span></h2>

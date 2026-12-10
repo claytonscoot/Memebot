@@ -39,6 +39,7 @@
       keepOpen('sfSales', F.closed.slice(0, 30).map((c, i) => row('c' + i + c.at, `<b>${e(c.base)}</b><span class="sub">${ct(c.at)} CT · held ${c.heldMin} min</span>`, `<b class="${cls(c.pnl)}">${sgn(c.pnl)}</b>${pct(c.pct)}`, `<div class="sub">${usd(c.usdIn)} in · bought ${px(c.entry)} → sold ${px(c.exit)}<br>Why: ${e(c.why)}</div>`)).join(''));
       g('sfRules').textContent = RULES;
       const LV = K.live;
+      g('sfReal').innerHTML = !LV ? '' : `Real money: <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.account ? ' · Alpaca cash ' + usd(LV.account.cash) : ''}${LV.on && LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''}${LV.copiesPaper ? ' · copies this paper bot' : ''}${(LV.open || []).length ? ' · ' + LV.open.map(p => `${e(p.base)} <span class="${cls(p.pnl)}">${sgn(p.pnl)}</span>`).join(', ') : ''}`;
       g('sfLive').innerHTML = '<b>Real stock account (Alpaca):</b> ' + (!LV ? 'not checked yet.' : `${LV.keyLive ? 'key works' : 'key not working'}${LV.account ? ` · account ${e(LV.account.status)} · cash ${usd(LV.account.cash)}` : ''} · real trading <b>${LV.on ? 'ON' : 'OFF'}</b>`);
       g('sfLog').textContent = (s.log || []).filter(l => /STOCK|FOMO|Alpaca|stocks/i.test(l)).slice(0, 60).join('\n');
     } catch (err) { g('sfStatus').textContent = 'Could not reach the stock bot yet (it may be waking up). Retrying…'; }
