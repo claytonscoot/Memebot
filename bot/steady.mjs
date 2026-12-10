@@ -1647,7 +1647,7 @@ function cmSync(publish) {
 function canBuyRules(price, info) {
   if (CM_ON && !S.pos && now() - cmAt > 60e3) cmSync(!cmAt);
   if (S.pos) return 'Already holding';
-  if (BANNED.has(cfg.contract)) return 'Banned by the owner: never buy this coin again';
+  if (BANNED.has(cfg.contract)) return BAN_LIST.find(b => b.mint === cfg.contract)?.until ? 'Off the hunt for today (owner)' : 'Banned by the owner: never buy this coin again';
   // Re-entry after a WINNING position (Dec 3; FLOAT re-bought 7 s after a +$0.08 sale on the same bounce signal).
   // No waiting time (owner: no cooldowns). Evidence instead: buy again only when the price is back ABOVE the sale price.
   // Rules k first also allowed a re-buy after a fall of 2x the hourly swing; the exact comparison (9:20 PM, B1 vs B2 on
@@ -2958,7 +2958,7 @@ const LOSS_BAR = process.env.LOSS_BAR !== 'off';
 // since the newest loss that taught it. Brand-new coins have no reviews, so nothing applies. Env LESSONS2=off.
 const LESSONS2 = process.env.LESSONS2 !== 'off', LESSONS2_V = 'lessons-v2';
 // ban-v1 (owner Dec 9 8:36 AM CT "sell Claudia, and never buy it again"): coins in bot/banned.json (by contract) never buy.
-const BANNED = (() => { try { return new Set(JSON.parse(fs.readFileSync(new URL('./banned.json', import.meta.url), 'utf8')).map(b => b.mint)); } catch (e) { return new Set(); } })();
+const BAN_LIST = (() => { try { return JSON.parse(fs.readFileSync(new URL('./banned.json', import.meta.url), 'utf8')); } catch (e) { return []; } })(), BANNED = {has: m => BAN_LIST.some(b => b.mint === m && (!b.until || Date.parse(b.until) > Date.now()))}; // ban-until: timed entries end at `until`
 function lessons2() {
   const losses = [...(S.reviews || []), ...(S.cmReviews || [])].filter(r => r.ctx && r.at).sort((a, b) => b.at - a.at).slice(0, 3), out = []; // coinmem-v1: other bots' losses on this coin count too
   const winsAfter = t => [...(S.closed || []), ...(S.cmWins || [])].filter(c => !c.partial && c.pnl > 0 && c.at > t).length;

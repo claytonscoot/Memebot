@@ -70,7 +70,9 @@ function branchDir(branch) {
 const MINMC_USD = Number(process.env.MINMC_USD || 5e5), MINMC_SAID = {}; // mc500-v1 (owner Dec 9 7:47 AM CT): was $1M
 const LOSS_OUT = process.env.LOSS_OUT !== 'off';
 // ban-v1 (owner Dec 9 8:36 AM CT): coins in bot/banned.json never get a hunt bot (an idle one is removed).
-const BANNED = (() => { try { return new Set(JSON.parse(fs.readFileSync(ROOT + '/bot/banned.json', 'utf8')).map(b => b.mint)); } catch (e) { return new Set(); } })();
+const BAN_LIST = (() => { try { return JSON.parse(fs.readFileSync(ROOT + '/bot/banned.json', 'utf8')); } catch (e) { return []; } })();
+// ban-until (owner Dec 10 2:04 PM CT "swap the coins out" about NIO): an entry with `until` only applies until that time
+const BANNED = {has: m => BAN_LIST.some(b => b.mint === m && (!b.until || Date.parse(b.until) > now()))};
 // dip-v1 (owner Dec 9 4:45 AM CT, sub-$1M coins only): up to DIP_SLOTS of the MAX_BOUNCE hunt slots hold safe screener coins
 // worth $250K-$1M for the dip rule (they can't buy any other way). The rest of the hunt is unchanged ($1M+). Env DIP=off.
 const DIP_ON = process.env.DIP !== 'off', DIP_SLOTS = Number(process.env.DIP_SLOTS || 8), DIP_MIN_MC = Number(process.env.DIP_MIN_MC || 250e3);
@@ -114,7 +116,8 @@ function coinList() {
         continue;
       }
     }
-    if (started) { let m = null; try { m = JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract; } catch (e) {} if (smallIdle(ad, key, m)) continue; }
+    if (started) { let m = null; try { m = JSON.parse(fs.readFileSync(`${ad}/${f}`, 'utf8')).contract; } catch (e) {} if (smallIdle(ad, key, m)) continue;
+      if (m && BANNED.has(m)) { let st2 = {}; try { st2 = JSON.parse(fs.readFileSync(`${ad}/${key}.json`, 'utf8')); } catch (e) {} if (!st2.pos) continue; } } // ban-until: an idle banned screener bot is not run (config kept)
     out.push({id: 'auto-' + key, cfg: `${ad}/${f}`, branch: 'auto-data', file: `${key}.json`});
   }
   const bd = branchDir('bounce-data'); if (started) poolLoad(); // after the memory-store restore
@@ -346,16 +349,19 @@ async function bounceWatch() {
     let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/rotate-now.json`, 'utf8')); } catch (e) {}
     const ff = `${dir}/funnel-flush.json`; let FL = {}; try { FL = JSON.parse(fs.readFileSync(ff, 'utf8')); } catch (e) {}
     const reqAt = Date.parse(req?.at || '');
-    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
+    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99, maxConf: req.maxConf}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
     if (FL.reqAt && !FL.done) {
       const gone = new Set(dec.demote.map(d => d.bot.mint)), taken = new Set(dec.promote.map(c => c.mint)), old = new Set(FL.old);
-      const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !h.dip /* dip-v1 slots keep their own pool */ && !gone.has(h.mint)).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
+      const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !h.dip /* dip-v1 slots keep their own pool */ && !gone.has(h.mint) && (FL.mode !== 'any' || (h.conf ?? -1) < (FL.maxConf ?? 50))).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
       // never-bought (owner Dec 8 10:25 AM CT "Rotate the coins in hunt with ones that we've never bought before I want to see 10"):
       // only coins no bot has ever traded (no sale, no open or past position in any state file); calm coins allowed; stops at `count`.
       const nb = FL.mode === 'never-bought' || FL.mode === 'never-used', bought = new Set(); // never-used (owner Dec 9 7:48 AM CT "Ones we never used before"): no state file at all = never watched or traded
       if (nb) for (const v of Object.values(stateFiles())) if (v?.cfg?.contract && (FL.mode === 'never-used' || v.pos || v.closed?.length || v.positions?.length || v.liveHistory?.closed?.length)) bought.add(v.cfg.contract);
       if (FL.mode === 'never-used') for (const [m, v] of Object.entries(fmem)) if (v?.demotedAt) bought.add(m);
-      const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && (nb ? !bought.has(c.mint) : (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin)).sort((x, y) => y.score - x.score);
+      // any (owner Dec 10 2:04 PM CT "Swap the coins out man"): coins watched before are fine and calm coins are allowed; only
+      // hunt coins under maxConf (default 50) go out; hot coins first, then by discovery score
+      const anyM = FL.mode === 'any';
+      const ins = cands.filter(c => !taken.has(c.mint) && !old.has(c.mint) && !BANNED.has(c.mint) && !(fmem[c.mint]?.flushBlockUntil > now()) && !(fmem[c.mint]?.lossBlockUntil > now()) && (nb ? !bought.has(c.mint) : anyM ? c.score >= FUNNEL_P.promoteMin : (c.hot || !(c.swing != null && c.swing < FUNNEL_P.flatSwing)) && c.score >= FUNNEL_P.promoteMin)).sort((x, y) => anyM ? ((y.hot ? 1 : 0) - (x.hot ? 1 : 0)) || y.score - x.score : y.score - x.score);
       const n = Math.min(10, outs.length, ins.length, Math.max(0, (FL.count || 99) - FL.in.length));
       FL.last = {at: now(), outs: outs.length, cands: cands.length, ins: ins.length, top: cands.slice().sort((x, y) => y.score - x.score).slice(0, 20).map(c => `${c.symbol} ${c.score} sw${c.swing == null ? '?' : c.swing.toFixed(1)}`), list: list.length, hunt: hunt.length};
       for (let i = 0; i < n; i++) { const o = outs[i], c = ins[i]; const fm = fmem[o.mint] ||= {}; fm.demotedAt = now(); fm.flushBlockUntil = now() + 2 * 3.6e6;
