@@ -13,7 +13,7 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (curl -s --compressed $S/state/bounce-data/funnel-flush.json; echo; curl -s --compressed $S/state/audit-data/funnel.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const F=JSON.parse(s);console.log(JSON.stringify(F.levels));for(const h of F.hunt||[])console.log('H',h.coin,h.conf,h.section,h.kind,h.holding?'HOLD':'',(h.waiting||'').slice(0,80));console.log('W',JSON.stringify((F.watchlist||[]).slice(0,25).map(w=>[w.coin,w.discovery])))})") > check.txt 2>&1 || true
+          (for q in BID KITE XDP TWO; do echo "== $q"; curl -s -m 20 "https://lite-api.jup.ag/tokens/v2/search?query=$q" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{for(const t of JSON.parse(s).slice(0,5))console.log(t.symbol,t.name,t.id,'mc',Math.round(t.mcap||0),'liq',Math.round(t.liquidity||0),'hold',t.holderCount,'mint',t.audit?.mintAuthorityDisabled,'frz',t.audit?.freezeAuthorityDisabled,'top',t.audit?.topHoldersPercentage,'org',t.organicScoreLabel,'ver',t.isVerified,'24h',t.stats24h?.priceChange)})"; done) > check.txt 2>&1 || true
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && (cp ../out/sa.json.gz . || true) && git add -A
