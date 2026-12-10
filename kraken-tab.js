@@ -8,57 +8,40 @@
   const px = x => x == null ? '–' : '$' + (x >= 100 ? x.toLocaleString(undefined, {maximumFractionDigits: 2}) : x >= 1 ? x.toFixed(3) : x.toPrecision(4));
   const ct = t => new Date(t).toLocaleString('en-US', {timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
   const cls = x => x >= 0 ? 'up' : 'dn';
+  const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>';
+  const pct = x => x == null ? '' : `<span class="sub ${cls(x)}">${x >= 0 ? '+' : ''}${(+x).toFixed(1)}%</span>`;
+  const row = (k, l, r, more) => `<details class="row" data-k="${e(k)}"><summary><div class="l">${l}</div><div class="r">${r}</div>${CHEV}</summary><div class="more" style="padding:4px 14px 12px">${more}</div></details>`;
+  const keepOpen = (id, html) => { const box = g(id); if (!box) return; const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.k)); box.innerHTML = html; for (const d of box.querySelectorAll('details')) if (open.has(d.dataset.k)) d.open = true; };
+  const RULES = 'Paper only (fake money on real stock prices). Same rules as the memecoin bot (since Dec 9): finds stocks up 5%+ today ($2+) that are still rising; buys at confidence 70+ (stock 80% + market 20%; the market is skipped when the stock is up 1%+ on the hour and the day); size 35% / 20% / 10% of the account; the buy waits halfway down to the 1-hour low for up to 60 min, then buys at the market only if the price is still above the signal; stop −18%; once up +4% it never sells under +3% and trails under the best price; keeps half the best gain after +10%; adds $10 at every +15%; a winning sale needs $1+; after a loss, 6 h pause on that stock and the next buy needs higher confidence. Trades 24/5 (Sun 7 PM – Fri 7 PM CT); overnight it uses live overnight quotes and needs a spread under 1%.';
   let busy = false;
   async function loadKraken() {
     if (busy || location.hash !== '#kraken') return; busy = true;
     try {
       const r = await fetch(KR + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(70000)});
-      const s = await r.json();
-      for (const id of ['kEq', 'kReal', 'kOpen', 'kClosed', 'kWatch']) { const sec = g(id).closest && g(id).closest('section'); if (sec) sec.hidden = s.cryptoOn === false; }   // owner Dec 8: stocks only
-      const all = s.equity - s.startUsd;
-      g('kEq').textContent = usd(s.equity);
-      g('kAll').innerHTML = `<span class="${cls(all)}">${sgn(all)}</span>`;
-      g('kCash').textContent = usd(s.cash);
-      g('kTr').textContent = `${s.trades} (${s.wins})`;
-      const age = Math.round((Date.now() - s.load.lastPrices) / 1000);
-      g('kStatus').textContent = `Started with ${usd(s.startUsd)} on ${ct(s.startedAt)} CT · prices ${age < 180 ? 'live (' + age + 's ago)' : 'STALE (' + Math.round(age / 60) + ' min ago)'} · strategy ${s.strat}`;
-      if (!s.keySet) g('kReal').textContent = 'Not connected yet. Add KRAKEN_API_KEY and KRAKEN_API_SECRET in Render (service kraken-paper-bot). The key is only used to read your balance.';
-      else if (!s.real) g('kReal').textContent = 'Key added. Reading your balance…';
-      else if (!s.real.ok) g('kReal').innerHTML = `<span class="dn">Key problem: ${e(s.real.error)}</span>`;
-      else g('kReal').innerHTML = `Connected (read only). ${s.real.totalUsd != null ? 'Total about <b>' + usd(s.real.totalUsd) + '</b>. ' : ''}` + Object.entries(s.real.balances).map(([k, v]) => `${e(k)} ${v}`).join(' · ') + ` <span class="sub">(checked ${ct(s.real.at)} CT)</span>`;
-      g('kOpen').innerHTML = s.open.length ? s.open.map(p => `<div style="padding:8px 0;border-bottom:1px solid var(--rule)"><b>${e(p.base)}</b> · in ${usd(p.usdIn)} · now <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b><div class="sub" style="font-size:13px">Bought ${px(p.entry)} at ${ct(p.at)} CT · now ${px(p.now)} · stop ${px(p.stop)} (${p.stopPct.toFixed(1)}%)${p.tp1 ? ' · first target ' + px(p.tp1) : ' · first third sold, rest trailing'}</div></div>`).join('') : '<div class="note" style="margin:0">No open paper trades.</div>';
-      g('kClosed').innerHTML = s.closed.length ? s.closed.slice(0, 25).map(c => `<tr><td>${e(c.base)}</td><td>${ct(c.at)}</td><td class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</td><td>${e(c.why)}</td></tr>`).join('') : '<tr><td colspan="4">No paper sales yet.</td></tr>';
-      g('kWatch').innerHTML = s.watching.map(w => `<b>${e(w.base)}</b>: ${e(w.why)}`).join(' · ') || 'Starting…';
-      const K = s.stocks || {on: false};
-      if (!K.on) { g('sStatus').textContent = 'Off until ALPACA_KEY and ALPACA_SECRET are added in Render (service kraken-paper-bot).'; }
-      else {
-        const sa = K.equity - K.startUsd;
-        g('sEq').textContent = usd(K.equity); g('sAll').innerHTML = `<span class="${cls(sa)}">${sgn(sa)}</span>`; g('sCash').textContent = usd(K.cash); g('sTr').textContent = `${K.trades} (${K.wins})`;
-        g('sStatus').innerHTML = `Session now: <b>${e(K.session)}</b>${K.error ? ' · <span class="dn">' + e(K.error) + '</span>' : ''}`;
-        g('sOpen').innerHTML = K.open.length ? K.open.map(p => `<div style="padding:8px 0;border-bottom:1px solid var(--rule)"><b>${e(p.base)}</b> · in ${usd(p.usdIn)} · now <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b><div class="sub" style="font-size:13px">Bought ${px(p.entry)} at ${ct(p.at)} CT · now ${px(p.now)} · stop ${px(p.stop)} (${p.stopPct.toFixed(1)}%)${p.tp1 ? ' · first target ' + px(p.tp1) : ' · first third sold, rest trailing'}</div></div>`).join('') : '<div class="note" style="margin:0">No open stock trades.</div>';
-        g('sClosed').innerHTML = K.closed.length ? K.closed.slice(0, 25).map(c => `<tr><td>${e(c.base)}</td><td>${ct(c.at)}</td><td class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</td><td>${e(c.why)}</td></tr>`).join('') : '<tr><td colspan="4">No stock sales yet.</td></tr>';
-        g('sWatch').innerHTML = K.watching.map(w => `<b>${e(w.base)}</b>: ${e(w.why)}`).join(' · ') || 'Starting…';
-      }
-      const fomoBox = (id, F) => {
-        if (!K.on || !F) { g(id).textContent = 'Starts once stocks are on.'; return; }
-        const all = F.equity - F.startUsd;
-        g(id).innerHTML = `Value <b>${usd(F.equity)}</b> (<span class="${cls(all)}">${sgn(all)}</span> since start) · cash ${usd(F.cash)} · ${F.trades} sales, ${F.wins} wins${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`
-          + (F.open.length ? '<div style="margin-top:6px">' + F.open.map(p => `<div><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b> · confidence ${p.conf ?? '–'} · stop -${p.stopPct}% · up ${(+p.dayGain).toFixed(1)}% today${p.added ? ' · added $7' : ''}</div>`).join('') + '</div>' : '<div>No open trades.</div>')
-          + (F.closed.length ? '<div style="margin-top:6px">' + F.closed.slice(0, 10).map(c => `<div>${e(c.base)} ${ct(c.at)}: <span class="${cls(c.pnl)}">${sgn(c.pnl)} (${c.pct.toFixed(1)}%)</span> · ${e(c.why)} · held ${c.heldMin} min${c.shadow10 != null && c.shadow10 !== 'same as real' ? ' · 10-min rule would have made ' + sgn(c.shadow10) : ''}</div>`).join('') + '</div>' : '')
-          + (F.watching && F.watching.length ? '<div class="sub" style="margin-top:6px">Running stocks: ' + F.watching.slice(0, 12).map(w => `${e(w.base)} +${(+w.ch).toFixed(0)}%${w.conf != null ? ' (conf ' + w.conf + ')' : ''}: ${e(w.why)}`).join(' · ') + '</div>' : '');
-      };
-      fomoBox('fNorm', K.fomo); fomoBox('fAll', K.fomoAll);
-      const hide = (id, off) => { const el = g(id) && g(id).closest('section'); if (el) el.style.display = off ? 'none' : ''; };
-      hide('fAll', K.fomoAll && K.fomoAll.rules === 'OFF');
-      for (const id of ['sEq', 'sOpen', 'sClosed', 'sWatch']) hide(id, K.on && K.breakoutOn === false && !(K.open || []).length);
-      if (K.fomo && K.fomo.plans && K.fomo.plans.length) g('fNorm').innerHTML += '<div class="sub" style="margin-top:6px">Waiting to buy: ' + K.fomo.plans.map(p => `${e(p.base)} limit ${px(p.limit)} (signal ${px(p.signal)}, ${p.min} of 60 min)`).join(' · ') + '</div>';
+      const s = await r.json(), K = s.stocks || {}, F = K.fomo;
+      if (!K.on || !F) { g('sfStatus').textContent = 'Stock bot is off (Alpaca keys missing in Render).'; busy = false; return; }
+      const all = F.equity - F.startUsd, inOpen = F.open.reduce((a, p) => a + p.usdIn, 0);
+      g('sfEq').textContent = usd(F.equity);
+      g('sfAll').innerHTML = `<span class="${cls(all)}">${sgn(all)}</span>`;
+      g('sfRisk').textContent = usd(inOpen);
+      g('sfTr').textContent = `${F.trades} (${F.wins})`;
+      const age = K.lastPrices ? Math.round((Date.now() - K.lastPrices) / 1000) : null;
+      g('sfStatus').innerHTML = `Session now: <b>${e(K.session)}</b> · market ${F.market}/100 · prices ${age == null ? '–' : age < 180 ? 'live' : '<span class="dn">STALE (' + Math.round(age / 60) + ' min)</span>'} · started with ${usd(F.startUsd)}${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`;
+      keepOpen('sfPos', F.open.length ? F.open.map(p => row('o' + p.base,
+        `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now ${px(p.now)} · confidence ${p.conf ?? '–'}</span>`,
+        `<b class="${cls(p.pnl)}">${sgn(p.pnl)}</b>${pct(p.pct)}`,
+        `<div class="sub">Bought ${ct(p.at)} CT · stock was up ${(+p.dayGain).toFixed(1)}% that day · stop −${p.stopPct}% (${px(p.entry * (1 - p.stopPct / 100))})${p.adds ? ' · ' + p.adds + ' step-add' + (p.adds > 1 ? 's' : '') : ''}<br>Sells when: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 40.${p.wait ? '<br><b>Now:</b> ' + e(p.wait) : ''}</div>`)).join('') : '<div class="hrow empty" style="padding:12px 14px">No open trades.</div>');
+      const plans = (F.plans || []).map(P => row('p' + P.base, `<b>${e(P.base)}</b><span class="sub">limit buy waiting at ${px(P.limit)} (signal ${px(P.signal)})</span>`, `<span class="sub">${P.min} of 60 min</span>`, `<div class="sub">Buys if the price dips to ${px(P.limit)} within 60 min; after that it buys at the market only if the price is above ${px(P.signal)}, otherwise skips.</div>`));
+      const w = (F.watching || []).filter(x => !(F.plans || []).some(P => P.base === x.base)).sort((a, b) => (b.conf ?? -1) - (a.conf ?? -1)).slice(0, 8);
+      keepOpen('sfBuy', plans.join('') + w.map(x => row('w' + x.base, `<b>${e(x.base)}</b><span class="sub">up ${(+x.ch).toFixed(1)}% today</span>`, `<b>${x.conf ?? '–'}</b><span class="sub">confidence</span>`, `<div class="sub">${e(x.why)}</div>`)).join('') || '<div class="hrow empty" style="padding:12px 14px">Nothing close right now.</div>');
+      g('sfBuyNote').textContent = '(needs confidence 70+)';
+      g('sfSalesNote').textContent = F.closed.length ? `${F.trades} sales, ${F.wins} wins, ${sgn(F.realized)} total` : 'No sales yet';
+      keepOpen('sfSales', F.closed.slice(0, 30).map((c, i) => row('c' + i + c.at, `<b>${e(c.base)}</b><span class="sub">${ct(c.at)} CT · held ${c.heldMin} min</span>`, `<b class="${cls(c.pnl)}">${sgn(c.pnl)}</b>${pct(c.pct)}`, `<div class="sub">${usd(c.usdIn)} in · bought ${px(c.entry)} → sold ${px(c.exit)}<br>Why: ${e(c.why)}</div>`)).join(''));
+      g('sfRules').textContent = RULES;
       const LV = K.live;
-      g('sLive').innerHTML = !LV ? 'Not checked yet.' : `${LV.keyLive ? 'Key works' : 'Key not working'}${LV.account ? ` · account ${e(LV.account.status)} · cash <b>${usd(LV.account.cash)}</b>` : ''} · real trading <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.kill ? ' · KILL SWITCH ON' : ''} · ${LV.tradePct}% per trade · stops new buys after −$${LV.dailyLossUsd} in a day${LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''}`
-        + (LV.open.length ? '<div>' + LV.open.map(p => `<div><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b> · stop ${p.stopPct.toFixed(1)}%</div>`).join('') + '</div>' : '');
-      const L = s.load;
-      g('kLoad').innerHTML = `Kraken bot (its own free server): <b>${L.memoryMB} MB</b> memory, <b>${L.cpuPct}%</b> CPU, <b>${L.krakenReqLastHour}</b> Kraken requests this hour (${L.krakenErrLastHour} errors)${K.on ? `, <b>${K.reqLastHour}</b> Alpaca requests (${K.errLastHour} errors)` : ''}.<br>Live Solana bots: 0 MB, 0% CPU, 0 requests used by this bot. It never calls Jupiter or Solana.<br>Saved data: ${e(L.kv || 'not saved yet')}`;
-      g('kLog').textContent = s.log.join('\n');
-    } catch (err) { g('kStatus').textContent = 'Could not reach the Kraken bot yet (it may be waking up). Retrying…'; }
+      g('sfLive').innerHTML = '<b>Real stock account (Alpaca):</b> ' + (!LV ? 'not checked yet.' : `${LV.keyLive ? 'key works' : 'key not working'}${LV.account ? ` · account ${e(LV.account.status)} · cash ${usd(LV.account.cash)}` : ''} · real trading <b>${LV.on ? 'ON' : 'OFF'}</b>`);
+      g('sfLog').textContent = (s.log || []).filter(l => /STOCK|FOMO|Alpaca|stocks/i.test(l)).slice(0, 60).join('\n');
+    } catch (err) { g('sfStatus').textContent = 'Could not reach the stock bot yet (it may be waking up). Retrying…'; }
     busy = false;
   }
   addEventListener('hashchange', loadKraken); loadKraken(); setInterval(loadKraken, 60e3);
