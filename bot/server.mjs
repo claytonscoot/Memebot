@@ -480,7 +480,7 @@ function funnelSnap() {
       holding: !!st.pos, pnlPct: st.pos && st.price && st.pos.entry ? +((st.price / st.pos.entry - 1) * 100).toFixed(1) : null, conf, ...bd, stale,
       blocked: st.pos ? null : String(st.blocked || st.waiting || '').slice(0, 140), discovery: FUNNEL.scores[cfg.contract]?.score ?? null,
       upBoth: !st.pos && UPDH_ON && st.info?.ch1h >= 1 && st.info?.ch24h >= 1 && (st.info?.mcap ?? 0) >= MINMC_USD, ch1h: st.info?.ch1h ?? null, ch24h: st.info?.ch24h ?? null,
-      setup: st.opp2?.primary || null, promotedWhy: cfg._promotedWhy || null, since: cfg._startedAt || null});
+      plan: st.pos ? null : st.planPreview || null, setup: st.opp2?.primary || null, promotedWhy: cfg._promotedWhy || null, since: cfg._startedAt || null});
   }
   const sec = h => h.holding ? 'OPEN POSITIONS' : h.upBoth ? 'UP ON THE HOUR AND THE DAY' : h.band === 'PRIME' ? 'PRIME' : h.band === 'STRONG' ? 'IN THE HUNT' : h.band === 'DEVELOPING' ? 'DEVELOPING' : 'BROADER WATCHLIST';
   for (const h of hunt) h.section = sec(h);

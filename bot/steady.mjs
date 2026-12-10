@@ -2656,6 +2656,7 @@ async function step() {
   { const C0 = confidence(px.coin, info); S.confidence = C0.score; S.confOld = C0.scoreOld; S.confAdj = C0.adj; S.confNoRug = C0.scoreNoRug; S.confWhy = C0.why; S.strongBuy = null;
     // Owner (Dec 3): a bounce bot that sits under 40 confidence with no trade for 30+ min can give its slot to a better setup (server.mjs).
     S.lowConfSince = C0.score < 40 ? (S.lowConfSince || now()) : 0; }
+  try { S.planPreview = planPreview(px.coin, info); } catch (e) { S.planPreview = null; } // plan-v1: hunt coins show their plan before a buy (notes only)
   // Confidence V3 (shadow only, no money): scored every tick while not holding, logs "would buy" moments and how they turned out.
   try { S.opp = {type: 'retired', v: OPP_VERSION, why: 'opp-v1 retired Dec 4 (owner-approved); opp-v2 replaces it; history kept'}; try { S.opp2 = classifyOpp2(px.coin, info); } catch (e) { S.opp2 = {v: 'opp-v2', primary: 'error', why: String(e.message).slice(0, 80)}; } S.v3 = confV3(px.coin, info); v3Shadow(px.coin, info); } catch (e) { S.v3 = {score: null, err: String(e.message).slice(0, 80)}; }
   const why = canBuy(px.coin, info) || (exitBusy() ? 'Waiting a moment: another bot is selling (sells get the data limits first)' : null);
@@ -2786,6 +2787,18 @@ function makePlan(p, info) {
   const weak = all.filter(a => a.n >= 5 && a.pnl < 0).map(a => a.label);
   const text = type + ' buy (' + why + '). Expected profit ' + (expUsd >= 0 ? '+$' : '-$') + Math.abs(expUsd).toFixed(2) + ' (' + (expPct >= 0 ? '+' : '') + expPct + '% after fees, ' + expBasis + '); if it reaches the goal +' + target + '% it makes about +$' + goalUsd.toFixed(2) + '. Goal +' + target + '% (' + (th.targetBasis || 'first sale') + '), at least +' + minWinPct + '% to make $1 after fees; stop -' + stopPct + '%; planned hold ' + (th.expectedHold || '?') + '. Coin loss lessons checked: ' + (lessons.length ? lessons.join(', ') + ' (all passed)' : coinLosses ? coinLosses + ' loss review(s), no open lesson' : 'no losses on this coin') + (S.tune?.minConf ? '; tuned to confidence ' + S.tune.minConf + '+' : '') + '. All coins with these conditions: ' + all.map(a => a.label + ' ' + a.wins + '/' + a.n + ' won, ' + (a.pnl >= 0 ? '+$' : '-$') + Math.abs(a.pnl).toFixed(2)).join('; ') + (weak.length ? '. Caution, losing so far: ' + weak.join(', ') : '') + '.';
   return {v: PLAN_V, at: now(), type, why, capIn: +capIn.toFixed(2), expUsd, expPct, expBasis, goalUsd, targetPct: target, targetBasis: th.targetBasis || null, minWinPct, stopPct, hold: th.expectedHold || null, cls: th.cls || null, lessons, coinLosses, tunedMinConf: S.tune?.minConf || null, allCoins: all, caution: weak, text};
+}
+// plan-v1 preview for hunt coins (owner Dec 9 10:57 PM CT "What about the coins in the hunt?"): what a buy right now would
+// plan: entry (the planned limit when one is resting), goal, stop, size and expected profit after fees. Notes only.
+function planPreview(price, info) {
+  if (S.pos || !(price > 0)) return null;
+  const type = updh(info) ? 'up-hour-and-day' : 'confidence', entry = S.hyb?.L && S.hyb.L < price ? S.hyb.L : price;
+  const res = S.levels?.resistance, target = res && res > entry * 1.02 ? Math.round((res / entry - 1) * 1000) / 10 : 15;
+  const sw = hourSwing(), stopPct = sw ? swingStopFor(sw.pct, swCeilFor(cfg.contract)) : SWSTOP_MIN;
+  const total = S.walletTotalAt && now() - S.walletTotalAt < 6 * 3.6e6 ? S.walletTotalUsd : null, pct = sizePct(S.confidence ?? 0, cfg.buyPct), size = total ? +(total * pct / 100).toFixed(2) : null;
+  const P = planHist(), same = P.filter(x => buyTypeOf(x.ctx) === type && x.capIn > 0), histPct = same.length >= 5 ? same.reduce((a, x) => a + x.pnl / x.capIn, 0) / same.length * 100 : null;
+  const expPct = +(histPct ?? (target - 1.4)).toFixed(1);
+  return {at: now(), type, entry, entryMc: S.mcap && price ? Math.round(S.mcap * entry / price) : null, planned: entry < price, targetPct: target, stopPct, sizePct: pct, size, expPct, expUsd: size ? +(size * expPct / 100).toFixed(2) : null, goalUsd: size ? +(size * (target - 1.4) / 100).toFixed(2) : null, expBasis: histPct != null ? 'last ' + same.length + ' ' + type + ' trades' : 'goal minus fees'};
 }
 function scorePlan(p, pnl) {
   const pl = p.plan; if (!pl) return null;
