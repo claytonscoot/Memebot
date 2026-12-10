@@ -82,13 +82,15 @@ const DIP_ON = process.env.DIP !== 'off', DIP_SLOTS = Number(process.env.DIP_SLO
 const listMc = {};
 function mcOf(mint, st = null) {
   const sr = (SCR?.coins || []).find(r => r.mint === mint), inf = infos[mint] || listMc[mint];
+  // mcfresh (Dec 10): a bot file not updated for 30+ min holds an old size (TWO: last night's $497K blocked it at $1.23M today)
+  if (st && !(now() - (st.updated || 0) < 30 * 60e3)) st = null;
   const v = st?.info?.mcap ?? (st?.price && st?.info?.supply ? st.price * st.info.supply : null) ?? inf?.mcap ?? inf?.fdv ?? sr?.mcap ?? null;
   return Number.isFinite(+v) && +v > 0 ? +v : null;
 }
 function smallIdle(dir, key, mint) {
   let st = {}; try { st = JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) {}
   if (st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying') return false;
-  const sr = (SCR?.coins || []).find(r => r.mint === mint), mc = st.info?.mcap ?? (st.price && st.info?.supply ? st.price * st.info.supply : null) ?? (sr?.mcap || null);
+  const sr = (SCR?.coins || []).find(r => r.mint === mint), stF = now() - (st.updated || 0) < 30 * 60e3 ? st : {}, mc = stF.info?.mcap ?? (stF.price && stF.info?.supply ? stF.price * stF.info.supply : null) ?? (sr?.mcap || null); // mcfresh: ignore an old file's size
   if (!(Number.isFinite(mc) && mc > 0 && mc < MINMC_USD)) return false;
   if (DIP_ON && st.cfg?.dip && mc >= DIP_MIN_MC) return false; // dip-v1 slot
   if (now() - (MINMC_SAID[key] || 0) > 60 * 60e3) { MINMC_SAID[key] = now(); say(`[minmc] ${st.cfg?.coinName || key}: market cap $${Math.round(mc / 1000)}K is under $1M, so no bot (watch list rule)`); }
