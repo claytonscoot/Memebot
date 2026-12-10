@@ -64,3 +64,33 @@ export function marketScore(rows) {
   const day = d.filter(r => r.px > r.prevClose).length / d.length, hour = h.filter(r => r.px > r.hourAgo).length / h.length;
   return Math.round(100 * (0.7 * day + 0.3 * hour));
 }
+
+// ---- Dec 9 memecoin rules, copied to the stock FOMO paper books (owner Dec 9 8:20 PM CT: "update the rules over there with
+// the ones we have here"). The Dec 8 version above keeps running in a comparison book (S.fomoOld). Paper only.
+//   swstop-min12: stop never tighter than -12% (hourly swing + 3 if bigger), max -18%            (memecoin 09h)
+//   floor3 + trail4: once up +4%, stop = max(entry +3%, best price - trail), trail = stop % clamped 7-20  (memecoin 08a/09g)
+//   minnet1: a winning sale needs $1+ net (bid already includes slippage; Alpaca has no commission)  (memecoin 09i)
+//   kept: keep-half after +10% (above the +3% floor), step-add $10 per +15%, 15-min hold on loss sales, conf<40 twice.
+export const R9 = {stopMin: 12, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60)};
+export function swingStopPct9(h1) { return Math.round(Math.min(R.stopCap, Math.max(R9.stopMin, swingStopPct(h1))) * 10) / 10; }
+export function decide9(p, bid, now, cashFree) {
+  p.high = Math.max(p.high, bid);
+  const lotsQty = (p.lots || []).reduce((a, l) => a + l.qty, 0), lotsCost = (p.lots || []).reduce((a, l) => a + l.cost, 0);
+  const pnl = (p.qty + lotsQty) * bid - (p.cost + lotsCost);
+  const gain = bid / p.entry - 1, best = p.high / p.entry - 1, age = (now - p.at) / 60e3;
+  let stop = p.entry * (1 - p.stopPct / 100), why = '';
+  if (best >= R9.floorAt) { p.trail ||= Math.max(R9.trailMin, Math.min(R9.trailMax, p.stopPct)); stop = Math.max(stop, p.entry * (1 + R9.floor), p.high * (1 - p.trail / 100)); }
+  if (bid <= stop) why = best >= R9.floorAt ? (stop > p.entry * (1 + R9.floor + 0.005) ? `trail after +4% (${p.trail}% under the best)` : 'profit floor +3% (after +4%)') : `stop -${p.stopPct}%`;
+  else if (best >= R.keepFrom && gain <= best / 2 && gain > R9.floor) why = `kept half of the best gain (+${(best * 100).toFixed(1)}%)`;
+  else if (p.low >= 2) why = `confidence dropped to ${p.conf}`;
+  if (why) {
+    if (pnl < 0) { if (age < R.holdMin) { p.wait = `${why}: waiting, trade only ${Math.round(age)} min old (needs 15)`; why = ''; } }
+    else if (pnl < R9.netUsd) { p.wait = `${why}: waiting, only +$${pnl.toFixed(2)} net (a gain sale needs $1+)`; why = ''; }
+  }
+  if (why) p.wait = '';
+  const lots = [];
+  (p.lots || []).forEach((l, i) => { l.high = Math.max(l.high, bid); if (bid <= l.high * (1 - R.stepTrail)) lots.push(i); });
+  const nAdds = p.adds || 0;
+  const add = !why && cashFree >= R.stepUsd && bid >= p.entry * (1 + R.stepPct * (nAdds + 1));
+  return {sell: why || null, lots, add};
+}

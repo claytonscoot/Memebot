@@ -19,7 +19,7 @@ import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import {makeLive} from './alpaca-live.mjs';
-import {R, sizeUsd, swingStopPct, decide, marketScore} from './mainrules.mjs';
+import {R, R9, sizeUsd, swingStopPct, swingStopPct9, decide, decide9, marketScore} from './mainrules.mjs';
 import {startBase, basePage} from '../base/bot.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -285,11 +285,22 @@ function fomoConf(bars, t) {
   return {score: Math.round(score), up5, rv};
 }
 const fomoCache = {};
-async function fomoBars(sym) { const c = fomoCache[sym]; if (c && now() - c.t < 50e3) return c.b; const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Min&feed=iex&limit=30&sort=desc&start=${new Date(now() - 3 * 3600e3).toISOString()}`); const b = (j.bars || []).reverse(); fomoCache[sym] = {t: now(), b}; return b; }
+async function fomoBars(sym) { const c = fomoCache[sym]; if (c && now() - c.t < 50e3) return c.b; const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Min&feed=iex&limit=60&sort=desc&start=${new Date(now() - 3 * 3600e3).toISOString()}`); const b = (j.bars || []).reverse(); fomoCache[sym] = {t: now(), b}; return b; }
 const FO = () => (S.fomo ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
 // All-in test (owner Dec 7): one trade at a time with the WHOLE paper balance, winnings reinvested, same buy/sell rules,
-// no scale-in. Separate $100 paper account so it can be compared with the normal $3/+$7 version.
+// no scale-in. Separate paper account so it can be compared with the normal version.
 const FA = () => (S.fomoAll ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
+// Owner Dec 9 8:20 PM CT: the stock FOMO books (normal + all-in) switch to the Dec 9 memecoin rules. The Dec 8 version keeps
+// running beside them in a comparison book (S.fomoOld) that starts as an exact copy of the normal book at switch time.
+const FOLD = () => S.fomoOld;
+function switchToV9() {
+  if (S.rulesV9 || !S.fomo) return;
+  const eqOf = F => { let e = F.cash; for (const p of Object.values(F.pos)) e += (p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0)) * (p.lastBid || p.entry || p.avg); return r2(e); };
+  S.fomoOld = {...structuredClone(S.fomo), closed: [], startUsd: eqOf(S.fomo), startedAt: now(), copyOf: 'normal book'};
+  for (const F of [S.fomo, S.fomoAll]) if (F) F.v9From = {at: now(), equity: eqOf(F), trades: F.closed.length};
+  S.stkMem ||= {}; S.rulesV9 = now();
+  say(`Stock FOMO: normal + all-in books now use the Dec 9 memecoin rules; the Dec 8 rules keep running in a copy of the normal book ($${S.fomoOld.startUsd})`);
+}
 
 // Market 0-100 for the stock FOMO confidence (main-bot style: 70% day + 30% hour breadth) over the 15 watched stocks.
 const mkt = {score: 0, at: 0};
@@ -302,69 +313,129 @@ function updateMarket() {
   mkt.score = marketScore(rows); mkt.at = now();
 }
 const fomoSt = {lastScan: 0, movers: [], err: '', seen: []};
-async function fomoCycle(sess, F = FO(), allIn = false) {
+// Last hour from 1-min bars: % change, $ traded, low. Null change if the bars don't reach back an hour.
+function hourStats(bars) {
+  const cut = now() - 3600e3, inH = bars.filter(b => Date.parse(b.t) > cut), ref = [...bars].reverse().find(b => Date.parse(b.t) <= cut);
+  const last = bars[bars.length - 1];
+  return {ch: ref && last ? last.c / ref.c - 1 : null, usd: inH.reduce((a, b) => a + b.c * b.v, 0), low: inH.length ? Math.min(...inH.map(b => b.l)) : null};
+}
+// Entry checks for one mover. v9 adds: up-hour-and-day market bypass, 6 h no-rebuy, loss bar, per-stock lessons (shared memory).
+function fomoCheck(F, v9, g, t, bars) {
+  const sym = g.symbol, c = fomoConf(bars, t);
+  if (!c) return {why: 'too few trades on IEX'};
+  const h = hourStats(bars), updh = v9 && h.ch != null && h.ch >= 0.01 && g.percent_change >= 1 && h.usd >= 5000;
+  const conf = Math.round(0.8 * c.score + 0.2 * (updh ? 100 : mkt.score));
+  const base = c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : '';
+  if (!v9) {
+    const lossAt = F.lossAt?.[sym], need = R.buyConf + (lossAt && new Date(lossAt).toDateString() === new Date().toDateString() ? R.lossConfAdd : 0);
+    return {conf, c, h, why: base || (conf < need ? `confidence ${conf} (needs ${need})` : '')};
+  }
+  const m = S.stkMem[sym] || {};
+  let need = R.buyConf, why = base;
+  if (!why && m.lossConf != null && m.lossConf + 1 > need) need = m.lossConf + 1;
+  if (!why && conf < need) why = `confidence ${conf} (needs ${need}${need > R.buyConf ? ', above the losing buy' : ''})`;
+  for (const l of m.lessons || []) if (!why) {
+    if (l.mktLow && !updh && mkt.score < 40) why = 'lesson: lost on it before with the market under 40';
+    else if (l.hourNotUp && !(h.ch > 0)) why = 'lesson: lost on it before when it was not up over the hour';
+  }
+  return {conf, c, h, updh, why};
+}
+async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
+  if (!F) return;
   const day = new Date().toLocaleDateString('en-US', {timeZone: 'America/Chicago'});
   if (F.day !== day) { F.day = day; F.lostToday = {}; }
+  const open = sess === 'regular' || sess === 'after', main = F === S.fomo;
+  F.plan ||= {};
+  if (!open) for (const sym of Object.keys(F.plan)) { delete F.plan[sym]; say(`FOMO${allIn ? ' ALL-IN' : ''} planned entry ${sym} dropped (session ended)`); }
   const held = Object.keys(F.pos);
-  if (sess !== 'regular' && sess !== 'after' && !held.length) return;
+  if (!open && !held.length) return;
+  const tag = `FOMO${allIn ? ' ALL-IN' : ''}${v9 ? '' : ' OLD-RULES'}`;
   try {
-    if (sess === 'regular' || sess === 'after') {
-      if (!allIn && now() - fomoSt.lastScan > 120e3) { const m = await alpaca('https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=20'); fomoSt.movers = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= 2 && /^[A-Z]{1,5}$/.test(g.symbol)); fomoSt.lastScan = now(); fomoSt.err = ''; }
-    }
-    const syms = [...new Set([...held, ...fomoSt.movers.map(g => g.symbol)])]; if (!syms.length) return;
+    if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca('https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=20'); fomoSt.movers = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= 2 && /^[A-Z]{1,5}$/.test(g.symbol)); fomoSt.lastScan = now(); fomoSt.err = ''; }
+    const syms = [...new Set([...held, ...Object.keys(F.plan), ...(open ? fomoSt.movers.map(g => g.symbol) : [])])]; if (!syms.length) return;
     const feed = sess === 'overnight' ? 'overnight' : 'iex';
     const q = await alpaca(`https://data.alpaca.markets/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
     const qt = {}; for (const [k, x] of Object.entries(q.quotes || {})) if (+x.bp > 0 && +x.ap >= +x.bp && (+x.ap - +x.bp) / +x.bp < 0.03) qt[k] = {bid: +x.bp, ask: +x.ap};
-    // manage open FOMO trades with the MAIN bot's rules (see mainrules.mjs). No time exit.
-    const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`FOMO${allIn ? ' ALL-IN' : ''} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); return pnl; };
+    const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); return pnl; };
     for (const sym of held) {
       const p = F.pos[sym], t = qt[sym]; if (!t) continue;
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
       const bid = t.bid * (1 - SLIP); p.lastBid = bid; const age = (now() - p.at) / 60e3;
-      let c = null; if (sess === 'regular' || sess === 'after') { try { c = fomoConf(await fomoBars(sym), t); } catch (e) {} }
+      let c = null; if (open) { try { c = fomoConf(await fomoBars(sym), t); } catch (e) {} }
       if (c) { p.conf = Math.round(0.8 * c.score + 0.2 * mkt.score); p.low = p.conf < 40 ? (p.low || 0) + 1 : 0; }
-      const d = decide(p, bid, now(), allIn ? 0 : F.cash);
+      const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
       for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {
         let pnl = sellBook(sym, p, bid, p.qty, p.cost, d.sell, age);
         for (const l of p.lots || []) pnl += sellBook(sym, p, bid, l.qty, l.cost, d.sell + ' (add lot)', age);
-        if (pnl < 0) { F.lossAt ||= {}; F.lossAt[sym] = now(); }
+        if (!v9) { if (pnl < 0) { F.lossAt ||= {}; F.lossAt[sym] = now(); } }
+        else {   // shared per-stock memory (both Dec 9 books): 6 h no-rebuy, loss bar, lessons; 2 wins clear the lessons
+          const m = (S.stkMem[sym] ||= {lessons: [], wins: 0});
+          if (pnl < 0) { m.lossAt = now(); m.lossConf = p.conf0 ?? p.conf; m.wins = 0; m.lessons = [...(m.lessons || []), {at: now(), pnl: r2(pnl), mktLow: (p.bmkt ?? 0) < 40, hourNotUp: !(p.bhour > 0)}].slice(-3); }
+          else if (pnl > 0) { m.wins = (m.wins || 0) + 1; m.lossConf = null; if (m.wins >= 2) { m.lessons = []; m.wins = 0; } }
+        }
         delete F.pos[sym]; continue;
       }
-      if (d.add) { const px = t.ask * (1 + SLIP); p.lots.push({qty: R.stepUsd / px, cost: R.stepUsd, px, high: px}); p.adds = (p.adds || 0) + 1; F.cash -= R.stepUsd; say(`FOMO STOCK STEP-ADD ${sym} +$${R.stepUsd} at ${px} (+${(R.stepPct * 100 * p.adds).toFixed(0)}% over first buy)`); }
+      if (d.add) { const px = t.ask * (1 + SLIP); p.lots.push({qty: R.stepUsd / px, cost: R.stepUsd, px, high: px}); p.adds = (p.adds || 0) + 1; F.cash -= R.stepUsd; say(`${tag} STOCK STEP-ADD ${sym} +$${R.stepUsd} at ${px} (+${(R.stepPct * 100 * p.adds).toFixed(0)}% over first buy)`); }
     }
-    // new buys (main-bot entry rules: confidence 70+, sizing 35/20/10%, swing stop, loss lock)
-    if (sess !== 'regular' && sess !== 'after') return;
-    const seen = [];
-    if (allIn && Object.keys(F.pos).length) return;          // all-in test: one trade at a time
+    if (!open) return;
     let eqF = F.cash; for (const p of Object.values(F.pos)) eqF += (p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0)) * (p.lastBid || p.entry || p.avg);
+    const h1Stop = async sym => { let h1 = []; try { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&limit=60&sort=desc&start=${new Date(now() - 10 * 86400e3).toISOString()}`); h1 = (j.bars || []).reverse().map(b => ({h: b.h, l: b.l})); } catch (e) {} return (v9 ? swingStopPct9 : swingStopPct)(h1); };
+    const doBuy = async (sym, px, conf, dayGain, how, extra = {}) => {
+      const usd = sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;
+      const stopPct = await h1Stop(sym);
+      F.cash -= usd; F.pos[sym] = {base: sym, qty: usd / px, cost: usd, entry: px, avg: px, high: px, at: now(), stopPct, dayGain, conf, conf0: conf, low: 0, lots: [], adds: 0, bmkt: mkt.score, ...extra};
+      say(`${tag} STOCK BUY ${sym} $${r2(usd)} at ${px} (${how}; up ${(+dayGain).toFixed(1)}% today, confidence ${conf}, market ${mkt.score}, stop -${stopPct}%)`);
+      return true;
+    };
+    // Dec 9 planned entries: limit halfway between the signal and the 1-hour low, up to 60 min; then buy at the market only if
+    // the rules still pass and the price is above the signal; otherwise skip.
+    for (const [sym, P] of Object.entries(F.plan)) {
+      const t = qt[sym], waited = (now() - P.at) / 60e3;
+      if (F.pos[sym] || waited > R9.planMin + 15) { delete F.plan[sym]; continue; }
+      if (!t) continue;
+      if (t.ask <= P.L) { delete F.plan[sym]; await doBuy(sym, Math.min(P.L, t.ask * (1 + SLIP)), P.conf, P.dayGain, `planned entry filled after ${Math.round(waited)} min`, {bhour: P.hourCh, sig: P.sig}); continue; }
+      if (waited >= R9.planMin) {
+        delete F.plan[sym];
+        const g = fomoSt.movers.find(x => x.symbol === sym) || {symbol: sym, percent_change: P.dayGain};
+        let ck = {why: 'no bars'}; try { ck = fomoCheck(F, true, g, t, await fomoBars(sym)); } catch (e) {}
+        if (!ck.why && t.ask > P.sig) await doBuy(sym, t.ask * (1 + SLIP), ck.conf, g.percent_change, 'planned entry not reached in 60 min, still above the signal: market buy', {bhour: ck.h?.ch, sig: P.sig});
+        else say(`${tag} planned entry ${sym} skipped (not reached in 60 min; ${ck.why || 'price ' + t.ask + ' not above the signal ' + P.sig})`);
+      }
+    }
+    const seen = [];
     for (const g of fomoSt.movers) {
-      const sym = g.symbol; if (F.pos[sym]) continue;
-      const lossAt = F.lossAt?.[sym], blockedH = lossAt ? (now() - lossAt) / 3600e3 : 99;
-      if (blockedH < R.lossBlockH) { seen.push({base: sym, ch: g.percent_change, why: `lost on it ${blockedH.toFixed(1)} h ago (4 h pause)`}); continue; }
+      const sym = g.symbol;
+      if (allIn && (Object.keys(F.pos).length || Object.keys(F.plan).length)) break;   // all-in test: one trade at a time
+      if (F.pos[sym]) continue;
+      if (F.plan[sym]) { seen.push({base: sym, ch: g.percent_change, conf: F.plan[sym].conf, why: `waiting for the planned entry ${F.plan[sym].L} (${Math.round((now() - F.plan[sym].at) / 60e3)} of 60 min)`}); continue; }
+      const lossAt = v9 ? S.stkMem[sym]?.lossAt : F.lossAt?.[sym], blockH = v9 ? R9.lossBlockH : R.lossBlockH, agoH = lossAt ? (now() - lossAt) / 3600e3 : 99;
+      if (agoH < blockH) { seen.push({base: sym, ch: g.percent_change, why: `lost on it ${agoH.toFixed(1)} h ago (${blockH} h pause)`}); continue; }
       const t = qt[sym]; if (!t) { seen.push({base: sym, ch: g.percent_change, why: 'no clean quote'}); continue; }
       if (F.cash < 3) { seen.push({base: sym, ch: g.percent_change, why: 'no paper cash'}); continue; }
       let bars = [];
       try { bars = await fomoBars(sym); } catch (e) { continue; }
-      const c = fomoConf(bars, t);
-      if (!c) { seen.push({base: sym, ch: g.percent_change, why: 'too few trades on IEX'}); continue; }
-      const conf = Math.round(0.8 * c.score + 0.2 * mkt.score), need = R.buyConf + (lossAt && new Date(lossAt).toDateString() === new Date().toDateString() ? R.lossConfAdd : 0);
-      const why = c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : conf < need ? `confidence ${conf} (needs ${need})` : '';
-      seen.push({base: sym, ch: g.percent_change, conf, why: why || 'BUY'});
-      if (why) continue;
-      const usd = sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) continue;
-      let h1 = []; try { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&limit=60&sort=desc&start=${new Date(now() - 10 * 86400e3).toISOString()}`); h1 = (j.bars || []).reverse().map(b => ({h: b.h, l: b.l})); } catch (e) {}
-      const px = t.ask * (1 + SLIP), stopPct = swingStopPct(h1);
-      F.cash -= usd; F.pos[sym] = {base: sym, qty: usd / px, cost: usd, entry: px, avg: px, high: px, at: now(), stopPct, dayGain: g.percent_change, conf, low: 0, lots: [], adds: 0};
-      say(`FOMO${allIn ? ' ALL-IN' : ''} STOCK BUY ${sym} $${r2(usd)} at ${px} (up ${g.percent_change.toFixed(1)}% today, confidence ${conf}, market ${mkt.score}, stop -${stopPct}%)`);
-      if (allIn) break;
+      const ck = fomoCheck(F, v9, g, t, bars);
+      seen.push({base: sym, ch: g.percent_change, conf: ck.conf, why: ck.why || (ck.updh ? 'BUY (up on the hour and the day: market skipped)' : 'BUY')});
+      if (ck.why) continue;
+      const sig = t.ask * (1 + SLIP);
+      if (v9) {
+        const lo = ck.h.low, L = lo ? (sig + lo) / 2 : sig;
+        if (L < sig * 0.997) { F.plan[sym] = {at: now(), sig, L: +L.toPrecision(6), lo1h: lo, conf: ck.conf, dayGain: g.percent_change, hourCh: ck.h.ch};
+          say(`${tag} STOCK SIGNAL ${sym} at ${sig.toPrecision(6)}: limit set at ${F.plan[sym].L} (halfway to the 1-hour low ${lo}), waits up to 60 min`); continue; }
+      }
+      const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? 'already at the planned entry' : 'market buy', {bhour: ck.h?.ch});
+      if (ok && allIn) break;
     }
-    if (!allIn) fomoSt.seen = seen;
+    if (main) fomoSt.seen = seen;
   } catch (e) { if (fomoSt.err !== e.message) say('FOMO stocks: ' + e.message); fomoSt.err = e.message; }
 }
-function fomoView(F = FO()) { let eq = F.cash; const open = Object.values(F.pos).map(p => { const lq = (p.lots || []).reduce((a, l) => a + l.qty, 0), lc = (p.lots || []).reduce((a, l) => a + l.cost, 0), cost = p.cost + lc, v = (p.qty + lq) * (p.lastBid || p.avg); return {base: p.base, usdIn: r2(cost), entry: p.entry || p.avg, now: p.lastBid || p.avg, pnl: r2(v - cost), pct: r2((v / cost - 1) * 100), conf: p.conf, stopPct: p.stopPct, dayGain: p.dayGain, added: !!p.added, adds: p.adds || 0, wait: p.wait || '', at: p.at}; });
+function fomoView(F = FO()) { if (!F) return null; let eq = F.cash; const open = Object.values(F.pos).map(p => { const lq = (p.lots || []).reduce((a, l) => a + l.qty, 0), lc = (p.lots || []).reduce((a, l) => a + l.cost, 0), cost = p.cost + lc, v = (p.qty + lq) * (p.lastBid || p.avg); return {base: p.base, usdIn: r2(cost), entry: p.entry || p.avg, now: p.lastBid || p.avg, pnl: r2(v - cost), pct: r2((v / cost - 1) * 100), conf: p.conf, stopPct: p.stopPct, dayGain: p.dayGain, added: !!p.added, adds: p.adds || 0, wait: p.wait || '', at: p.at}; });
   for (const p of Object.values(F.pos)) eq += (p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0)) * (p.lastBid || p.avg);
-  return {startUsd: F.startUsd, cash: r2(F.cash), equity: r2(eq), realized: r2(F.closed.reduce((a, b) => a + b.pnl, 0)), trades: F.closed.length, wins: F.closed.filter(x => x.pnl > 0).length, open, closed: F.closed.slice(0, 40), watching: fomoSt.seen, market: mkt.score, rules: 'main-bot rules (Dec 8)', error: fomoSt.err};
+  const old = F === S.fomoOld, since = F.v9From ? F.closed.slice(0, Math.max(0, F.closed.length - F.v9From.trades)) : F.closed;
+  return {startUsd: F.startUsd, cash: r2(F.cash), equity: r2(eq), realized: r2(F.closed.reduce((a, b) => a + b.pnl, 0)), trades: F.closed.length, wins: F.closed.filter(x => x.pnl > 0).length, open, closed: F.closed.slice(0, 40), watching: fomoSt.seen, market: mkt.score, rules: old ? 'Dec 8 main-bot rules (comparison copy)' : S.rulesV9 ? 'Dec 9 memecoin rules' : 'main-bot rules (Dec 8)', error: fomoSt.err,
+    plans: Object.entries(F.plan || {}).map(([s, P]) => ({base: s, signal: P.sig, limit: P.L, min: Math.round((now() - P.at) / 60e3)})),
+    sinceSwitch: F.v9From ? {at: F.v9From.at, startEquity: F.v9From.equity, realized: r2(since.reduce((a, b) => a + b.pnl, 0)), trades: since.length, wins: since.filter(x => x.pnl > 0).length} : old ? {at: F.startedAt, startEquity: F.startUsd} : null};
 }
 
 // Owner Dec 8 10:28 AM CT: "mimic our wallet ... trading like it has our money". The 3 stock paper books restart at the
@@ -388,6 +459,7 @@ const stkOn = () => !!(process.env.ALPACA_KEY && process.env.ALPACA_SECRET);
 async function stocksCycle() {
   if (!stkOn()) return;
   await mirrorWallet();
+  if (S.mirrorV === 1) switchToV9();
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
   try {
@@ -422,6 +494,7 @@ async function stocksCycle() {
     updateMarket();
     await fomoCycle(sess);
     await fomoCycle(sess, FA(), true);
+    await fomoCycle(sess, FOLD(), false, false);   // Dec 8 rules, comparison copy
     if (sess === 'overnight') {
       // Overnight: Alpaca's free "overnight" quotes are real time, but its overnight bars/trades are 15 min late.
       // So the bot builds its own 15-min candles from the live quote midpoint (checked every minute).
@@ -489,7 +562,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: fomoView(FA()), mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: fomoView(FA()), fomoOld: fomoView(FOLD()), mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
