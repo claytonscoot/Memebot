@@ -18,8 +18,9 @@
 import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import {makeLive} from './alpaca-live.mjs';
-import {R, R9, sizeUsd, swingStopPct, swingStopPct9, decide, decide9, marketScore} from './mainrules.mjs';
+import {R, R9, R10, sizeUsd, swingStopPct, swingStopPct9, decide, decide9, marketScore} from './mainrules.mjs';
 import {startBase, basePage} from '../base/bot.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -282,13 +283,24 @@ function fomoConf(bars, t) {
   const v5 = bars.slice(-5).reduce((a, b) => a + b.v, 0) / 5, v10 = bars.slice(-15, -5).reduce((a, b) => a + b.v, 0) / 10 || 1, rv = v5 / v10;
   const spr = (t.ask - t.bid) / t.bid;
   const score = 30 * lin(up5, -0.01, 0.005) + 30 * lin(dev, -0.01, 0.01) + 25 * lin(rv, 0.6, 1.2) + 15 * (1 - lin(spr, 0.002, 0.01));
-  return {score: Math.round(score), up5, rv};
+  return {score: Math.round(score), up5, rv, parts: {mom: Math.round(30 * lin(up5, -0.01, 0.005)), trend: Math.round(30 * lin(dev, -0.01, 0.01)), vol: Math.round(25 * lin(rv, 0.6, 1.2)), spread: Math.round(15 * (1 - lin(spr, 0.002, 0.01)))}};
 }
 const fomoCache = {};
 async function fomoBars(sym) { const c = fomoCache[sym]; if (c && now() - c.t < 50e3) return c.b; const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Min&feed=iex&limit=60&sort=desc&start=${new Date(now() - 3 * 3600e3).toISOString()}`); const b = (j.bars || []).reverse(); fomoCache[sym] = {t: now(), b}; return b; }
 // Overnight (owner Dec 9 11 PM CT "I thought we could trade 23/7"): stocks trade 24/5 (Sun 7 PM CT - Fri 7 PM CT). Overnight
 // bars are 15 min late on the free plan, so the FOMO bot builds its own 1-min bars from the live overnight quote midpoints
 // (no volume overnight: the volume part of confidence counts as neutral, and buys need a spread under 1%).
+// Confidence history (owner Dec 10): every minute per checked stock: score, price and the parts behind it; 3 days.
+// Held stocks + up to 10 candidates a minute. Saved gzipped under its own key only while the shared store is under 70% full.
+const CH_KEY = 'kraken:confhist:v1'; let confHist = {}, chSavedAt = 0;
+function confNote(sym, conf, price, c, held) { if (conf == null) return; const min = Math.floor(now() / 60e3); const a = (confHist[sym] ||= []);
+  if (a.length && a[a.length - 1][0] === min) return; if (!held && Object.values(confHist).filter(x => x.length && x[x.length - 1][0] === min).length >= 12) return;
+  const P = c?.parts || {}; a.push([min, conf, +(+price).toPrecision(6), P.mom ?? null, P.trend ?? null, P.vol ?? null, P.spread ?? null, mkt.score, held ? 1 : 0]); }
+async function confHistSave() { const cut = Math.floor(now() / 60e3) - 3 * 1440; for (const k of Object.keys(confHist)) { confHist[k] = confHist[k].filter(r => r[0] >= cut); if (!confHist[k].length) delete confHist[k]; }
+  if (now() - chSavedAt < 15 * 60e3 || !process.env.KV_URL) return; chSavedAt = now();
+  try { const info = await kvCmd(['INFO', 'memory']); const used = Number((/used_memory:(\d+)/.exec(info) || [])[1] || 0), max = Number((/maxmemory:(\d+)/.exec(info) || [])[1] || 0);
+    if (max && used > 0.70 * max) return; const z = zlib.gzipSync(JSON.stringify(confHist)).toString('base64'); if (z.length < 1.5e6) await kvCmd(['SET', CH_KEY, z]); } catch (e) {} }
+async function confHistLoad() { try { const z = await kvCmd(['GET', CH_KEY]); if (z) confHist = JSON.parse(zlib.gunzipSync(Buffer.from(String(z), 'base64'))); } catch (e) {} }
 const qMem = {};
 function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask) / 2, min = Math.floor(now() / 60e3) * 60e3, last = m[m.length - 1];
   if (last && last.m === min) { last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); last.c = mid; } else m.push({m: min, t: new Date(min).toISOString(), o: mid, h: mid, l: mid, c: mid, v: 1});
@@ -353,9 +365,9 @@ function fomoCheck(F, v9, g, t, bars, night = false) {
     return {conf, c, h, why: base || (conf < need ? `confidence ${conf} (needs ${need})` : '')};
   }
   const m = S.stkMem[sym] || {};
-  let need = R.buyConf, why = base;
+  let need = R10.buyConf, why = base;
   if (!why && m.lossConf != null && m.lossConf + 1 > need) need = m.lossConf + 1;
-  if (!why && conf < need) why = `confidence ${conf} (needs ${need}${need > R.buyConf ? ', above the losing buy' : ''})`;
+  if (!why && conf < need) why = `confidence ${conf} (needs ${need}${need > R10.buyConf ? ', above the losing buy' : ''})`;
   for (const l of m.lessons || []) if (!why) {
     if (l.mktLow && !updh && mkt.score < 40) why = 'lesson: lost on it before with the market under 40';
     else if (l.hourNotUp && !(h.ch > 0)) why = 'lesson: lost on it before when it was not up over the hour';
@@ -389,7 +401,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
       const bid = t.bid * (1 - SLIP); p.lastBid = bid; const age = (now() - p.at) / 60e3;
       let c = null; if (open) { try { c = fomoConf(await getBars(sym), t); } catch (e) {} }
-      if (c) { p.conf = Math.round(0.8 * c.score + 0.2 * mkt.score); p.low = p.conf < 40 ? (p.low || 0) + 1 : 0; }
+      if (c) { p.conf = Math.round(0.8 * c.score + 0.2 * mkt.score); p.low = p.conf < ((p.conf0 ?? 0) >= R10.buyConf && v9 ? R10.hiExitConf : 40) ? (p.low || 0) + 1 : 0; confNote(sym, p.conf, bid, c, true); }
       const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
       for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {
@@ -409,8 +421,10 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     let eqF = F.cash; for (const p of Object.values(F.pos)) eqF += (p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0)) * (p.lastBid || p.entry || p.avg);
     const h1Stop = async sym => { let h1 = []; try { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&limit=60&sort=desc&start=${new Date(now() - 10 * 86400e3).toISOString()}`); h1 = (j.bars || []).reverse().map(b => ({h: b.h, l: b.l})); } catch (e) {} return (v9 ? swingStopPct9 : swingStopPct)(h1); };
     const doBuy = async (sym, px, conf, dayGain, how, extra = {}) => {
-      const usd = sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;
-      const stopPct = await h1Stop(sym);
+      const cap = v9 && !allIn && now() < R10.maxOpenUntil, nPos = Object.keys(F.pos).length;
+      if (cap && nPos >= R10.maxOpen) return false;
+      const usd = cap ? F.cash / Math.max(1, R10.maxOpen - nPos) : sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;
+      const stopPct = v9 && conf >= R10.buyConf ? R10.hiStop : await h1Stop(sym);
       F.cash -= usd; F.pos[sym] = {base: sym, qty: usd / px, cost: usd, entry: px, avg: px, high: px, at: now(), stopPct, dayGain, conf, conf0: conf, low: 0, lots: [], adds: 0, bmkt: mkt.score, ...extra};
       say(`${tag} STOCK BUY ${sym} $${r2(usd)} at ${px} (${how}; up ${(+dayGain).toFixed(1)}% today, confidence ${conf}, market ${mkt.score}, stop -${stopPct}%)`);
       return true;
@@ -421,7 +435,10 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const t = qt[sym], waited = (now() - P.at) / 60e3;
       if (F.pos[sym] || waited > R9.planMin + 15) { delete F.plan[sym]; continue; }
       if (!t) continue;
-      if (t.ask <= P.L) { delete F.plan[sym]; await doBuy(sym, Math.min(P.L, t.ask * (1 + SLIP)), P.conf, P.dayGain, `planned entry filled after ${Math.round(waited)} min`, {bhour: P.hourCh, sig: P.sig}); continue; }
+      if (t.ask <= P.L) { delete F.plan[sym];
+        let ck = {conf: null}; try { ck = fomoCheck(F, true, fomoSt.movers.find(x => x.symbol === sym) || {symbol: sym, percent_change: P.dayGain}, t, await getBars(sym), qb); } catch (e) {}
+        if (!(ck.conf >= R10.buyConf)) { say(`${tag} planned entry ${sym} reached but skipped: confidence now ${ck.conf ?? 'unknown'} (needs ${R10.buyConf} at the fill)`); continue; }
+        P.conf = ck.conf; await doBuy(sym, Math.min(P.L, t.ask * (1 + SLIP)), P.conf, P.dayGain, `planned entry filled after ${Math.round(waited)} min`, {bhour: P.hourCh, sig: P.sig}); continue; }
       if (waited >= R9.planMin) {
         delete F.plan[sym];
         const g = fomoSt.movers.find(x => x.symbol === sym) || {symbol: sym, percent_change: P.dayGain};
@@ -435,6 +452,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const sym = g.symbol;
       if (allIn && (Object.keys(F.pos).length || Object.keys(F.plan).length)) break;   // all-in test: one trade at a time
       if (F.pos[sym]) continue;
+      if (v9 && !allIn && now() < R10.maxOpenUntil && Object.keys(F.pos).length + Object.keys(F.plan).length >= R10.maxOpen && !F.plan[sym]) { seen.push({base: sym, ch: g.percent_change, why: `${R10.maxOpen} trades already open or waiting (max ${R10.maxOpen} until midnight CT)`}); continue; }
       if (F.plan[sym]) { seen.push({base: sym, ch: g.percent_change, conf: F.plan[sym].conf, why: `waiting for the planned entry ${F.plan[sym].L} (${Math.round((now() - F.plan[sym].at) / 60e3)} of 60 min)`}); continue; }
       const lossAt = v9 ? S.stkMem[sym]?.lossAt : F.lossAt?.[sym], blockH = v9 ? R9.lossBlockH : R.lossBlockH, agoH = lossAt ? (now() - lossAt) / 3600e3 : 99;
       if (agoH < blockH) { seen.push({base: sym, ch: g.percent_change, why: `lost on it ${agoH.toFixed(1)} h ago (${blockH} h pause)`}); continue; }
@@ -443,7 +461,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (F.cash < 3) { seen.push({base: sym, ch: g.percent_change, why: 'no paper cash'}); continue; }
       let bars = [];
       try { bars = await getBars(sym); } catch (e) { continue; }
-      const ck = fomoCheck(F, v9, g, t, bars, qb);
+      const ck = fomoCheck(F, v9, g, t, bars, qb); if (main) confNote(sym, ck.conf, t.ask, ck.c, false);
       seen.push({base: sym, ch: g.percent_change, conf: ck.conf, why: ck.why || (ck.updh ? 'BUY (up on the hour and the day: market skipped)' : 'BUY')});
       if (ck.why) continue;
       const sig = t.ask * (1 + SLIP);
@@ -488,6 +506,8 @@ async function stocksCycle() {
   if (!stkOn()) return;
   await mirrorWallet();
   if (S.mirrorV === 1) switchToV9();
+  if (!confHist._loaded) { await confHistLoad(); Object.defineProperty(confHist, '_loaded', {value: true}); }
+  await confHistSave();
   offBooks();
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
@@ -601,6 +621,7 @@ http.createServer((req, res) => {
   if (req.url.startsWith('/base/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(baseBot ? baseBot.view() : {on: false})); }
   else if (req.url === '/base' || req.url.startsWith('/base?') || req.url === '/base/') { res.writeHead(200, {...h, 'content-type': 'text/html; charset=utf-8'}); res.end(basePage()); }
   else if (req.url.startsWith('/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(view())); }
+  else if (req.url.startsWith('/confhist')) { const q = new URL(req.url, 'http://x').searchParams.get('sym'); res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify({cols: ['minute (unix/60)', 'confidence', 'price', 'momentum/30', 'trend/30', 'volume/25', 'spread/15', 'market', 'held'], data: q ? {[q]: confHist[q] || []} : confHist})); }
   else if (req.url.startsWith('/health')) { res.writeHead(200, h); res.end('ok'); }
   else { res.writeHead(302, {...h, location: 'https://memebot-practice.onrender.com/dashboard.html#kraken'}); res.end(); }
 }).listen(PORT, () => say(`Kraken paper bot up on ${PORT}. Crypto: PAPER ONLY (no Kraken order code). Real stock orders: ${process.env.STOCK_LIVE === 'on' ? 'ON' : 'off (STOCK_LIVE not on)'}. Key ${process.env.KRAKEN_API_KEY ? 'set (read-only use)' : 'not set'}. Stocks (Alpaca data) ${stkOn() ? 'ON' : 'off until ALPACA_KEY is set'}.`));

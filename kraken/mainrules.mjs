@@ -71,6 +71,10 @@ export function marketScore(rows) {
 //   floor3 + trail4: once up +4%, stop = max(entry +3%, best price - trail), trail = stop % clamped 7-20  (memecoin 08a/09g)
 //   minnet1: a winning sale needs $1+ net (bid already includes slippage; Alpaca has no commission)  (memecoin 09i)
 //   kept: keep-half after +10% (above the +3% floor), step-add $10 per +15%, 15-min hold on loss sales, conf<40 twice.
+// Dec 10 (memecoin rules copied, owner Dec 10 12:07 PM CT): buys need confidence 80+ (checked again when the order fills);
+// at most 2 open trades until midnight CT, each buy = free cash split over the free slots; every profit sale incl. add lots needs
+// $1+ net; trades bought at 80+ sell at -25% or when confidence stays under 70 (2 one-minute checks in a row).
+export const R10 = {buyConf: 80, maxOpen: 2, maxOpenUntil: Date.parse(process.env.STK_MAX2_UNTIL || '2026-12-11T06:00:00Z'), hiStop: 25, hiExitConf: 70};
 export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60)};
 export function swingStopPct9(h1) { return Math.round(Math.min(R.stopCap, Math.max(R9.stopMin, swingStopPct(h1))) * 10) / 10; }
 export function decide9(p, bid, now, cashFree) {
@@ -89,7 +93,7 @@ export function decide9(p, bid, now, cashFree) {
   }
   if (why) p.wait = '';
   const lots = [];
-  (p.lots || []).forEach((l, i) => { l.high = Math.max(l.high, bid); if (bid <= l.high * (1 - R.stepTrail)) lots.push(i); });
+  (p.lots || []).forEach((l, i) => { l.high = Math.max(l.high, bid); const lp = l.qty * bid - l.cost; if (bid <= l.high * (1 - R.stepTrail) && !(lp >= 0 && lp < R9.netUsd)) lots.push(i); });   // Dec 10: profit lot sales need $1+ too
   const nAdds = p.adds || 0;
   const add = !why && cashFree >= R.stepUsd && bid >= p.entry * (1 + R.stepPct * (nAdds + 1));
   return {sell: why || null, lots, add};
