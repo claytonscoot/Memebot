@@ -60,6 +60,8 @@ export function makeLive({getS, say, save, session}) {
 
   // Place a limit order and wait up to `wait` ms for it to fill; cancel what's left. Returns {qty, avg}.
   async function order(sym, side, qty, limit, sess, wait) {
+    // An order left open by an earlier copy of the bot (restart during a sale) holds the shares: cancel it first.
+    if (side === 'sell') { try { const ex = await req('GET', LIVE_URL + '/v2/orders?status=open&symbols=' + sym); for (const o of ex || []) { await req('DELETE', LIVE_URL + '/v2/orders/' + o.id); say(`LIVE canceled an old open ${o.side} order ${sym} (limit $${o.limit_price})`); } if ((ex || []).length) await sleep(1500); } catch (e) {} }
     const body = {symbol: sym, side, type: 'limit', time_in_force: 'day', qty: String(Number((+qty).toFixed(6))), limit_price: String(limit), extended_hours: sess !== 'regular'};
     const o = await req('POST', LIVE_URL + '/v2/orders', body);
     say(`LIVE ${side.toUpperCase()} order ${sym} qty ${body.qty} limit $${limit} (${sess})`);
@@ -127,6 +129,7 @@ export function makeLive({getS, say, save, session}) {
       const feed = sess === 'overnight' ? 'overnight' : 'iex';
       const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
       for (const sym of syms) {
+        if (st.aposAt > now() - 20e3 && !st.apos[sym] && now() - (l.pos[sym].at || 0) > 120e3) { const p = l.pos[sym]; say(`LIVE ${sym}: Alpaca shows no shares any more (an earlier sale order filled); closing the bot's record. Check the Alpaca app for the exact sale price.`); l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: null, usdIn: r2(p.cost), pnl: 0, pct: 0, why: (p.retry?.why || 'sold') + ' (filled by an earlier order; see Alpaca for the price)'}); delete l.pos[sym]; await save(); continue; }
         const x = q.quotes?.[sym]; if (!x || !(+x.bp > 0)) continue;
         const p = l.pos[sym], ap = st.apos[sym]?.price, bid = ap > 0 ? Math.min(+x.bp, ap) : +x.bp; st.quotes[sym] = +x.bp;
         if (bid <= (p.cost / p.qty) * (1 - HARD_STOP)) await onSell({sym, frac: 1, why: 'hard stop -25% (real account)', bid, sess});
