@@ -166,10 +166,11 @@ export function sizePct(sz, buyPct) { return sz >= 75 ? 35 : sz >= 50 ? 20 : (bu
 // counts as one pending buy. The limit itself (maxBuysPerDay, 4 on the main bots) is unchanged.
 export const BUYLIM_VERSION = 'buylim-v1';
 // Rules 2026-12-04e (owner, Dec 4 8:57 AM CT): the $20 per-coin cap also applies to the FIRST buy (adds were already capped).
-// big85-v1 (owner Dec 10 12:55 AM CT: "when confidence is 85 or more you can spend $50 on the first buy"; "if there's not
-// [enough] in the account that's fine"): a size score of 85+ buys at least $50, limited by cash on hand. Env BIG85=off reverts.
-export const BIG85_VERSION = 'big85-v1', BIG85_ON = process.env.BIG85 !== 'off', BIG85_CONF = 85, BIG85_USD = 50;
-export function big85Spend(spend, sz, on = BIG85_ON) { return on && sz >= BIG85_CONF ? Math.max(spend, BIG85_USD) : spend; }
+// big85-v2 (owner Dec 10 5:29 AM CT "Yes" to "at confidence 85+, use up to 75% of the free cash, with no fixed $50";
+// "I don't want that to be a hard rule ... when confidence is high it can buy most of the available balance"): a size
+// score of 85+ buys max(normal size, 75% of free cash). Never blocks a buy. Env BIG85=off reverts. (v1 was a fixed $50.)
+export const BIG85_VERSION = 'big85-v2', BIG85_ON = process.env.BIG85 !== 'off', BIG85_CONF = 85, BIG85_CASH_PCT = 75;
+export function big85Spend(spend, sz, cash, on = BIG85_ON) { return on && sz >= BIG85_CONF && cash > 0 ? Math.max(spend, cash * BIG85_CASH_PCT / 100) : spend; }
 export const COIN_CAP_USD = 20;
 export function capFirstBuy(spend, cap = COIN_CAP_USD) { return Math.min(spend, cap); }
 export function countsAsLosingBuy(wholePnl) { return !(wholePnl > 0); }
