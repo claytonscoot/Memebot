@@ -343,10 +343,10 @@ function hourStats(bars) {
 // Entry checks for one mover. v9 adds: up-hour-and-day market bypass, 6 h no-rebuy, loss bar, per-stock lessons (shared memory).
 function fomoCheck(F, v9, g, t, bars, night = false) {
   const sym = g.symbol, c = fomoConf(bars, t);
-  if (!c) return {why: night ? `building overnight price history (${(qMem[sym] || []).length} of 12 min)` : 'too few trades on IEX'};
+  if (!c) return {why: night ? `building price history from live quotes (${(qMem[sym] || []).length} of 12 min)` : 'too few trades on IEX'};
   const h = hourStats(bars), updh = v9 && h.ch != null && h.ch >= 0.01 && g.percent_change >= 1 && h.usd >= 5000;
   const conf = Math.round(0.8 * c.score + 0.2 * (updh ? 100 : mkt.score));
-  const spr = (t.ask - t.bid) / t.bid, wide = spr > (night ? 0.01 : 0.03) ? `spread ${(spr * 100).toFixed(1)}% too wide${night ? ' (overnight needs under 1%)' : ''}` : '';
+  const spr = (t.ask - t.bid) / t.bid, wide = spr > (night ? 0.01 : 0.03) ? `spread ${(spr * 100).toFixed(1)}% too wide${night ? ' (before/after hours needs under 1%)' : ''}` : '';
   const base = wide ? wide : c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : '';
   if (!v9) {
     const lossAt = F.lossAt?.[sym], need = R.buyConf + (lossAt && new Date(lossAt).toDateString() === new Date().toDateString() ? R.lossConfAdd : 0);
@@ -367,7 +367,8 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
   const day = new Date().toLocaleDateString('en-US', {timeZone: 'America/Chicago'});
   if (F.day !== day) { F.day = day; F.lostToday = {}; }
   const open = sess === 'regular' || sess === 'after' || sess === 'pre' || sess === 'overnight', night = sess === 'overnight', main = F === S.fomo;
-  const getBars = night ? async sym => quoteBars(sym) : fomoBars;
+  // Pre-market too: free IEX bars are too thin before the open, so use the bot's own 1-min bars from live quotes.
+  const qb = night || sess === 'pre', getBars = qb ? async sym => quoteBars(sym) : fomoBars;
   F.plan ||= {};
   if (!open || F.off) for (const sym of Object.keys(F.plan)) { delete F.plan[sym]; say(`FOMO${allIn ? ' ALL-IN' : ''} planned entry ${sym} dropped (session ended)`); }
   const held = Object.keys(F.pos);
@@ -424,7 +425,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (waited >= R9.planMin) {
         delete F.plan[sym];
         const g = fomoSt.movers.find(x => x.symbol === sym) || {symbol: sym, percent_change: P.dayGain};
-        let ck = {why: 'no bars'}; try { ck = fomoCheck(F, true, g, t, await getBars(sym), night); } catch (e) {}
+        let ck = {why: 'no bars'}; try { ck = fomoCheck(F, true, g, t, await getBars(sym), qb); } catch (e) {}
         if (!ck.why && t.ask > P.sig) await doBuy(sym, t.ask * (1 + SLIP), ck.conf, g.percent_change, 'planned entry not reached in 60 min, still above the signal: market buy', {bhour: ck.h?.ch, sig: P.sig});
         else say(`${tag} planned entry ${sym} skipped (not reached in 60 min; ${ck.why || 'price ' + t.ask + ' not above the signal ' + P.sig})`);
       }
@@ -441,7 +442,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (F.cash < 3) { seen.push({base: sym, ch: g.percent_change, why: 'no paper cash'}); continue; }
       let bars = [];
       try { bars = await getBars(sym); } catch (e) { continue; }
-      const ck = fomoCheck(F, v9, g, t, bars, night);
+      const ck = fomoCheck(F, v9, g, t, bars, qb);
       seen.push({base: sym, ch: g.percent_change, conf: ck.conf, why: ck.why || (ck.updh ? 'BUY (up on the hour and the day: market skipped)' : 'BUY')});
       if (ck.why) continue;
       const sig = t.ask * (1 + SLIP);
