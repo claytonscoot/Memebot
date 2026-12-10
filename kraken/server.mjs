@@ -429,7 +429,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
         else say(`${tag} planned entry ${sym} skipped (not reached in 60 min; ${ck.why || 'price ' + t.ask + ' not above the signal ' + P.sig})`);
       }
     }
-    const seen = [];
+    const seen = []; if (main) fomoSt.noQuote = 0;
     for (const g of fomoSt.movers) {
       const sym = g.symbol;
       if (allIn && (Object.keys(F.pos).length || Object.keys(F.plan).length)) break;   // all-in test: one trade at a time
@@ -437,7 +437,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (F.plan[sym]) { seen.push({base: sym, ch: g.percent_change, conf: F.plan[sym].conf, why: `waiting for the planned entry ${F.plan[sym].L} (${Math.round((now() - F.plan[sym].at) / 60e3)} of 60 min)`}); continue; }
       const lossAt = v9 ? S.stkMem[sym]?.lossAt : F.lossAt?.[sym], blockH = v9 ? R9.lossBlockH : R.lossBlockH, agoH = lossAt ? (now() - lossAt) / 3600e3 : 99;
       if (agoH < blockH) { seen.push({base: sym, ch: g.percent_change, why: `lost on it ${agoH.toFixed(1)} h ago (${blockH} h pause)`}); continue; }
-      const t = qt[sym] || qAll[sym]; if (!t) { seen.push({base: sym, ch: g.percent_change, why: night ? 'no overnight quote (not traded overnight)' : 'no quote right now'}); continue; }
+      const t = qt[sym] || qAll[sym]; if (!t) { if (night) fomoSt.noQuote = (fomoSt.noQuote || 0) + 1; else seen.push({base: sym, ch: g.percent_change, why: 'no quote right now'}); continue; }   // owner: at night only show stocks that trade at night
       if (F.cash < 3) { seen.push({base: sym, ch: g.percent_change, why: 'no paper cash'}); continue; }
       let bars = [];
       try { bars = await getBars(sym); } catch (e) { continue; }
@@ -453,7 +453,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? 'already at the planned entry' : 'market buy', {bhour: ck.h?.ch});
       if (ok && allIn) break;
     }
-    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}${night ? ', ' + fomoSt.nightSkipped + ' movers skipped: not tradable overnight' : ''}): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
+    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}${night ? ', hidden: ' + fomoSt.nightSkipped + ' not tradable overnight, ' + (fomoSt.noQuote || 0) + ' with no overnight quote' : ''}): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
   } catch (e) { if (fomoSt.err !== e.message) say('FOMO stocks: ' + e.message); fomoSt.err = e.message; }
 }
 function fomoView(F = FO()) { if (!F) return null; let eq = F.cash; const open = Object.values(F.pos).map(p => { const lq = (p.lots || []).reduce((a, l) => a + l.qty, 0), lc = (p.lots || []).reduce((a, l) => a + l.cost, 0), cost = p.cost + lc, v = (p.qty + lq) * (p.lastBid || p.avg); return {base: p.base, usdIn: r2(cost), entry: p.entry || p.avg, now: p.lastBid || p.avg, pnl: r2(v - cost), pct: r2((v / cost - 1) * 100), conf: p.conf, stopPct: p.stopPct, dayGain: p.dayGain, added: !!p.added, adds: p.adds || 0, wait: p.wait || '', at: p.at}; });
