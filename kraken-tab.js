@@ -55,7 +55,7 @@
       const tIn = RO.reduce((a, p) => a + p.usdIn, 0), tPnl = RO.reduce((a, p) => a + p.pnl, 0);
       const totRow = RO.length ? `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${RO.length > 1 ? 'All ' + RO.length + ' open trades' : '1 open trade'} (total)</b><span class="sub money">${usd(tIn)} in → worth ${usd(tIn + tPnl)} now</span></div><div class="r" style="text-align:right"><b class="${cls(tPnl)}">${sgn(tPnl)}</b>${pct(tIn ? tPnl / tIn * 100 : 0)}</div></div></div>` : '';
       keepOpen('sfPos', RO.length ? totRow + RO.map(p => { const pp = paperOf(p.base); return row('o' + p.base,
-        `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now ${px(p.now)}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
+        `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now <b>${px(p.now)}</b>${p.src === "alpaca" ? " (real price from Alpaca)" : ""}${p.selling ? " · <span class=\"dn\">SELLING</span>" : ""}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
         `<b class="${cls(p.pnl)}">${sgn(p.pnl)}</b>${pct(p.pct)}`,
         `<div class="sub">${p.qty} shares · bought ${ct(p.at)} CT at ${px(p.entry)}${pp ? ' · stock was up ' + (+pp.dayGain).toFixed(1) + '% that day' + (pp.adds ? ' · ' + pp.adds + ' add' + (pp.adds > 1 ? 's' : '') : '') : ''}`
         + `<br><b>Stop:</b> ${pp ? '−' + pp.stopPct + '% (' + px(p.entry * (1 - pp.stopPct / 100)) + ')' : '–'} · hard stop −${LV.hardStopPct ?? 25}% (${px(p.entry * (1 - (LV.hardStopPct ?? 25) / 100))})`
