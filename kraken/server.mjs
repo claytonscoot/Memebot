@@ -297,7 +297,7 @@ function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask)
 // asset attribute overnight_tradable (and overnight_halted when halted). Checked once per stock per 12 h.
 const ontCache = {};
 async function overnightOk(sym) { const c = ontCache[sym]; if (c && now() - c.t < 12 * 3600e3) return c.ok;
-  try { const a = await alpaca((stk.base || 'https://paper-api.alpaca.markets') + '/v2/assets/' + sym); const at = a.attributes || [];
+  try { let a; try { a = await alpaca('https://api.alpaca.markets/v2/assets/' + sym); } catch (e) { a = await alpaca('https://paper-api.alpaca.markets/v2/assets/' + sym); } const at = a.attributes || [];
     const ok = a.tradable !== false && at.includes('overnight_tradable') && !at.includes('overnight_halted'); ontCache[sym] = {t: now(), ok};
     if ((fomoSt.ontLogged = (fomoSt.ontLogged || 0) + 1) <= 3) console.log(`overnight check ${sym}: ${ok ? 'tradable' : 'not tradable'} (attributes: ${at.join(',') || 'none'})`); return ok; }
   catch (e) { if (!fomoSt.ontErr) console.log('overnight check failed: ' + e.message); fomoSt.ontErr = e.message; return null; } }
