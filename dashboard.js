@@ -209,12 +209,12 @@ function renderQuick(live, held, H, wallet, closed) {
   $('qBuyNote').textContent = '(' + pass.length + ' of ' + watching + ' watched coins pass every buy check' + (nLost ? '; ' + nLost + ' lost today, paused and hidden' : '') + ')';
   const cashNote = cashOnly.length ? `<div class="empty" style="padding:10px 14px">Blocked only by cash (not in the top 5): ${cashOnly.map(b => esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, '')) + ' (V1 ' + (b.S.confidence ?? '–') + ')').join(', ')}</div>` : '';
   $('topBuy').innerHTML = pass.map(b => { const S = b.S, ch = S.info?.ch1h;
-    return `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span></div><div class="r">${pctPill(ch)}<span class="sub">1h</span></div></div></div>`; }).join('')
+    return row('pass-' + b.key, `<b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span>`, `${pctPill(ch)}<span class="sub">1h</span>`, buyWhyMore(S)); }).join('')
     || (() => { // owner (Dec 5 12:11 AM CT): never a blank box. Show the 5 closest coins and what each is waiting on.
       const near = live.filter(b => !b.S.pos && fresh(b)).sort(byV1).slice(0, 5);
       if (!near.length) return `<div class="empty" style="padding:14px">No fresh coin readings yet (the bots may be restarting). This fills in within a few minutes.</div>`;
       return `<div class="empty" style="padding:10px 14px">No coin passes every buy check right now. Closest coins and what each is waiting on:</div>` + near.map(b => { const S = b.S;
-        return `<div class="row"><div style="padding:10px 14px"><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · confidence ${S.confidence ?? '–'} · waiting: ${esc(short(S.waiting || 'no reading yet', 80))}</span></div></div></div>`; }).join(''); })();
+        return row('near-' + b.key, `<b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · confidence ${S.confidence ?? '–'} · waiting: ${esc(short(S.waiting || 'no reading yet', 80))} · tap for all reasons</span>`, '', buyWhyMore(S)); }).join(''); })();
   $('topBuy').innerHTML += cashNote;
   // Dec 4 (owner): recent sales, newest first. Whole positions (first buy + adds, every partial sale) when the trade history
   // has them, otherwise the bots' own sale records. Losses in red. Display only.
@@ -282,6 +282,17 @@ const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="
 const pctPill = v => !Number.isFinite(v) ? '<span class="pct flat">–</span>' : `<span class="pct ${v > 0.05 ? 'up' : v < -0.05 ? 'dn' : 'flat'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
 const mcOnly = (S, v) => { const s = supplyOf(S); return v && s ? kmc(v * s) + ' MC' : v ? px(v) : '–'; };
 const short = (t, n = 60) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+// Dec 10 (owner "I can't see the full message ... a drop down box"): tap a coin to see every reason it's waiting.
+function buyWhyMore(S) {
+  const pp = S.planPreview, L = [];
+  L.push(`<div class="now"><b>Waiting on:</b> ${esc(S.waiting || 'no reading yet')}</div>`);
+  if (S.blocked && S.blocked !== S.waiting) L.push(`<div class="now"><b>Also blocked by:</b> ${esc(S.blocked)}</div>`);
+  if ((S.lessons2 || []).length) L.push(`<div class="now review"><b>Lessons from this coin's losses:</b> needs ${S.lessons2.map(l => esc(l.label)).join(' · ')}</div>`);
+  if (S.tune?.minConf) L.push(`<div class="now review"><b>Tuned for this coin:</b> buys only at confidence ${S.tune.minConf}+</div>`);
+  if (pp) L.push(`<div class="now"><b>Plan if it buys:</b> ${pp.entryMc ? kmc(pp.entryMc) + ' MC' : 'now'}${pp.planned ? ' (limit)' : ''} · goal +${pp.targetPct}% · stop −${pp.stopPct}% · ${pp.size ? usd(pp.size) + ' in · expected ' + sgn(pp.expUsd) : 'expected ' + pp.expPct + '%'} <span class="sub">(${esc(pp.expBasis)})</span></div>`);
+  if (S.confWhy) L.push(`<div class="sub" style="padding:4px 0"><b>Confidence ${S.confidence ?? '–'}:</b> ${esc(S.confWhy)}</div>`);
+  return L.join('');
+}
 const row = (k, l, r, more) => `<details class="row" data-k="${esc(k)}"${OPEN.has(k) ? ' open' : ''}><summary><div class="l">${l}</div><div class="r">${r}</div>${CHEV}</summary><div class="more">${more}</div></details>`;
 const C2N = {scalp: 'SCALP', intraday: 'INTRADAY', day: 'DAY HOLD', swing: 'SWING'};
 const c2col = (c2) => !c2 || c2.score == null || c2.status === 'DATA LOADING' ? 'c-n' : !c2.safe ? 'c-r' : c2.score >= 75 ? 'c-g' : c2.score >= 60 ? 'c-y' : c2.score >= 45 ? 'c-o' : 'c-r';
