@@ -423,7 +423,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
       const bid = t.bid * (1 - SLIP); p.lastBid = bid; const age = (now() - p.at) / 60e3;
       let c = null; if (open) { try { c = fomoConf(await getBars(sym), t); } catch (e) {} }
-      if (c) { p.conf = Math.round((1 - MKT_W) * c.score + MKT_W * mkt.score); p.low = p.conf < (v9 && (p.conf0 ?? 0) >= 80 ? R10.hiExitConf : v9 && (p.conf0 ?? 0) >= 70 ? 60 : 40) ? (p.low || 0) + 1 : 0; confNote(sym, p.conf, bid, c, true); }
+      if (c) { p.conf = Math.round((1 - MKT_W) * c.score + MKT_W * mkt.score); p.low = p.conf < (v9 && (p.conf0 ?? 0) >= 80 ? R10.hiExitConf : v9 && (p.conf0 ?? 0) >= 70 ? 60 : 40) ? (p.low || 0) + 1 : 0; p.lowSince = p.low ? (p.lowSince || Date.now()) : null; confNote(sym, p.conf, bid, c, true); }
       const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
       for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; copy('onSell', {sym, frac: l.qty / (p.qty + p.lots.reduce((a, x) => a + x.qty, 0)), why: 'step-add lot 20% trail', bid: t.bid}); sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {

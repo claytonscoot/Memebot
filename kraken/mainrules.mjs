@@ -76,7 +76,7 @@ export function marketScore(rows) {
 // $1+ net; trades bought at 80+ sell at -25% or when confidence stays under 70 (2 one-minute checks in a row).
 export const R10 = {buyConf: Number(process.env.STK_BUY_CONF ?? 70),   // owner Dec 10 1:53 PM CT: stocks back to 70 (memecoin stays 80)
    maxOpen: 2, maxOpenUntil: Date.parse(process.env.STK_MAX2_UNTIL || '2026-12-11T06:00:00Z'), hiStop: 25, hiExitConf: 70};
-export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60)};
+export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60), lowMin: Number(process.env.STK_LOW_MIN ?? 5)};   // owner Dec 10 4:21 PM CT: confidence exit needs a low score for 5 minutes (was 2 checks)
 export function swingStopPct9(h1) { return Math.round(Math.min(R.stopCap, Math.max(R9.stopMin, swingStopPct(h1))) * 10) / 10; }
 export function decide9(p, bid, now, cashFree) {
   p.high = Math.max(p.high, bid);
@@ -87,7 +87,7 @@ export function decide9(p, bid, now, cashFree) {
   if (best >= R9.floorAt) { p.trail ||= Math.max(R9.trailMin, Math.min(R9.trailMax, p.stopPct)); stop = Math.max(stop, p.entry * (1 + R9.floor), p.high * (1 - p.trail / 100)); }
   if (bid <= stop) why = best >= R9.floorAt ? (stop > p.entry * (1 + R9.floor + 0.005) ? `trail after +4% (${p.trail}% under the best)` : 'profit floor +3% (after +4%)') : `stop -${p.stopPct}%`;
   else if (best >= R.keepFrom && gain <= best / 2 && gain > R9.floor) why = `kept half of the best gain (+${(best * 100).toFixed(1)}%)`;
-  else if (p.low >= 2) why = `confidence dropped to ${p.conf}`;
+  else if (p.low >= 2 && p.lowSince && now - p.lowSince >= R9.lowMin * 60e3) why = `confidence dropped to ${p.conf} (low for ${R9.lowMin}+ min)`;
   if (why) {
     if (pnl < 0) { if (age < R.holdMin) { p.wait = `${why}: waiting, trade only ${Math.round(age)} min old (needs 15)`; why = ''; } }
     else if (pnl < R9.netUsd) { p.wait = `${why}: waiting, only +$${pnl.toFixed(2)} net (a gain sale needs $1+)`; why = ''; }
