@@ -13,7 +13,25 @@
   const row = (k, l, r, more) => `<details class="row" data-k="${e(k)}"><summary><div class="l">${l}</div><div class="r">${r}</div>${CHEV}</summary><div class="more" style="padding:4px 14px 12px">${more}</div></details>`;
   const keepOpen = (id, html) => { const box = g(id); if (!box) return; const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.k)); box.innerHTML = html; for (const d of box.querySelectorAll('details')) if (open.has(d.dataset.k)) d.open = true; };
   const RULES = 'The real Alpaca account copies this paper bot trade for trade. Finds stocks up 5%+ today ($0.10 and up, penny stocks OK) that are still rising; buys at confidence 70+ (the stock’s own momentum, trend, volume and spread; the overall market is not counted). Size grows with confidence: 70 = 10% of the account, 80 = 20%, 90 = 60%, 100 = everything (never more than the cash). It buys right at the signal, with a limit just above the ask. Stop −25%; once up +4% it never sells under +3% and trails under the best price; keeps half the best gain after +10%; adds $10 at every +15%; sells when confidence stays under 60 (bought at 70–79) or under 70 (bought at 80+); a winning sale needs $1+; after a loss, 6 h pause on that stock. Real money: no new buys after a $10 loss in a day. Trades 24/5 (Sun 7 PM – Fri 7 PM CT).';
-  let busy = false;
+  let busy = false, lastOk = 0, lastPx = null;
+  const DEPOSIT = 100, DEP_AT = Date.parse('2026-12-10T18:47:00Z');   // owner's $100 ACH deposit; real trading on 12:47 PM CT Dec 10
+  const agoTxt = ms => ms < 90e3 ? Math.round(ms / 1000) + ' sec ago' : Math.round(ms / 60e3) + ' min ago';
+  setInterval(() => { const a = g('sfAgo'); if (a && lastOk) a.innerHTML = `Updated ${agoTxt(Date.now() - lastOk)}${lastPx ? ' · last price ' + agoTxt(Date.now() - lastPx) : ''}${Date.now() - lastOk > 150e3 ? ' <span class="dn">(not refreshing; pull down to reload)</span>' : ''}`; }, 1000);
+  // Account value line: $100 deposit, then each real sale, then now (the real account keeps no minute-by-minute history yet).
+  function drawChart(eqNow, RC) {
+    const box = g('sfChart'); if (!box) return;
+    let v = DEPOSIT; const pts = [[DEP_AT, v]];
+    for (const c of [...RC].sort((a, b) => a.at - b.at)) { v += c.pnl; pts.push([c.at, v]); }
+    pts.push([Date.now(), eqNow]);
+    const vals = pts.map(p => p[1]).concat([DEPOSIT]), lo0 = Math.min(...vals), hi0 = Math.max(...vals), pad = Math.max(1, (hi0 - lo0) * 0.1), lo = lo0 - pad, hi = hi0 + pad;
+    const W = 340, H = 130, L = 34, R = 8, T = 10, B = 18, t0 = DEP_AT, t1 = Date.now();
+    const x = t => L + (t - t0) / Math.max(1, t1 - t0) * (W - L - R), y = q => T + (hi - q) / Math.max(1e-9, hi - lo) * (H - T - B);
+    const line = pts.map((p, i) => (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join(' ');
+    let grid = ''; for (let i = 0; i < 3; i++) { const q = lo + (hi - lo) * (i + 0.5) / 3, yy = y(q).toFixed(1); grid += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--rule)" stroke-width=".6"/><text x="${L - 4}" y="${(+yy + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="currentColor" opacity=".6">$${q.toFixed(0)}</text>`; }
+    const col = eqNow >= DEPOSIT ? 'var(--up)' : 'var(--dn)';
+    box.hidden = false;
+    box.innerHTML = `<div class="sub" style="font-size:13px;margin-bottom:4px">Account value since the deposit (dashed = $${DEPOSIT} put in)</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Account value chart">${grid}<path d="M${x(t0)} ${y(DEPOSIT).toFixed(1)} L${x(t1)} ${y(DEPOSIT).toFixed(1)}" stroke="currentColor" opacity=".5" stroke-dasharray="4 3" fill="none" stroke-width="1"/><path d="${line}" stroke="${col}" fill="none" stroke-width="2"/><circle cx="${x(t1).toFixed(1)}" cy="${y(eqNow).toFixed(1)}" r="3" fill="${col}"/><text x="${L}" y="${H - 4}" font-size="9" fill="currentColor" opacity=".6">${ct(t0)} CT</text><text x="${W - R}" y="${H - 4}" font-size="9" fill="currentColor" opacity=".6" text-anchor="end">now</text></svg>`;
+  }
   async function loadKraken() {
     if (busy || location.hash !== '#kraken') return; busy = true;
     try {
@@ -24,22 +42,32 @@
       const inOpen = RO.reduce((a, p) => a + p.usdIn + p.pnl, 0), todayPnl = (LV.today || 0) + RO.reduce((a, p) => a + p.pnl, 0);
       g('sfEq').textContent = A.equity != null ? usd(A.equity) : '–';
       g('sfAll').innerHTML = `<span class="${cls(todayPnl)}">${sgn(todayPnl)}</span>`;
-      g('sfCash').textContent = A.cash != null ? usd(A.cash) : '–';
+      const dayStart = (() => { const n = new Date(), c = new Date(n.toLocaleString('en-US', {timeZone: 'America/Chicago'})); return n.getTime() - (c.getHours() * 3600e3 + c.getMinutes() * 60e3 + c.getSeconds() * 1e3); })();
+      const nToday = RO.filter(p => p.at >= dayStart).length + RC.filter(c => c.at >= dayStart).length;
+      g('sfBuys').textContent = String(nToday);
+      if (A.equity != null) { const all = A.equity - DEPOSIT; g('sfAllTime').innerHTML = `All time: <b class="${cls(all)}">${all >= 0 ? 'up' : 'down'} ${usd(Math.abs(all))} (${(all / DEPOSIT * 100).toFixed(1)}%)</b> since ${usd(DEPOSIT)} deposited · cash ${usd(A.cash)}`; drawChart(A.equity, RC); }
       g('sfRisk').textContent = usd(inOpen);
       g('sfReal').innerHTML = `Real trading <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.kill ? ' · <span class="dn">KILL SWITCH ON</span>' : ''}${LV.on && LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''} · stops new buys after −$${LV.dailyLossUsd ?? 10} in a day · −${LV.hardStopPct ?? 25}% hard stop`;
       const age = K.lastPrices ? Math.round((Date.now() - K.lastPrices) / 1000) : null;
-      g('sfStatus').innerHTML = `Session now: <b>${e(K.session)}</b> · prices ${age == null ? '–' : age < 180 ? 'live' : '<span class="dn">STALE (' + Math.round(age / 60) + ' min)</span>'}${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`;
+      lastOk = Date.now(); lastPx = K.lastPrices || null;
+      g('sfStatus').innerHTML = `<b>Running.</b> <span id="sfAgo">Updated just now</span> · Session now: <b>${e(K.session)}</b> · prices ${age == null ? '–' : age < 180 ? 'live' : '<span class="dn">STALE (' + Math.round(age / 60) + ' min)</span>'}${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`;
       const paperOf = b => F.open.find(p => p.base === b);
-      keepOpen('sfPos', RO.length ? RO.map(p => { const pp = paperOf(p.base); return row('o' + p.base,
+      const tIn = RO.reduce((a, p) => a + p.usdIn, 0), tPnl = RO.reduce((a, p) => a + p.pnl, 0);
+      const totRow = RO.length ? `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${RO.length > 1 ? 'All ' + RO.length + ' open trades' : '1 open trade'} (total)</b><span class="sub money">${usd(tIn)} in → worth ${usd(tIn + tPnl)} now</span></div><div class="r" style="text-align:right"><b class="${cls(tPnl)}">${sgn(tPnl)}</b>${pct(tIn ? tPnl / tIn * 100 : 0)}</div></div></div>` : '';
+      keepOpen('sfPos', RO.length ? totRow + RO.map(p => { const pp = paperOf(p.base); return row('o' + p.base,
         `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now ${px(p.now)}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
         `<b class="${cls(p.pnl)}">${sgn(p.pnl)}</b>${pct(p.pct)}`,
-        `<div class="sub">${p.qty} shares · bought ${ct(p.at)} CT${pp ? ` · stop −${pp.stopPct}% (${px(p.entry * (1 - pp.stopPct / 100))}) · stock was up ${(+pp.dayGain).toFixed(1)}% that day` : ''}<br>Sells when the paper bot sells: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 60 (bought at 70–79) / 70 (bought at 80+).${pp && pp.wait ? '<br><b>Now:</b> ' + e(pp.wait) : ''}</div>`); }).join('') : '<div class="hrow empty" style="padding:12px 14px">No real trades open. The next paper buy is copied with real money.</div>');
+        `<div class="sub">${p.qty} shares · bought ${ct(p.at)} CT at ${px(p.entry)}${pp ? ' · stock was up ' + (+pp.dayGain).toFixed(1) + '% that day' + (pp.adds ? ' · ' + pp.adds + ' add' + (pp.adds > 1 ? 's' : '') : '') : ''}`
+        + `<br><b>Stop:</b> ${pp ? '−' + pp.stopPct + '% (' + px(p.entry * (1 - pp.stopPct / 100)) + ')' : '–'} · hard stop −${LV.hardStopPct ?? 25}% (${px(p.entry * (1 - (LV.hardStopPct ?? 25) / 100))})`
+        + `<br><b>If sold now:</b> about ${usd((p.usdIn + p.pnl) * 0.995)} back (${sgn((p.usdIn + p.pnl) * 0.995 - p.usdIn)}), using the bot's sell limit 0.5% under the bid`
+        + `<br><b>Costs:</b> Alpaca charges no commission; the only cost is the gap between buy and sell prices (the spread), already in the numbers above.<br>Sells when the paper bot sells: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 60 (bought at 70–79) / 70 (bought at 80+).${pp && pp.wait ? '<br><b>Now:</b> ' + e(pp.wait) : ''}</div>`); }).join('') : '<div class="hrow empty" style="padding:12px 14px">No real trades open. The next paper buy is copied with real money.</div>');
       const plans = (F.plans || []).map(P => row('p' + P.base, `<b>${e(P.base)}</b><span class="sub">limit buy waiting at ${px(P.limit)} (signal ${px(P.signal)})</span>`, `<span class="sub">${P.min} of 60 min</span>`, `<div class="sub">Buys if the price dips to ${px(P.limit)} within 60 min (confidence must still be 70+ then); after that it buys at the market only if the price is above ${px(P.signal)}, otherwise skips. A buy here is copied with real money.</div>`));
       const w = (F.watching || []).filter(x => !(F.plans || []).some(P => P.base === x.base)).sort((a, b) => (b.conf ?? -1) - (a.conf ?? -1)).slice(0, 8);
       keepOpen('sfBuy', plans.join('') + w.map(x => row('w' + x.base, `<b>${e(x.base)}</b><span class="sub">up ${(+x.ch).toFixed(1)}% today</span>`, `<b>${x.conf ?? '–'}</b><span class="sub">confidence</span>`, `<div class="sub">${e(x.why)}</div>`)).join('') || '<div class="hrow empty" style="padding:12px 14px">Nothing close right now.</div>');
       g('sfBuyNote').textContent = '(needs confidence 70+)';
       const rw = RC.filter(c => c.pnl > 0).length, rt = RC.reduce((a, c) => a + c.pnl, 0);
-      g('sfSalesNote').textContent = RC.length ? `${RC.length} sales, ${rw} wins, ${sgn(rt)} total` : 'No real sales yet';
+      const st = RC.filter(c => c.at >= dayStart), sl = st.filter(c => !(c.pnl > 0)).length, sp = st.reduce((a, c) => a + c.pnl, 0);
+      g('sfSalesNote').innerHTML = (RC.length ? `Today: ${st.length} sold, <span class="${sl ? 'dn' : 'up'}">${sl} loss${sl === 1 ? '' : 'es'}</span> · all time ${RC.length} sales, ${rw} wins, ${sgn(rt)}` : 'No real sales yet') + `<br>Today's total ${sgn(todayPnl)} = sales ${sgn(sp)} + open trades ${sgn(tPnl)}`;
       keepOpen('sfSales', RC.slice(0, 30).map((c, i) => row('c' + i + c.at, `<b>${e(c.base)}</b><span class="sub">${ct(c.at)} CT</span>`, `<b class="${cls(c.pnl)}">${sgn(c.pnl)}</b>${pct(c.pct)}`, `<div class="sub">${usd(c.usdIn)} in · bought ${px(c.entry)} → sold ${px(c.exit)}<br>Why: ${e(c.why)}</div>`)).join(''));
       const pa = F.equity - F.startUsd;
       g('sfPaperNote').textContent = `Paper value ${usd(F.equity)} (${sgn(pa)} since ${usd(F.startUsd)}) · ${F.trades} sales, ${F.wins} wins · ${F.open.length} open`;
