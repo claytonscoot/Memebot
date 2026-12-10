@@ -203,16 +203,20 @@ function renderQuick(live, held, H, wallet, closed) {
   const lostRecent = b => { const at = b.S.lossLock?.at || 0; return at >= dayStart || Date.now() - at < 6 * 3.6e6; };
   const nLost = live.filter(b => !b.S.pos && fresh(b) && lostRecent(b)).length;
   live = live.filter(b => b.S.pos || !lostRecent(b));
+  // hunt80 (owner Dec 10 1:38 PM CT "There shouldn't be any token ... on the hunt tab that doesn't have a confidence over 80"):
+  // coins under 80 can't buy (min80-v1), so they are left out of this panel and the hunt board. The bots still watch them.
+  const c80 = b => (b.S.confidence ?? -1) >= 80, n80under = live.filter(b => !b.S.pos && fresh(b) && !c80(b)).length;
+  live = live.filter(b => b.S.pos || c80(b));
   const pass = live.filter(b => !b.S.pos && fresh(b) && PASS_RE.test(b.S.waiting || '')).sort(byV1).slice(0, 5);
   const cashOnly = live.filter(b => !b.S.pos && fresh(b) && CASH_RE.test(b.S.waiting || '')).sort(byV1);
-  const watching = live.filter(b => !b.S.pos && fresh(b)).length;
+  const watching = live.filter(b => !b.S.pos && fresh(b)).length + n80under;
   $('qBuyNote').textContent = '(' + pass.length + ' of ' + watching + ' watched coins pass every buy check' + (nLost ? '; ' + nLost + ' lost today, paused and hidden' : '') + ')';
   const cashNote = cashOnly.length ? `<div class="empty" style="padding:10px 14px">Blocked only by cash (not in the top 5): ${cashOnly.map(b => esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, '')) + ' (V1 ' + (b.S.confidence ?? '–') + ')').join(', ')}</div>` : '';
   $('topBuy').innerHTML = pass.map(b => { const S = b.S, ch = S.info?.ch1h;
     return row('pass-' + b.key, `<b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · V1 ${S.confidence ?? '–'} · V3 ${S.v3?.score ?? '–'} · ${esc(S.waiting === 'Buying' ? 'passes all buy checks' : short(S.waiting, 60))}</span>`, `${pctPill(ch)}<span class="sub">1h</span>`, buyWhyMore(S)); }).join('')
     || (() => { // owner (Dec 5 12:11 AM CT): never a blank box. Show the 5 closest coins and what each is waiting on.
       const near = live.filter(b => !b.S.pos && fresh(b)).sort(byV1).slice(0, 5);
-      if (!near.length) return `<div class="empty" style="padding:14px">No fresh coin readings yet (the bots may be restarting). This fills in within a few minutes.</div>`;
+      if (!near.length) return `<div class="empty" style="padding:14px">${n80under ? 'No coin is at confidence 80+ right now. The bots keep watching ' + n80under + ' coins in the background and list them here once they reach 80.' : 'No fresh coin readings yet (the bots may be restarting). This fills in within a few minutes.'}</div>`;
       return `<div class="empty" style="padding:10px 14px">No coin passes every buy check right now. Closest coins and what each is waiting on:</div>` + near.map(b => { const S = b.S;
         return row('near-' + b.key, `<b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub">${mcOnly(S, S.price)} · confidence ${S.confidence ?? '–'} · waiting: ${esc(short(S.waiting || 'no reading yet', 80))} · tap for all reasons</span>`, '', buyWhyMore(S)); }).join(''); })();
   $('topBuy').innerHTML += cashNote;
@@ -613,10 +617,12 @@ async function loadFunnel() {
   const line = h => { const [bn, cl] = h.holding ? ['HOLDING', h.pnlPct >= 0 ? 'c-g' : 'c-r'] : bandOf(h.conf, h.stale);
     return `<div class="hrow"><span class="dotc ${cl}"></span><b>${esc(h.coin || '?')}</b> <span class="sub">${h.holding ? (h.pnlPct == null ? '' : (h.pnlPct >= 0 ? '+' : '') + h.pnlPct + '%') : (h.conf ?? '–') + ' · ' + bn}${h.setup ? ' · ' + esc(h.setup) : ''}${h.kind === 'rotating' ? ' · rotating' : h.kind === 'screener' ? ' · screener' : ''}</span>${!h.holding && h.plan ? `<div class="sub">Plan: buy ${h.plan.entryMc ? kmc(h.plan.entryMc) + ' MC' : 'now'}${h.plan.planned ? ' (limit)' : ''} · goal +${h.plan.targetPct}%${h.plan.entryMc ? ' (' + kmc(h.plan.entryMc * (1 + h.plan.targetPct / 100)) + ')' : ''} · stop −${h.plan.stopPct}% · ${h.plan.size ? usd(h.plan.size) + ' in · expected ' + sgn(h.plan.expUsd) : 'expected ' + (h.plan.expPct >= 0 ? '+' : '') + h.plan.expPct + '%'} <span class="sub">(${esc(h.plan.expBasis)})</span></div>` : ''}${!h.holding && h.blocked ? `<div class="sub">Holding it back: ${esc(short(h.blocked, 90))}</div>` : ''}</div>`; };
   let html = `<p class="note" style="margin:0 0 6px"><b>Funnel:</b> ${n(L.broad)} found → ${n(L.liquidityOk)} with $40K+ liquidity → ${n(L.screened)} screened → <b>${n(L.qualified)}</b> pass every safety check → <b>${n(L.detailed)}</b> scored → <b>${n(L.hunt)}</b> in the hunt → <b>${n(L.funded)}</b> funded${age > 5 ? ` <b class="dn">(${age} min old)</b>` : ''}</p>`;
-  html += F.noneAttractive ? '<p class="now" style="margin:6px 0"><b>No coin is attractive right now.</b> Nothing is at 70+ buy confidence, so the bots are waiting. That is the honest reading, not a fault.</p>' : `<p class="now" style="margin:6px 0"><b>${F.attractive}</b> coin${F.attractive === 1 ? '' : 's'} at 70+ buy confidence.</p>`;
-  for (const s of sec) { const hs = (F.hunt || []).filter(h => h.section === s); if (!hs.length) continue;
+  html += F.noneAttractive ? '<p class="now" style="margin:6px 0"><b>No coin is attractive right now.</b> Nothing is at 80+ buy confidence, so the bots are waiting. That is the honest reading, not a fault.</p>' : `<p class="now" style="margin:6px 0"><b>${F.attractive}</b> coin${F.attractive === 1 ? '' : 's'} at 70+ confidence (buys need 80+).</p>`;
+  const hid80 = (F.hunt || []).filter(h => !h.holding && !((h.conf ?? -1) >= 80)).length; // hunt80: only open trades and coins at 80+ are shown
+  html += `<p class="note" style="margin:0 0 6px">Showing open trades and coins at confidence 80+ only (buys need 80+). ${hid80} coin${hid80 === 1 ? '' : 's'} under 80 ${hid80 === 1 ? 'is' : 'are'} still watched in the background.</p>`;
+  for (const s of sec) { const hs = (F.hunt || []).filter(h => h.section === s && (h.holding || (h.conf ?? -1) >= 80)); if (!hs.length) continue;
     const body = hs.map(line).join('');
-    html += s === 'BROADER WATCHLIST' ? `<details class="fold2"><summary><b>${s}</b> <span class="sub">(${hs.length} bots under 70)</span></summary>${body}</details>` : `<h3 class="hs">${s} <span class="sub">(${hs.length})</span></h3>${body}`; }
+    html += s === 'BROADER WATCHLIST' ? `<details class="fold2"><summary><b>${s}</b> <span class="sub">(${hs.length})</span></summary>${body}</details>` : `<h3 class="hs">${s} <span class="sub">(${hs.length})</span></h3>${body}`; }
   const W = F.watchlist || [];
   if (W.length) html += `<details class="fold2"><summary><b>Next in line</b> <span class="sub">(${W.length} safe coins without a bot, by discovery score)</span></summary>${W.map(w => `<div class="hrow"><b>${esc(w.coin)}</b> <span class="sub">${w.discovery == null ? 'no data yet' + (w.missing?.length ? ' (' + esc(w.missing.join(', ')) + ')' : '') : 'discovery ' + w.discovery}</span>${w.why?.length ? `<div class="sub">${esc(w.why.join(' · '))}</div>` : ''}</div>`).join('')}<p class="note">Discovery score ranks coins that have no bot yet. It never buys: a promoted coin still needs 70+ buy confidence. A coin gets a bot at ${F.params.promoteMin}+ held for ${F.params.promoteChecks} checks; it swaps in only if ${F.params.swapMargin}+ points better than the weakest idle bot; a bot keeps its slot at least ${F.params.minStayMin} min; bots holding a trade are never stopped.</p></details>`;
   const E = F.events || [];
