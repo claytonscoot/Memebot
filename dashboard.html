@@ -255,26 +255,29 @@ details[open]>summary .chev{transform:rotate(180deg)}
 </div>
 </div>
 <div class="view" id="krakenView" hidden>
-<!-- Owner Dec 9 11:23 PM CT: "I only want to see one thing on the kraken app. Similar to how the main bot looks." Display only. -->
+<!-- Owner Dec 10 12:55 PM CT: "Get rid of that paper view and show me the real deal". Real Alpaca account on top; the paper
+     bot (which the real account copies) is folded at the bottom. Display only. -->
 <section class="hero">
-  <div class="tiny"><span class="tag test-tag">PAPER</span> Stock bot (Alpaca)</div>
+  <div class="tiny"><span class="tag">REAL MONEY</span> Alpaca stock account</div>
   <div class="minis">
-    <div><span>Paper value</span><b id="sfEq">–</b></div>
-    <div><span>Since start</span><b id="sfAll">–</b></div>
+    <div><span>Account value</span><b id="sfEq">–</b></div>
+    <div><span>Today (CT)</span><b id="sfAll">–</b></div>
+    <div><span>Cash</span><b id="sfCash">–</b></div>
     <div><span>In open trades</span><b id="sfRisk">–</b></div>
-    <div><span>Sales (wins)</span><b id="sfTr">–</b></div>
   </div>
   <div class="now sub" id="sfReal" style="margin-top:8px;font-size:13px"></div>
-  <div class="now sub" id="sfStatus" style="margin-top:8px;font-size:13px">Loading… (the stock bot can take up to a minute to wake up)</div>
+  <div class="now sub" id="sfStatus" style="margin-top:4px;font-size:13px">Loading… (the stock bot can take up to a minute to wake up)</div>
 </section>
-<h2 class="sec">Current positions <span class="sub">(tap for details)</span></h2>
+<h2 class="sec">Real positions <span class="sub">(tap for details)</span></h2>
 <div class="list" id="sfPos"></div>
-<h2 class="sec">Most likely to buy <span class="sub" id="sfBuyNote"></span></h2>
+<h2 class="sec">Most likely to buy next <span class="sub" id="sfBuyNote"></span></h2>
 <div class="list" id="sfBuy"></div>
-<details class="row fold" id="sfSalesFold"><summary><div class="l"><b>Recent sales</b><span class="sub" id="sfSalesNote">Sold trades, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<details class="row fold" id="sfSalesFold"><summary><div class="l"><b>Real sales</b><span class="sub" id="sfSalesNote">Sold trades, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more"><div class="list" id="sfSales"></div></div></details>
-<details class="row fold"><summary><div class="l"><b>Rules and details</b><span class="sub">How it trades, real stock account, bot log</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more" style="padding:8px 14px"><p class="note" id="sfRules"></p><p class="note" id="sfLive"></p><pre id="sfLog" style="white-space:pre-wrap;font-size:12px"></pre></div></details>
+<details class="row fold"><summary><div class="l"><b>Paper bot (the real account copies it)</b><span class="sub" id="sfPaperNote">–</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more" style="padding:8px 14px"><div id="sfPaper"></div></div></details>
+<details class="row fold"><summary><div class="l"><b>Rules and details</b><span class="sub">How it trades, bot log</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more" style="padding:8px 14px"><p class="note" id="sfRules"></p><pre id="sfLog" style="white-space:pre-wrap;font-size:12px"></pre></div></details>
 </div>
 <script src="dashboard.js"></script>
 <script src="kraken-tab.js"></script>

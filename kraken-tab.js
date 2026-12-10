@@ -20,28 +20,33 @@
       const r = await fetch(KR + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(70000)});
       const s = await r.json(), K = s.stocks || {}, F = K.fomo;
       if (!K.on || !F) { g('sfStatus').textContent = 'Stock bot is off (Alpaca keys missing in Render).'; busy = false; return; }
-      const all = F.equity - F.startUsd, inOpen = F.open.reduce((a, p) => a + p.usdIn, 0);
-      g('sfEq').textContent = usd(F.equity);
-      g('sfAll').innerHTML = `<span class="${cls(all)}">${sgn(all)}</span>`;
+      const LV = K.live || {}, A = LV.account || {}, RO = LV.open || [], RC = LV.closed || [];
+      const inOpen = RO.reduce((a, p) => a + p.usdIn + p.pnl, 0), todayPnl = (LV.today || 0) + RO.reduce((a, p) => a + p.pnl, 0);
+      g('sfEq').textContent = A.equity != null ? usd(A.equity) : '–';
+      g('sfAll').innerHTML = `<span class="${cls(todayPnl)}">${sgn(todayPnl)}</span>`;
+      g('sfCash').textContent = A.cash != null ? usd(A.cash) : '–';
       g('sfRisk').textContent = usd(inOpen);
-      g('sfTr').textContent = `${F.trades} (${F.wins})`;
+      g('sfReal').innerHTML = `Real trading <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.kill ? ' · <span class="dn">KILL SWITCH ON</span>' : ''}${LV.on && LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''} · stops new buys after −$${LV.dailyLossUsd ?? 10} in a day · −${LV.hardStopPct ?? 25}% hard stop`;
       const age = K.lastPrices ? Math.round((Date.now() - K.lastPrices) / 1000) : null;
-      g('sfStatus').innerHTML = `Session now: <b>${e(K.session)}</b> · market ${F.market}/100 · prices ${age == null ? '–' : age < 180 ? 'live' : '<span class="dn">STALE (' + Math.round(age / 60) + ' min)</span>'} · started with ${usd(F.startUsd)}${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`;
-      keepOpen('sfPos', F.open.length ? F.open.map(p => row('o' + p.base,
-        `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now ${px(p.now)} · confidence ${p.conf ?? '–'}</span>`,
+      g('sfStatus').innerHTML = `Session now: <b>${e(K.session)}</b> · market ${F.market}/100 · prices ${age == null ? '–' : age < 180 ? 'live' : '<span class="dn">STALE (' + Math.round(age / 60) + ' min)</span>'}${F.error ? ' · <span class="dn">' + e(F.error) + '</span>' : ''}`;
+      const paperOf = b => F.open.find(p => p.base === b);
+      keepOpen('sfPos', RO.length ? RO.map(p => { const pp = paperOf(p.base); return row('o' + p.base,
+        `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now ${px(p.now)}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
         `<b class="${cls(p.pnl)}">${sgn(p.pnl)}</b>${pct(p.pct)}`,
-        `<div class="sub">Bought ${ct(p.at)} CT · stock was up ${(+p.dayGain).toFixed(1)}% that day · stop −${p.stopPct}% (${px(p.entry * (1 - p.stopPct / 100))})${p.adds ? ' · ' + p.adds + ' step-add' + (p.adds > 1 ? 's' : '') : ''}<br>Sells when: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 40.${p.wait ? '<br><b>Now:</b> ' + e(p.wait) : ''}</div>`)).join('') : '<div class="hrow empty" style="padding:12px 14px">No open trades.</div>');
-      const plans = (F.plans || []).map(P => row('p' + P.base, `<b>${e(P.base)}</b><span class="sub">limit buy waiting at ${px(P.limit)} (signal ${px(P.signal)})</span>`, `<span class="sub">${P.min} of 60 min</span>`, `<div class="sub">Buys if the price dips to ${px(P.limit)} within 60 min; after that it buys at the market only if the price is above ${px(P.signal)}, otherwise skips.</div>`));
+        `<div class="sub">${p.qty} shares · bought ${ct(p.at)} CT${pp ? ` · stop −${pp.stopPct}% (${px(p.entry * (1 - pp.stopPct / 100))}) · stock was up ${(+pp.dayGain).toFixed(1)}% that day` : ''}<br>Sells when the paper bot sells: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 70.${pp && pp.wait ? '<br><b>Now:</b> ' + e(pp.wait) : ''}</div>`); }).join('') : '<div class="hrow empty" style="padding:12px 14px">No real trades open. The next paper buy is copied with real money.</div>');
+      const plans = (F.plans || []).map(P => row('p' + P.base, `<b>${e(P.base)}</b><span class="sub">limit buy waiting at ${px(P.limit)} (signal ${px(P.signal)})</span>`, `<span class="sub">${P.min} of 60 min</span>`, `<div class="sub">Buys if the price dips to ${px(P.limit)} within 60 min (confidence must still be 80+ then); after that it buys at the market only if the price is above ${px(P.signal)}, otherwise skips. A buy here is copied with real money.</div>`));
       const w = (F.watching || []).filter(x => !(F.plans || []).some(P => P.base === x.base)).sort((a, b) => (b.conf ?? -1) - (a.conf ?? -1)).slice(0, 8);
       keepOpen('sfBuy', plans.join('') + w.map(x => row('w' + x.base, `<b>${e(x.base)}</b><span class="sub">up ${(+x.ch).toFixed(1)}% today</span>`, `<b>${x.conf ?? '–'}</b><span class="sub">confidence</span>`, `<div class="sub">${e(x.why)}</div>`)).join('') || '<div class="hrow empty" style="padding:12px 14px">Nothing close right now.</div>');
-      g('sfBuyNote').textContent = '(needs confidence 70+)';
-      g('sfSalesNote').textContent = F.closed.length ? `${F.trades} sales, ${F.wins} wins, ${sgn(F.realized)} total` : 'No sales yet';
-      keepOpen('sfSales', F.closed.slice(0, 30).map((c, i) => row('c' + i + c.at, `<b>${e(c.base)}</b><span class="sub">${ct(c.at)} CT · held ${c.heldMin} min</span>`, `<b class="${cls(c.pnl)}">${sgn(c.pnl)}</b>${pct(c.pct)}`, `<div class="sub">${usd(c.usdIn)} in · bought ${px(c.entry)} → sold ${px(c.exit)}<br>Why: ${e(c.why)}</div>`)).join(''));
+      g('sfBuyNote').textContent = '(needs confidence 80+)';
+      const rw = RC.filter(c => c.pnl > 0).length, rt = RC.reduce((a, c) => a + c.pnl, 0);
+      g('sfSalesNote').textContent = RC.length ? `${RC.length} sales, ${rw} wins, ${sgn(rt)} total` : 'No real sales yet';
+      keepOpen('sfSales', RC.slice(0, 30).map((c, i) => row('c' + i + c.at, `<b>${e(c.base)}</b><span class="sub">${ct(c.at)} CT</span>`, `<b class="${cls(c.pnl)}">${sgn(c.pnl)}</b>${pct(c.pct)}`, `<div class="sub">${usd(c.usdIn)} in · bought ${px(c.entry)} → sold ${px(c.exit)}<br>Why: ${e(c.why)}</div>`)).join(''));
+      const pa = F.equity - F.startUsd;
+      g('sfPaperNote').textContent = `Paper value ${usd(F.equity)} (${sgn(pa)} since ${usd(F.startUsd)}) · ${F.trades} sales, ${F.wins} wins · ${F.open.length} open`;
+      g('sfPaper').innerHTML = (F.open.length ? F.open.map(p => `<div class="hrow"><b>${e(p.base)}</b> in ${usd(p.usdIn)} · <b class="${cls(p.pnl)}">${sgn(p.pnl)} (${p.pct.toFixed(1)}%)</b> <span class="sub">· confidence ${p.conf ?? '–'} · stop −${p.stopPct}% · bought ${ct(p.at)} CT${p.wait ? ' · ' + e(p.wait) : ''}</span></div>`).join('') : '<div class="empty">No paper trades open.</div>')
+        + (F.closed.length ? '<div class="sub" style="margin-top:6px">Paper sales: ' + F.closed.slice(0, 10).map(c => `${e(c.base)} <span class="${cls(c.pnl)}">${sgn(c.pnl)}</span> (${e(c.why)}, ${ct(c.at)})`).join(' · ') + '</div>' : '');
       g('sfRules').textContent = RULES;
-      const LV = K.live;
-      g('sfReal').innerHTML = !LV ? '' : `Real money: <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.account ? ' · Alpaca cash ' + usd(LV.account.cash) : ''}${LV.on && LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''}${LV.copiesPaper ? ' · copies this paper bot' : ''}${(LV.open || []).length ? ' · ' + LV.open.map(p => `${e(p.base)} <span class="${cls(p.pnl)}">${sgn(p.pnl)}</span>`).join(', ') : ''}`;
-      g('sfLive').innerHTML = '<b>Real stock account (Alpaca):</b> ' + (!LV ? 'not checked yet.' : `${LV.keyLive ? 'key works' : 'key not working'}${LV.account ? ` · account ${e(LV.account.status)} · cash ${usd(LV.account.cash)}` : ''} · real trading <b>${LV.on ? 'ON' : 'OFF'}</b>`);
-      g('sfLog').textContent = (s.log || []).filter(l => /STOCK|FOMO|Alpaca|stocks/i.test(l)).slice(0, 60).join('\n');
+      g('sfLog').textContent = (s.log || []).filter(l => /STOCK|FOMO|Alpaca|stocks|LIVE/i.test(l)).slice(0, 60).join('\n');
     } catch (err) { g('sfStatus').textContent = 'Could not reach the stock bot yet (it may be waking up). Retrying…'; }
     busy = false;
   }
