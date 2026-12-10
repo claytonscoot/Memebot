@@ -425,7 +425,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     const doBuy = async (sym, px, conf, dayGain, how, extra = {}) => {
       const cap = v9 && !allIn && now() < R10.maxOpenUntil, nPos = Object.keys(F.pos).length;
       if (cap && nPos >= R10.maxOpen) return false;
-      const usd = cap ? F.cash / Math.max(1, R10.maxOpen - nPos) : sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;
+      const usd = cap ? F.cash / Math.max(1, R10.maxOpen - nPos) : v9 && !allIn ? Math.min(F.cash, eqF * Math.min(1, Math.max(0.2, 0.2 + (conf - 80) / 20 * 0.8))) : sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;   // owner Dec 10 1:20 PM CT: 80 = 20% of the account, 100 = everything, straight line between, capped by cash
       const stopPct = v9 && conf >= R10.buyConf ? R10.hiStop : await h1Stop(sym);
       copy('onBuy', {sym, share: usd / eqF, ask: px / (1 + SLIP), why: how});
       F.cash -= usd; F.pos[sym] = {base: sym, qty: usd / px, cost: usd, entry: px, avg: px, high: px, at: now(), stopPct, dayGain, conf, conf0: conf, low: 0, lots: [], adds: 0, bmkt: mkt.score, ...extra};
