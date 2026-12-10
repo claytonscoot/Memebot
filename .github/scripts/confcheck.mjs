@@ -1,0 +1,2 @@
+const B='https://memebot-live-bots.onrender.com/state/';
+for (const f of ['bounce-data_Hg5Ja55T.json','job-data_job.json','stank-data_stank.json']) { try { const r = await fetch(B+'conf-data/'+f); const t = await r.text(); let j=null; try{j=JSON.parse(t)}catch(e){} console.log('CONF', f, r.status, j?.rows?.length, JSON.stringify(j?.rows?.slice(-3)), (j?.why||[]).slice(-1)[0]?.slice(0,300)); } catch (e) { console.log('ERR', f, e.message); } }
