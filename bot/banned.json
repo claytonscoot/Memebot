@@ -8,11 +8,5 @@
   "mint": "3L2oWkSGAiA7pG52cHw1aFfuGSxoiHRRfuSsEr1Vpump",
   "symbol": "(owner rule)",
   "why": "owner standing rule: never trade this contract"
- },
- {
-  "mint": "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump",
-  "symbol": "NIO",
-  "until": "2026-12-11T06:00:00Z",
-  "why": "owner Dec 10 2:04 PM CT 'Swap the coins out': NIO off the hunt until midnight CT"
  }
 ]
