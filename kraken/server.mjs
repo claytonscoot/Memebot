@@ -293,6 +293,13 @@ const qMem = {};
 function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask) / 2, min = Math.floor(now() / 60e3) * 60e3, last = m[m.length - 1];
   if (last && last.m === min) { last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); last.c = mid; } else m.push({m: min, t: new Date(min).toISOString(), o: mid, h: mid, l: mid, c: mid, v: 1});
   while (m.length && now() - m[0].m > 3 * 3600e3) m.shift(); }
+// Owner Dec 9 11:43 PM CT: "At night we should only be searching for stocks we can trade at night". Alpaca marks those with the
+// asset attribute overnight_tradable (and overnight_halted when halted). Checked once per stock per 12 h.
+const ontCache = {};
+async function overnightOk(sym) { const c = ontCache[sym]; if (c && now() - c.t < 12 * 3600e3) return c.ok;
+  try { const a = await alpaca((stk.base || 'https://paper-api.alpaca.markets') + '/v2/assets/' + sym); const at = a.attributes || [];
+    const ok = a.tradable !== false && at.includes('overnight_tradable') && !at.includes('overnight_halted'); ontCache[sym] = {t: now(), ok}; return ok; }
+  catch (e) { return null; } }
 const quoteBars = sym => (qMem[sym] || []).slice(-60);
 const FO = () => (S.fomo ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
 // All-in test (owner Dec 7): one trade at a time with the WHOLE paper balance, winnings reinvested, same buy/sell rules,
@@ -366,7 +373,9 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
   if ((!open || F.off) && !held.length) return;
   const tag = `FOMO${allIn ? ' ALL-IN' : ''}${v9 ? '' : ' OLD-RULES'}`;
   try {
-    if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca('https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=20'); fomoSt.movers = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= 2 && /^[A-Z]{1,5}$/.test(g.symbol)); fomoSt.lastScan = now(); fomoSt.err = ''; }
+    if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca(`https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=${night ? 50 : 20}`); let mv = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= 2 && /^[A-Z]{1,5}$/.test(g.symbol));
+      if (night) { const ok = []; for (const g of mv) if (await overnightOk(g.symbol)) ok.push(g); fomoSt.nightSkipped = mv.length - ok.length; mv = ok; } else fomoSt.nightSkipped = 0;
+      fomoSt.movers = mv; fomoSt.lastScan = now(); fomoSt.err = ''; }
     const syms = [...new Set([...held, ...Object.keys(F.plan), ...(open ? fomoSt.movers.map(g => g.symbol) : [])])]; if (!syms.length) return;
     const feed = sess === 'overnight' ? 'overnight' : 'iex';
     const q = await alpaca(`https://data.alpaca.markets/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
@@ -443,7 +452,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? 'already at the planned entry' : 'market buy', {bhour: ck.h?.ch});
       if (ok && allIn) break;
     }
-    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
+    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}${night ? ', ' + fomoSt.nightSkipped + ' movers skipped: not tradable overnight' : ''}): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
   } catch (e) { if (fomoSt.err !== e.message) say('FOMO stocks: ' + e.message); fomoSt.err = e.message; }
 }
 function fomoView(F = FO()) { if (!F) return null; let eq = F.cash; const open = Object.values(F.pos).map(p => { const lq = (p.lots || []).reduce((a, l) => a + l.qty, 0), lc = (p.lots || []).reduce((a, l) => a + l.cost, 0), cost = p.cost + lc, v = (p.qty + lq) * (p.lastBid || p.avg); return {base: p.base, usdIn: r2(cost), entry: p.entry || p.avg, now: p.lastBid || p.avg, pnl: r2(v - cost), pct: r2((v / cost - 1) * 100), conf: p.conf, stopPct: p.stopPct, dayGain: p.dayGain, added: !!p.added, adds: p.adds || 0, wait: p.wait || '', at: p.at}; });
