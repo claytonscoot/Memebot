@@ -1,24 +1,29 @@
-// REAL-MONEY stock trading on Alpaca (built Dec 7 2026 at the owner's request). OFF unless ALL of these are true:
+// REAL-MONEY stock trading on Alpaca. OFF unless ALL of these are true:
 //   STOCK_LIVE=on in Render, the key works on the LIVE address (api.alpaca.markets), the account is ACTIVE and not blocked.
-// Safety rails:
-//   STOCK_KILL=on        -> no new buys (open trades keep their stops and targets).
-//   STOCK_TRADE_PCT      -> each buy = this % of account equity (default 10), never more than the account's CASH (no margin).
+// Owner Dec 10 12:34 PM CT: the real account must use EXACTLY the rules of the paper stock bot he watches (Stock FOMO,
+// Dec 9 + Dec 10 memecoin rules). So this module makes NO decisions of its own: it copies the paper bot's buys, adds and
+// sales one for one, scaled to the real account:
+//   real buy $ = real equity x (paper buy $ / paper equity), never more than the real CASH (no margin).
+//   (While the "max 2 open trades until midnight CT" rule is on, that is half of the free cash per buy, same as paper.)
+//   real sale = same share of the real position the paper bot sold (whole position, or the add-on lot's share).
+// Safety rails (extra, real money only):
+//   STOCK_KILL=on        -> no new buys or adds (sales still copy).
 //   STOCK_DAILY_LOSS_USD -> once today's (CT) realized + open loss reaches this, no new buys until tomorrow (default 10).
-//   Same rules as the paper side: stop under the 2h low capped at -10%, a third at +2R, rest trails 2.5 x ATR(1h),
-//   floor entry +1.5% after the first sale, stops never widened, no averaging down, no time exits.
+//   Hard stop: if a real position is ever 25%+ under its real fill (the paper rule's stop), it sells even if the paper
+//   bot missed it (checked every 15 s).
 //   Every order is a LIMIT order (Alpaca allows only limits outside regular hours): buys at ask +0.2%, sells at bid -0.5%.
-//   Stops are watched by the bot every 15 s (Alpaca's own stop orders don't work outside regular hours).
 const LIVE_URL = 'https://api.alpaca.markets';
 const DATA = 'https://data.alpaca.markets';
 const now = () => Date.now();
 const r2 = x => Math.round(x * 100) / 100;
+const px = x => x >= 1 ? Math.round(x * 100) / 100 : Math.round(x * 10000) / 10000;     // Alpaca price ticks: 1c over $1, 0.01c under
 const ctDay = (t = now()) => new Date(t).toLocaleDateString('en-US', {timeZone: 'America/Chicago'});
 
 export function makeLive({getS, say, save, session}) {
   const on = () => process.env.STOCK_LIVE === 'on';
   const kill = () => process.env.STOCK_KILL === 'on';
-  const pct = () => Math.min(50, Math.max(1, Number(process.env.STOCK_TRADE_PCT || 10)));
   const maxLoss = () => Math.max(1, Number(process.env.STOCK_DAILY_LOSS_USD || 10));
+  const HARD_STOP = 0.25;
   const st = {acct: null, acctAt: 0, keyLive: null, note: '', quotes: {}, assets: {}, busy: new Set()};
   const L = () => (getS().live ||= {pos: {}, closed: [], day: {date: ctDay(), realized: 0}});
   const hdr = () => ({'APCA-API-KEY-ID': (process.env.ALPACA_KEY || '').trim(), 'APCA-API-SECRET-KEY': (process.env.ALPACA_SECRET || '').trim(), 'content-type': 'application/json'});
@@ -31,114 +36,117 @@ export function makeLive({getS, say, save, session}) {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // Account check on the LIVE address (read only). Runs even when STOCK_LIVE is off, so we can report funding.
-  async function account() {
-    if (now() - st.acctAt < 60e3 && st.acct) return st.acct;
+  async function account(force) {
+    if (!force && now() - st.acctAt < 60e3 && st.acct) return st.acct;
     try { st.acct = await req('GET', LIVE_URL + '/v2/account'); st.acctAt = now(); if (st.keyLive !== true) say(`Alpaca LIVE account: ${st.acct.status}, cash $${r2(+st.acct.cash)}, equity $${r2(+st.acct.equity)}${st.acct.trading_blocked ? ', TRADING BLOCKED' : ''}`); st.keyLive = true; }
     catch (e) { if (st.keyLive !== false) say('Alpaca LIVE address refused this key (' + e.message + '). Live stock trading cannot run with it.'); st.keyLive = false; st.acct = null; }
     return st.acct;
   }
   function today() { const l = L(); if (l.day.date !== ctDay()) l.day = {date: ctDay(), realized: 0}; return l.day; }
-  function openPnl(ticks) { let u = 0; for (const [k, p] of Object.entries(L().pos)) { const b = ticks[k]?.bid; if (b) u += p.qty * b - p.cost; } return u; }
-  function whyNoBuy(ticks) {
+  function openPnl() { let u = 0; for (const p of Object.values(L().pos)) { const b = st.quotes[p.base]; if (b) u += p.qty * b - p.cost; } return u; }
+  function whyNoBuy() {
     if (!on()) return 'STOCK_LIVE is off';
     if (kill()) return 'kill switch on';
     if (!st.acct) return 'live account not readable';
     if (st.acct.status !== 'ACTIVE' || st.acct.trading_blocked || st.acct.account_blocked) return 'account not active';
-    const d = today(); if (d.realized + Math.min(0, openPnl(ticks)) <= -maxLoss()) return `daily loss limit $${maxLoss()} reached`;
+    if (!(+st.acct.cash > 1)) return 'no cash in the real account';
+    const d = today(); if (d.realized + Math.min(0, openPnl()) <= -maxLoss()) return `daily loss limit $${maxLoss()} reached`;
     return '';
   }
-  async function asset(sym) { if (!st.assets[sym]) st.assets[sym] = await req('GET', LIVE_URL + '/v2/assets/' + sym); return st.assets[sym]; }
+  async function asset(sym) { if (!st.assets[sym] || now() - st.assets[sym].t > 6 * 3600e3) st.assets[sym] = {t: now(), a: await req('GET', LIVE_URL + '/v2/assets/' + sym)}; return st.assets[sym].a; }
+  const fracOk = (as, sess) => as.fractionable && (sess === 'regular' || (as.attributes || []).includes('fractional_eh_enabled'));
+  const roundQty = (q, frac) => frac ? Math.floor(q * 1e6) / 1e6 : Math.floor(q);
 
   // Place a limit order and wait up to `wait` ms for it to fill; cancel what's left. Returns {qty, avg}.
   async function order(sym, side, qty, limit, sess, wait) {
-    const body = {symbol: sym, side, type: 'limit', time_in_force: 'day', qty: String(Number((+qty).toFixed(9))), limit_price: String(limit), extended_hours: sess !== 'regular'};
+    const body = {symbol: sym, side, type: 'limit', time_in_force: 'day', qty: String(Number((+qty).toFixed(6))), limit_price: String(limit), extended_hours: sess !== 'regular'};
     const o = await req('POST', LIVE_URL + '/v2/orders', body);
-    say(`LIVE ${side.toUpperCase()} order ${sym} qty ${qty} limit $${limit} (${sess})`);
+    say(`LIVE ${side.toUpperCase()} order ${sym} qty ${body.qty} limit $${limit} (${sess})`);
     let x = o; const end = now() + wait;
     while (now() < end && !['filled', 'canceled', 'expired', 'rejected'].includes(x.status)) { await sleep(3000); x = await req('GET', LIVE_URL + '/v2/orders/' + o.id); }
     if (x.status !== 'filled' && !['canceled', 'expired', 'rejected'].includes(x.status)) { try { await req('DELETE', LIVE_URL + '/v2/orders/' + o.id); await sleep(1500); x = await req('GET', LIVE_URL + '/v2/orders/' + o.id); } catch (e) {} }
     return {qty: +x.filled_qty || 0, avg: +x.filled_avg_price || 0, status: x.status};
   }
 
-  async function onSignal({sym, key, sg, sess, tick, ticks}) {
+  // Paper bot bought (first buy or a step-add). share = paper $ / paper equity at that moment.
+  async function onBuy({sym, share, ask, sess, why, add}) {
     if (!on()) return;
-    const l = L(); if (l.pos[key] || st.busy.has(key)) return;
-    if (l.pos[key + ':last'] === sg.candleT) return;
-    const a = await account(); const why = whyNoBuy(ticks);
-    if (why) { st.note = `skipped ${sym} buy: ${why}`; return; }
-    st.busy.add(key);
+    const l = L(); if (st.busy.has(sym)) return;
+    if (add && !l.pos[sym]) return;                                      // no real position to add to
+    const a = await account(true); const no = whyNoBuy();
+    if (no) { st.note = `skipped ${sym} ${add ? 'add' : 'buy'}: ${no}`; return; }
+    st.busy.add(sym);
     try {
-      const as = await asset(sym); if (!as.tradable) { st.note = `${sym} not tradable`; return; }
-      const usd = Math.min(+a.cash * 0.98, +a.equity * pct() / 100);
-      const limit = r2(tick.ask * 1.002);
-      let qty = as.fractionable ? Math.floor(usd / limit * 1e6) / 1e6 : Math.floor(usd / limit);
-      if (qty * limit < 1) { st.note = `skipped ${sym}: $${r2(usd)} is too small`; return; }
+      const as = await asset(sym); if (!as.tradable) { st.note = `${sym} not tradable on Alpaca`; return; }
+      const usd = Math.min(+a.cash * 0.98, +a.equity * share), limit = px(ask * 1.002), frac = fracOk(as, sess);
+      const qty = roundQty(usd / limit, frac);
+      if (!(qty > 0) || qty * limit < 1) { st.note = `skipped ${sym}: $${r2(usd)} buys no ${frac ? '' : 'whole '}share`; say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} skipped: $${r2(usd)} is too small${frac ? '' : ' for a whole share (no fractions in this session)'}`); return; }
       const f = await order(sym, 'buy', qty, limit, sess, 60e3);
-      if (!f.qty) { say(`LIVE BUY ${sym} not filled (${f.status})`); return; }
-      let stop = sg.lo * 0.997; stop = Math.max(stop, f.avg * 0.90); stop = Math.min(stop, f.avg * 0.99);
-      const R = f.avg - stop;
-      l.pos[key] = {base: sym, entry: f.avg, qty: f.qty, cost: f.qty * f.avg, stop, tp1: f.avg + 2 * R, tp1Done: false, high: f.avg, a1: sg.a1, at: now(), candleT: sg.candleT};
-      say(`LIVE BUY ${sym} filled ${f.qty} @ $${f.avg} = $${r2(f.qty * f.avg)} (stop ${(stop / f.avg * 100 - 100).toFixed(1)}%)`);
+      if (!f.qty) { say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} not filled (${f.status})`); return; }
+      const p = l.pos[sym];
+      if (p) { p.qty = Math.round((p.qty + f.qty) * 1e6) / 1e6; p.cost += f.qty * f.avg; }
+      else l.pos[sym] = {base: sym, entry: f.avg, qty: f.qty, cost: f.qty * f.avg, at: now()};
+      say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} filled ${f.qty} @ $${f.avg} = $${r2(f.qty * f.avg)} (${why})`);
       await save();
-    } catch (e) { say('LIVE buy error ' + sym + ': ' + e.message); }
-    finally { st.busy.delete(key); }
+    } catch (e) { say(`LIVE ${add ? 'add' : 'buy'} error ${sym}: ${e.message}`); }
+    finally { st.busy.delete(sym); }
   }
 
-  async function sell(key, frac, why, sess, bid) {
-    const l = L(), p = l.pos[key]; if (!p || st.busy.has(key)) return;
-    st.busy.add(key);
+  // Paper bot sold. frac = share of the paper position sold (1 = everything).
+  async function onSell({sym, frac, why, bid, sess}) {
+    const l = L(), p = l.pos[sym]; if (!p || st.busy.has(sym)) return;
+    st.busy.add(sym);
     try {
-      const as = await asset(p.base);
-      let qty = frac >= 1 ? p.qty : (as.fractionable ? Math.floor(p.qty * frac * 1e6) / 1e6 : Math.floor(p.qty * frac));
-      if (qty <= 0) { if (frac < 1) p.tp1Done = true; return; }
-      const f = await order(p.base, 'sell', qty, r2(bid * 0.995), sess, 30e3);
-      if (!f.qty) { say(`LIVE SELL ${p.base} not filled (${f.status}), will retry`); return; }
+      const as = await asset(sym);
+      const qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess));
+      if (!(qty > 0)) return;
+      const f = await order(sym, 'sell', qty, px(bid * 0.995), sess, 30e3);
+      if (!f.qty) { say(`LIVE SELL ${sym} not filled (${f.status}): the 15-second check will retry if it is a stop`); p.retry = {why, at: now()}; return; }
       const costPart = p.cost * (f.qty / p.qty), got = f.qty * f.avg, pnl = got - costPart;
-      p.qty = Math.round((p.qty - f.qty) * 1e9) / 1e9; p.cost -= costPart; today().realized += pnl;
-      l.closed.unshift({base: p.base, at: now(), entry: p.entry, exit: f.avg, usdIn: r2(costPart), pnl: r2(pnl), pct: r2(pnl / costPart * 100), why});
+      p.qty = Math.round((p.qty - f.qty) * 1e6) / 1e6; p.cost -= costPart; today().realized += pnl; delete p.retry;
+      l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: f.avg, usdIn: r2(costPart), pnl: r2(pnl), pct: r2(pnl / costPart * 100), why});
       l.closed.length = Math.min(l.closed.length, 200);
-      say(`LIVE SELL ${p.base} ${f.qty} @ $${f.avg}: ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`);
-      if (p.qty * f.avg < 0.5) { l.pos[key + ':last'] = p.candleT; delete l.pos[key]; }
+      say(`LIVE SELL ${sym} ${f.qty} @ $${f.avg}: ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`);
+      if (p.qty * f.avg < 0.5) delete l.pos[sym];
       await save();
-    } catch (e) { say('LIVE sell error ' + p.base + ': ' + e.message); }
-    finally { st.busy.delete(key); }
+    } catch (e) { say('LIVE sell error ' + sym + ': ' + e.message); }
+    finally { st.busy.delete(sym); }
   }
 
-  // Stops and targets for real positions: every 15 s, fresh quotes for held stocks only.
+  // Every 15 s: fresh quotes for real positions; hard stop at -25% under the real fill; retry an unfilled stop sale.
   async function watch() {
-    const l = L(); const keys = Object.keys(l.pos).filter(k => !k.endsWith(':last'));
-    const sess = session(); if (!keys.length || sess === 'closed') return;
+    const l = L(); const syms = Object.keys(l.pos);
+    const sess = session(); if (!syms.length || sess === 'closed') return;
     try {
       const feed = sess === 'overnight' ? 'overnight' : 'iex';
-      const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + keys.map(k => k.slice(4)).join(','));
-      for (const k of keys) {
-        const x = q.quotes?.[k.slice(4)]; if (!x || !(+x.bp > 0)) continue;
-        const p = l.pos[k], bid = +x.bp; st.quotes[k] = bid; p.high = Math.max(p.high, bid);
-        if (!p.tp1Done && bid >= p.tp1) { await sell(k, 1 / 3, 'first target +2R', sess, bid); if (l.pos[k]) { p.tp1Done = true; p.stop = Math.max(p.stop, p.entry * 1.015); } }
-        if (l.pos[k] && p.tp1Done) p.stop = Math.max(p.stop, p.high - 2.5 * p.a1, p.entry * 1.015);
-        if (l.pos[k] && bid <= p.stop) await sell(k, 1, p.tp1Done ? 'trailing stop' : 'stop', sess, bid);
+      const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
+      for (const sym of syms) {
+        const x = q.quotes?.[sym]; if (!x || !(+x.bp > 0)) continue;
+        const p = l.pos[sym], bid = +x.bp; st.quotes[sym] = bid;
+        if (bid <= (p.cost / p.qty) * (1 - HARD_STOP)) await onSell({sym, frac: 1, why: 'hard stop -25% (real account)', bid, sess});
+        else if (p.retry && now() - p.retry.at > 20e3) await onSell({sym, frac: 1, why: p.retry.why + ' (retry)', bid, sess});
       }
     } catch (e) { st.note = 'watch: ' + e.message; }
   }
   setInterval(watch, 15e3);
 
-  // If the bot's record was lost, adopt real Alpaca positions so they still get a stop.
+  // If the bot's record was lost, adopt real Alpaca positions so they still get the -25% hard stop and copy paper sales.
   async function reconcile() {
     if (!on() || !st.keyLive) return;
     try {
       const ps = await req('GET', LIVE_URL + '/v2/positions'); const l = L();
-      for (const x of ps) { const key = 'STK:' + x.symbol; if (l.pos[key] || x.side !== 'long') continue; const e = +x.avg_entry_price; l.pos[key] = {base: x.symbol, entry: e, qty: +x.qty, cost: +x.cost_basis, stop: e * 0.90, tp1: e * 1.2, tp1Done: false, high: e, a1: e * 0.02, at: now(), adopted: true}; say(`LIVE adopted ${x.symbol} (${x.qty} sh) from Alpaca with a -10% stop`); }
+      for (const x of ps) { if (l.pos[x.symbol] || x.side !== 'long') continue; const e = +x.avg_entry_price; l.pos[x.symbol] = {base: x.symbol, entry: e, qty: +x.qty, cost: +x.cost_basis, at: now(), adopted: true}; say(`LIVE adopted ${x.symbol} (${x.qty} sh) from Alpaca: -25% hard stop, follows the paper bot's sales`); }
     } catch (e) { st.note = 'reconcile: ' + e.message; }
   }
   setInterval(reconcile, 10 * 60e3);
 
-  function view(ticks) {
+  function view() {
     const l = L(); const a = st.acct;
-    return {on: on(), kill: kill(), tradePct: pct(), dailyLossUsd: maxLoss(), keyLive: st.keyLive,
+    return {on: on(), kill: kill(), copiesPaper: true, dailyLossUsd: maxLoss(), hardStopPct: HARD_STOP * 100, keyLive: st.keyLive,
       account: a ? {status: a.status, cash: r2(+a.cash), equity: r2(+a.equity), blocked: !!(a.trading_blocked || a.account_blocked)} : null,
-      today: r2(today().realized), whyNoBuy: whyNoBuy(ticks), note: st.note,
-      open: Object.entries(l.pos).filter(([k]) => !k.endsWith(':last')).map(([k, p]) => { const b = st.quotes[k] || ticks[k]?.bid || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; }),
+      today: r2(today().realized), whyNoBuy: whyNoBuy(), note: st.note,
+      open: Object.values(l.pos).map(p => { const b = st.quotes[p.base] || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), at: p.at}; }),
       closed: l.closed.slice(0, 50)};
   }
-  return {account, onSignal, view, reconcile};
+  return {account, onBuy, onSell, view, reconcile};
 }

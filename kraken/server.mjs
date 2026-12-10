@@ -395,6 +395,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     const q = await alpaca(`https://data.alpaca.markets/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
     const qt = {}, qAll = {}; for (const [k, x] of Object.entries(q.quotes || {})) if (+x.bp > 0 && +x.ap >= +x.bp && (+x.ap - +x.bp) / +x.bp < 0.10) { qAll[k] = {bid: +x.bp, ask: +x.ap}; if ((+x.ap - +x.bp) / +x.bp < 0.03) qt[k] = qAll[k]; }
     if (main) for (const [k, t] of Object.entries(qAll)) noteQuote(k, t);
+    const copy = (fn, arg) => { if (main && live && live[fn]) live[fn]({...arg, sess}).catch(e => say('LIVE error: ' + e.message)); };   // real account copies the paper bot (OFF unless STOCK_LIVE=on)
     const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); return pnl; };
     for (const sym of held) {
       const p = F.pos[sym], t = qt[sym]; if (!t) continue;
@@ -403,8 +404,9 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       let c = null; if (open) { try { c = fomoConf(await getBars(sym), t); } catch (e) {} }
       if (c) { p.conf = Math.round(0.8 * c.score + 0.2 * mkt.score); p.low = p.conf < ((p.conf0 ?? 0) >= R10.buyConf && v9 ? R10.hiExitConf : 40) ? (p.low || 0) + 1 : 0; confNote(sym, p.conf, bid, c, true); }
       const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
-      for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
+      for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; copy('onSell', {sym, frac: l.qty / (p.qty + p.lots.reduce((a, x) => a + x.qty, 0)), why: 'step-add lot 20% trail', bid: t.bid}); sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {
+        copy('onSell', {sym, frac: 1, why: d.sell, bid: t.bid});
         let pnl = sellBook(sym, p, bid, p.qty, p.cost, d.sell, age);
         for (const l of p.lots || []) pnl += sellBook(sym, p, bid, l.qty, l.cost, d.sell + ' (add lot)', age);
         if (!v9) { if (pnl < 0) { F.lossAt ||= {}; F.lossAt[sym] = now(); } }
@@ -415,7 +417,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
         }
         delete F.pos[sym]; continue;
       }
-      if (d.add) { const px = t.ask * (1 + SLIP); p.lots.push({qty: R.stepUsd / px, cost: R.stepUsd, px, high: px}); p.adds = (p.adds || 0) + 1; F.cash -= R.stepUsd; say(`${tag} STOCK STEP-ADD ${sym} +$${R.stepUsd} at ${px} (+${(R.stepPct * 100 * p.adds).toFixed(0)}% over first buy)`); }
+      if (d.add) { let eqA = F.cash; for (const q of Object.values(F.pos)) eqA += (q.qty + (q.lots || []).reduce((a, l) => a + l.qty, 0)) * (q.lastBid || q.entry); copy('onBuy', {sym, share: R.stepUsd / eqA, ask: t.ask, why: 'step-add', add: true}); const px = t.ask * (1 + SLIP); p.lots.push({qty: R.stepUsd / px, cost: R.stepUsd, px, high: px}); p.adds = (p.adds || 0) + 1; F.cash -= R.stepUsd; say(`${tag} STOCK STEP-ADD ${sym} +$${R.stepUsd} at ${px} (+${(R.stepPct * 100 * p.adds).toFixed(0)}% over first buy)`); }
     }
     if (!open || F.off) return;
     let eqF = F.cash; for (const p of Object.values(F.pos)) eqF += (p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0)) * (p.lastBid || p.entry || p.avg);
@@ -425,6 +427,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (cap && nPos >= R10.maxOpen) return false;
       const usd = cap ? F.cash / Math.max(1, R10.maxOpen - nPos) : sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;
       const stopPct = v9 && conf >= R10.buyConf ? R10.hiStop : await h1Stop(sym);
+      copy('onBuy', {sym, share: usd / eqF, ask: px / (1 + SLIP), why: how});
       F.cash -= usd; F.pos[sym] = {base: sym, qty: usd / px, cost: usd, entry: px, avg: px, high: px, at: now(), stopPct, dayGain, conf, conf0: conf, low: 0, lots: [], adds: 0, bmkt: mkt.score, ...extra};
       say(`${tag} STOCK BUY ${sym} $${r2(usd)} at ${px} (${how}; up ${(+dayGain).toFixed(1)}% today, confidence ${conf}, market ${mkt.score}, stop -${stopPct}%)`);
       return true;
@@ -557,7 +560,7 @@ async function stocksCycle() {
         } catch (e) { stk.err = e.message; }
         const sg = overnightSignal(c, t);
         stkSig[sym] = {base: sym, why: sg.ok ? 'BUY (overnight, live quotes, limit at the ask)' : 'overnight: ' + sg.why, at: now()};
-        if (sg.ok && BRK_ON) { buy({pair: key, base: sym}, sg, B); live?.onSignal({sym, key, sg, sess, tick: t, ticks}).catch(e => say('LIVE error: ' + e.message)); }
+        if (sg.ok && BRK_ON) { buy({pair: key, base: sym}, sg, B); }
       }
     }
     else for (const sym of STK_SYMS) {
@@ -570,7 +573,7 @@ async function stocksCycle() {
       const sg = signal({pair: key});
       const why = sg.ok && !ticks[key] ? 'no clean quote right now' : sg.why;
       stkSig[sym] = {base: sym, why: why === 'BUY' ? `BUY (${SESSION_NAME[sess]}, limit at the ask)` : why, at: now()};
-      if (sg.ok && ticks[key] && BRK_ON) { buy({pair: key, base: sym}, sg, B); live?.onSignal({sym, key, sg, sess, tick: ticks[key], ticks}).catch(e => say('LIVE error: ' + e.message)); }
+      if (sg.ok && ticks[key] && BRK_ON) { buy({pair: key, base: sym}, sg, B); }
     }
     const last = B.equity[B.equity.length - 1];
     if (!last || now() - last.t > 15 * 60e3) { B.equity.push({t: now(), v: r2(equity(B))}); B.equity = B.equity.slice(-700); }
