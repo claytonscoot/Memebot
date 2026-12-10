@@ -24,7 +24,7 @@ export function makeLive({getS, say, save, session}) {
   const kill = () => process.env.STOCK_KILL === 'on';
   const maxLoss = () => Math.max(1, Number(process.env.STOCK_DAILY_LOSS_USD || 10));
   const HARD_STOP = 0.25;
-  const st = {acct: null, acctAt: 0, keyLive: null, note: '', quotes: {}, assets: {}, busy: new Set()};
+  const st = {acct: null, acctAt: 0, keyLive: null, note: '', quotes: {}, assets: {}, busy: new Set(), apos: {}, aposAt: 0};
   const L = () => (getS().live ||= {pos: {}, closed: [], day: {date: ctDay(), realized: 0}});
   const hdr = () => ({'APCA-API-KEY-ID': (process.env.ALPACA_KEY || '').trim(), 'APCA-API-SECRET-KEY': (process.env.ALPACA_SECRET || '').trim(), 'content-type': 'application/json'});
   async function req(method, url, body) {
@@ -101,8 +101,12 @@ export function makeLive({getS, say, save, session}) {
       const as = await asset(sym);
       const qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess, bid));
       if (!(qty > 0)) return;
-      const f = await order(sym, 'sell', qty, px(bid * 0.995), sess, 30e3);
-      if (!f.qty) { say(`LIVE SELL ${sym} not filled (${f.status}): the 15-second check will retry if it is a stop`); p.retry = {why, at: now()}; return; }
+      // Dec 10 fix: the free IEX quote can be stale for thin stocks after hours (CNEY: IEX bid ~$2.56 while the real price was
+      // lower, so 20+ sales at $2.55 never filled). Use the lower of the IEX bid and Alpaca's own position price, and step the
+      // limit down 1% more on every retry (max 6% under).
+      const ap = st.apos[sym]?.price, ref = ap > 0 ? Math.min(bid, ap) : bid, n = p.retry?.n || 0, under = Math.min(0.06, 0.005 + 0.01 * n);
+      const f = await order(sym, 'sell', qty, px(ref * (1 - under)), sess, 30e3);
+      if (!f.qty) { say(`LIVE SELL ${sym} not filled (${f.status}) at ${px(ref * (1 - under))}: retrying lower in 15-20 s`); p.retry = {why: p.retry?.why || why, at: now(), n: n + 1}; return; }
       const costPart = p.cost * (f.qty / p.qty), got = f.qty * f.avg, pnl = got - costPart;
       p.qty = Math.round((p.qty - f.qty) * 1e6) / 1e6; p.cost -= costPart; today().realized += pnl; delete p.retry;
       l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: f.avg, usdIn: r2(costPart), pnl: r2(pnl), pct: r2(pnl / costPart * 100), why});
@@ -119,13 +123,14 @@ export function makeLive({getS, say, save, session}) {
     const l = L(); const syms = Object.keys(l.pos);
     const sess = session(); if (!syms.length || sess === 'closed') return;
     try {
+      try { const ps = await req('GET', LIVE_URL + '/v2/positions'); st.apos = {}; for (const x of ps) st.apos[x.symbol] = {price: +x.current_price, pl: +x.unrealized_pl, plpc: +x.unrealized_plpc * 100, qty: +x.qty, avg: +x.avg_entry_price, value: +x.market_value, today: +x.change_today * 100}; st.aposAt = now(); } catch (e) { st.note = 'positions: ' + e.message; }
       const feed = sess === 'overnight' ? 'overnight' : 'iex';
       const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
       for (const sym of syms) {
         const x = q.quotes?.[sym]; if (!x || !(+x.bp > 0)) continue;
-        const p = l.pos[sym], bid = +x.bp; st.quotes[sym] = bid;
+        const p = l.pos[sym], ap = st.apos[sym]?.price, bid = ap > 0 ? Math.min(+x.bp, ap) : +x.bp; st.quotes[sym] = +x.bp;
         if (bid <= (p.cost / p.qty) * (1 - HARD_STOP)) await onSell({sym, frac: 1, why: 'hard stop -25% (real account)', bid, sess});
-        else if (p.retry && now() - p.retry.at > 20e3) await onSell({sym, frac: 1, why: p.retry.why + ' (retry)', bid, sess});
+        else if (p.retry && now() - p.retry.at > 15e3) await onSell({sym, frac: 1, why: p.retry.why, bid, sess});
       }
     } catch (e) { st.note = 'watch: ' + e.message; }
   }
@@ -146,7 +151,9 @@ export function makeLive({getS, say, save, session}) {
     return {on: on(), kill: kill(), copiesPaper: true, dailyLossUsd: maxLoss(), hardStopPct: HARD_STOP * 100, keyLive: st.keyLive,
       account: a ? {status: a.status, cash: r2(+a.cash), buyingPower: r2(+a.buying_power), equity: r2(+a.equity), blocked: !!(a.trading_blocked || a.account_blocked)} : null,
       today: r2(today().realized), whyNoBuy: whyNoBuy(), note: st.note,
-      open: Object.values(l.pos).map(p => { const b = st.quotes[p.base] || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), at: p.at}; }),
+      open: Object.values(l.pos).map(p => { const A = st.apos[p.base];
+        if (A && A.price > 0) return {base: p.base, qty: p.qty, entry: A.avg || p.entry, now: A.price, iexBid: st.quotes[p.base] ?? null, usdIn: r2(p.cost), pnl: r2(A.pl), pct: r2(A.plpc), dayPct: r2(A.today), priceAt: st.aposAt, src: 'alpaca', selling: !!p.retry, at: p.at};
+        const b = st.quotes[p.base] || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), src: 'iex', selling: !!p.retry, at: p.at}; }),
       closed: l.closed.slice(0, 50)};
   }
   return {account, onBuy, onSell, view, reconcile};
