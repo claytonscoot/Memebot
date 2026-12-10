@@ -33,6 +33,7 @@ jobs:
           END=$(( $(date +%s) + 330*60 ))
           while [ $(date +%s) -lt $END ]; do
             START=$(date +%s)
+            git fetch -q origin main && git checkout -q FETCH_HEAD -- bot/ || echo "code refresh failed, using the checked-out copy" # picks up screener changes without waiting for the next 5.5-h run
             timeout 9m node bot/screener.mjs out/screener.json || echo "scan cut short, publishing what it has"
             if [ -s out/screener.json ]; then
               (cd out && git add screener.json && git commit -q --amend -m "Screener update" 2>/dev/null || git commit -q -m "Screener update"; git push -q -f origin screener-data) || echo "push failed"

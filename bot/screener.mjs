@@ -62,7 +62,7 @@ function safety(t, twins) {
   const f = [], a = ageH(t);
   if ((t.liquidity || 0) < 50000) f.push('Liquidity under $50K');
   if ((t.holderCount || 0) < 1000) f.push('Under 1,000 holders');
-  if (a < 72) f.push('Under 3 days old');
+  if (a < 24) f.push('Under 1 day old'); // age1d (owner Dec 10 3:02 PM CT "should only be for one day ... by three days the momentum is gone"): was 3 days
   if ((t.audit?.topHoldersPercentage ?? 100) > 35) f.push('Top 10 wallets hold over 35%');
   if (!t.audit?.mintAuthorityDisabled) f.push('Mint still on (more coins can be printed)');
   if (!t.audit?.freezeAuthorityDisabled) f.push('Freeze still on (your coins can be frozen)');

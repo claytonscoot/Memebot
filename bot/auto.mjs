@@ -85,7 +85,7 @@ console.log(cands.length + ' coins to test');
 // Brand-new coins (owner: "no limit, new coins are where the quick money is"): too new to backtest, so they get the
 // WARREN-style pullback rule. Every safety check except age must pass: mint/freeze off, 1,000+ holders, $50K+ liquidity,
 // top 10 under 35%, not mostly bot trading, no copycat. Plus the live rug guard on every buy.
-const NEW_OK = f => f.every(m => /Under 3 days old/.test(m));
+const NEW_OK = f => f.every(m => /Under (3 days|1 day) old/.test(m));
 const fresh = (scr.coins || []).filter(x => (x.isNew || (x.ageHours ?? 0) < 72) && !x.safe && NEW_OK(x.safeFails || []) && (x.liq ?? 0) >= 50000 && (x.top10Pct ?? 100) <= 35
   && !have.has(x.mint) && !NEVER.has(x.mint) && !(checked[x.mint] && Date.now() - checked[x.mint].at < 12 * 3.6e6));
 for (const x of fresh) {
