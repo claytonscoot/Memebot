@@ -174,7 +174,10 @@ export function dailyBuyLimitHit(lossBuys, hasOpen, max) { return (lossBuys || 0
 // Job 1d (owner, Dec 4 ~12:07 PM CT; ceiling "Don't go past 18%"): initial stop for NEW buys = normal hourly swing + 3
 // points, never past -18%. The swing-fit buy check blocks a coin whose swing leaves under 2.5 points of cushion (over 15.5%).
 export const SWSTOP_VERSION = 'swstop-v1', SWSTOP_CUSHION = 3, SWSTOP_CEIL = 18, SWSTOP_MIN_CUSHION = 2.5;
-export const swingStopFor = (sw, ceil = SWSTOP_CEIL) => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(ceil, Math.max(3, sw) + SWSTOP_CUSHION) * 10) / 10;
+// swstop-min12 (owner Dec 9 6:03 PM CT "I'm tired of selling these small losses we need to go back to the bigger stop"):
+// new trades' stop is never tighter than -12% (swing + 3 when that is bigger, still never past -18%). Env SWSTOP_MIN=0 reverts.
+export const SWSTOP_MIN = Number((typeof process !== 'undefined' && process.env?.SWSTOP_MIN) ?? 12);
+export const swingStopFor = (sw, ceil = SWSTOP_CEIL) => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(ceil, Math.max(SWSTOP_MIN, Math.max(3, sw) + SWSTOP_CUSHION)) * 10) / 10;
 export const swingTooBig = (sw, ceil = SWSTOP_CEIL) => sw > ceil - SWSTOP_MIN_CUSHION;
 // Per-coin stop ceiling overrides (owner, Dec 4 ~10:31 PM CT: "just do it for Nio not others"). Every other coin keeps -18%.
 export const SWSTOP_COIN_CEIL = {'7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump': 20}; // NIO
