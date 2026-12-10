@@ -353,7 +353,7 @@ async function bounceWatch() {
     let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/rotate-now.json`, 'utf8')); } catch (e) {}
     const ff = `${dir}/funnel-flush.json`; let FL = {}; try { FL = JSON.parse(fs.readFileSync(ff, 'utf8')); } catch (e) {}
     const reqAt = Date.parse(req?.at || '');
-    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99, maxConf: req.maxConf, mints: req.mints}; say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
+    if (reqAt && reqAt !== FL.reqAt && now() - reqAt < 3 * 3.6e6) { FL = {reqAt, startedAt: now(), old: hunt.map(h => h.mint), out: [], in: [], mode: req.mode || 'fresh', count: req.count || 99, maxConf: req.maxConf, mints: req.mints}; for (const m of req.mints || []) if (fmem[m]) { delete fmem[m].mcBlockUntil; delete fmem[m].flushBlockUntil; } /* owner-picked coins: lift the old size/swap blocks */ say('[funnel] fresh hunt requested by the owner: swapping every idle hunt coin for new ones'); }
     if (FL.reqAt && !FL.done) {
       const gone = new Set(dec.demote.map(d => d.bot.mint)), taken = new Set(dec.promote.map(c => c.mint)), old = new Set(FL.old);
       const outs = hunt.filter(h => old.has(h.mint) && !h.holding && !h.buying && !h.dip /* dip-v1 slots keep their own pool */ && !gone.has(h.mint) && (FL.mode !== 'any' || (h.conf ?? -1) < (FL.maxConf ?? 50))).sort((x, y) => (x.conf ?? -1) - (y.conf ?? -1));
