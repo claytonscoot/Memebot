@@ -18,7 +18,7 @@ try { S = {...S, ...JSON.parse(fs.readFileSync(FILE, 'utf8'))}; } catch (e) {}
 const t0 = Date.now();
 // 1) candidates: $10M+ trending / top traded
 const C = new Map();
-const SKIP = /^(W?SOL|USDC|USDT|USDS|PYUSD|JUP|RAY|JTO|PYTH|\w*SOL|WBTC|CBBTC|WETH|ETH|BTC|ORCA|HNT|RENDER|W|USD1|USDG|EURC|JLP|TRX|SUI|XRP|DAI|USDBC|CBETH|WSTETH|WEETH|AERO|EZETH|LBTC|TBTC|RETH|GHO|MORPHO|WELL)$/i;
+const SKIP = /^(W?SOL|USDC|USDT|USDS|PYUSD|JUP|RAY|JTO|PYTH|\w*SOL|WBTC|CBBTC|WETH|ETH|BTC|ORCA|HNT|RENDER|W|USD1|USDG|EURC|JLP|TRX|SUI|XRP|DAI|USDBC|CBETH|WSTETH|WEETH|AERO|EZETH|LBTC|TBTC|RETH|GHO|MORPHO|WELL|WBNB|BNB|BTCB|CAKE|BUSD|FDUSD|USD1|XAUT|SOLVBTC|SLISBNB|ASBNB|STONE)$/i;
 if (NET === 'solana') for (const l of ['toptrending/1h', 'toptrending/6h', 'toptrending/24h', 'toptraded/1h', 'toptraded/24h', 'toporganicscore/24h']) {
   try { const a = await (await fetch(J + l + '?limit=100')).json(); for (const t of a || []) { const au = t.audit || {}; if (SKIP.test(t.symbol || '') || !((t.mcap || 0) >= 1e7)) continue;
     C.set(t.id, {mint: t.id, sym: t.symbol, mc: t.mcap, price: t.usdPrice, liq: t.liquidity, safe: au.mintAuthorityDisabled === true && au.freezeAuthorityDisabled === true && !au.isSus, ch1h: t.stats1h?.priceChange, ch24h: t.stats24h?.priceChange}); } } catch (e) {} await sl(1200); }
