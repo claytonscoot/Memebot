@@ -59,16 +59,23 @@ export function dboSignal(rows, i, supply, P = DBO) {
   const higher = last3.length === 3 && last3[0].l < last3[1].l && last3[1].l < last3[2].l;
   const ok = P.base === '__none' ? true : P.base === 'double' ? !!dbl : P.base === 'higher' ? higher : (!!dbl || higher);
   if (!ok) return null;
-  return {v: DBO_VERSION, t: d.t, close: d.c, mc, dayUp: d.c / prev.c - 1, volX: vAvg ? d.v / vAvg : null, baseLow, dbl, higher,
+  // old ceiling: the highest high in the look-back window that is still above today's close (TAG: ~$99M)
+  const ceil = Math.max(...win.map(r => r.h));
+  const res = ceil > d.c * 1.03 ? ceil : null;
+  return {v: DBO_VERSION, t: d.t, res, close: d.c, mc, dayUp: d.c / prev.c - 1, volX: vAvg ? d.v / vAvg : null, baseLow, dbl, higher,
     dayLow: d.l, supportLow: Math.min(d.l, ...rows.slice(i - 3, i).map(r => r.l))};
 }
 // Exits (owner rules): stop under support capped at -cap; once +beAt, floor at entry*(1+be); third off at +tp1;
 // the rest trails `trail` from the peak. No time exit. Bars: [{t,o,h,l,c}] after entry. Pessimistic in a bar: stop first.
-export function dboExit(entry, stopPx, bars, X) {
+export function dboExit(entry, stopPx, bars, X, res = null) {
+  // owner exit (TAG, Dec 11): half off early at +halfAt, the rest sold just under the old ceiling (res * resK); no ceiling -> trail
+  const tgt = X.resK && res ? res * X.resK : null;
   let peak = entry, stop = stopPx, sold = 0, got = 0, tookTp = false; const ev = [];
   for (const b of bars) {
     if (b.l <= stop) { const px = Math.min(stop, b.o); got += (1 - sold) * px / entry; ev.push(['stop', b.t, px]); return {ret: got - 1, ev, open: false}; }
     peak = Math.max(peak, b.h);
+    if (tgt && tgt > entry * 1.02 && b.h >= tgt) { if (!tookTp && X.halfAt && tgt >= entry * (1 + X.halfAt)) { tookTp = true; sold = 0.5; got += 0.5 * (1 + X.halfAt); } got += (1 - sold) * tgt / entry; ev.push(['ceiling', b.t, tgt]); return {ret: got - 1, ev, open: false}; }
+    if (!tookTp && X.halfAt && b.h >= entry * (1 + X.halfAt)) { tookTp = true; sold = 0.5; got += 0.5 * (1 + X.halfAt); ev.push(['half', b.t]); }
     if (!tookTp && X.tp1 && b.h >= entry * (1 + X.tp1)) { tookTp = true; sold = X.tp1Frac; got += X.tp1Frac * (1 + X.tp1); ev.push(['tp1', b.t]); }
     if (peak >= entry * (1 + X.beAt)) stop = Math.max(stop, entry * (1 + X.be));
     if (X.trailFrom != null && peak >= entry * (1 + X.trailFrom)) stop = Math.max(stop, peak * (1 - X.trail));
