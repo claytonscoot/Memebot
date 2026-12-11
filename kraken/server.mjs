@@ -20,7 +20,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import {makeLive} from './alpaca-live.mjs';
-import {R, R9, R10, sizeUsd, swingStopPct, swingStopPct9, decide, decide9, marketScore} from './mainrules.mjs';
+import {R, R9, R10, sizeUsd, swingStopPct, swingStopPct9, decide, decide9, marketScore, PKG_ON, trailPct} from './mainrules.mjs';
 import {startBase, basePage} from '../base/bot.mjs';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -326,6 +326,17 @@ function planShadow(sym, p, sess) {
   if (P.tgt && c > P.tgt) { const nx = pv.hi.filter(x => x > c * 1.002); const old = P.tgt; P.sup = Math.max(P.sup, old); P.tgt = nx.length ? +Math.min(...nx).toPrecision(5) : null; planNote(P, sym, `closed above target ${old}: it is now support; next target ${P.tgt ?? 'none (new highs)'}`); }
   if (c < P.sup * 0.995) { P.done = true; P.exit = c; P.exitAt = now(); planNote(P, sym, `PLAN EXIT: candle closed ${c.toPrecision(5)} under support ${P.sup} (${((c / P.entry - 1) * 100).toFixed(1)}% from entry)`); }
 }
+// Plan package room check (owner Dec 11 "Yes"): the next resistance = lowest swing high above the buy price (pivots, 3 candles
+// each side, plus the highest high of the last 3 closed candles). Under 4% away = no buy. None above (new highs) = target +10%.
+function roomCheck(bars, type, px) {
+  const b0 = (bars || []).map(x => ({...x, m: x.m ?? Date.parse(x.t)})).filter(x => x.m > 0).slice(0, -1), b = type === 'quick' ? b0 : aggBars(b0, 5).slice(0, -1);
+  if (b.length < 7) return {tgt: +(px * 1.10).toPrecision(5), note: 'few candles: default target +10%'};
+  const cand = [...pivots(b).hi, Math.max(...b.slice(-3).map(x => x.h))].filter(x => x > px * 1.002);
+  if (!cand.length) return {tgt: +(px * 1.10).toPrecision(5), note: 'no resistance above (new highs): default target +10%'};
+  const tgt = Math.min(...cand), room = tgt / px - 1;
+  if (room < 0.04) return {why: `only ${(room * 100).toFixed(1)}% room to the next high ${tgt.toPrecision(5)} (needs 4%)`};
+  return {tgt: +tgt.toPrecision(5), note: `next high ${tgt.toPrecision(5)} (+${(room * 100).toFixed(1)}%)`};
+}
 function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask) / 2, min = Math.floor(now() / 60e3) * 60e3, last = m[m.length - 1];
   if (last && last.m === min) { last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); last.c = mid; } else m.push({m: min, t: new Date(min).toISOString(), o: mid, h: mid, l: mid, c: mid, v: 1});
   while (m.length && now() - m[0].m > 3 * 3600e3) m.shift(); }
@@ -522,9 +533,9 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (cap && nPos >= R10.maxOpen) return false;
       const usd = cap ? F.cash / Math.max(1, R10.maxOpen - nPos) : v9 && !allIn ? Math.min(F.cash, eqF * (conf >= 80 ? Math.min(1, 0.2 + (conf - 80) / 20 * 0.8) : Math.max(0.10, 0.10 + (conf - 70) / 10 * 0.10))) : sizeUsd(F.cash, eqF, conf, allIn); if (usd < 3) return false;   // owner Dec 10 1:20 PM CT: 80 = 20% of the account, 100 = everything, straight line between, capped by cash
       const stopPct = v9 && conf >= R10.buyConf ? R10.hiStop : await h1Stop(sym);
-      copy('onBuy', {sym, share: usd / eqF, ask: px / (1 + SLIP), why: how});
+      copy('onBuy', {sym, share: usd / eqF, ask: px / (1 + SLIP), why: how, tgt: extra.tgt});
       F.cash -= usd; F.pos[sym] = {base: sym, qty: usd / px, cost: usd, entry: px, avg: px, high: px, at: now(), stopPct, dayGain, conf, conf0: conf, low: 0, lots: [], adds: 0, bmkt: mkt.score, ...extra};
-      say(`${tag} STOCK BUY ${sym} $${r2(usd)} at ${px} (${how}; up ${(+dayGain).toFixed(1)}% today, confidence ${conf}, market ${mkt.score}, stop -${stopPct}%)`);
+      say(`${tag} STOCK BUY ${sym} $${r2(usd)} at ${px} (${how}; up ${(+dayGain).toFixed(1)}% today, confidence ${conf}, market ${mkt.score}, stop -${stopPct}%${extra.tgt ? `; ${extra.ptype} play, half limit at ${extra.tgt} (${extra.tnote})` : ''})`);
       return true;
     };
     // Dec 9 planned entries: limit halfway between the signal and the 1-hour low, up to 60 min; then buy at the market only if
@@ -562,13 +573,15 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const ck = fomoCheck(F, v9, g, t, bars, qb); if (main) confNote(sym, ck.conf, t.ask, ck.c, false);
       seen.push({base: sym, ch: g.percent_change, conf: ck.conf, why: ck.why || (ck.updh ? 'BUY (up on the hour and the day: market skipped)' : 'BUY')});
       if (ck.why) continue;
-      const sig = t.ask * (1 + SLIP);
+      const sig = t.ask * (1 + SLIP), pk = {};
+      if (v9 && main && PKG_ON()) { const ptype = sess !== 'regular' || (+g.percent_change || 0) >= 50 ? 'quick' : 'swing', rc = roomCheck(bars, ptype, sig);
+        if (rc.why) { seen[seen.length - 1].why = rc.why; continue; } Object.assign(pk, {tgt: rc.tgt, tnote: rc.note, ptype}); }
       if (v9 && STK_PLAN) {
         const lo = ck.h.low, L = lo ? (sig + lo) / 2 : sig;
         if (L < sig * 0.997) { F.plan[sym] = {at: now(), sig, L: +L.toPrecision(6), lo1h: lo, conf: ck.conf, dayGain: g.percent_change, hourCh: ck.h.ch};
           say(`${tag} STOCK SIGNAL ${sym} at ${sig.toPrecision(6)}: limit set at ${F.plan[sym].L} (halfway to the 1-hour low ${lo}), waits up to 60 min`); continue; }
       }
-      const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? (STK_PLAN ? 'already at the planned entry' : 'buy at the signal') : 'market buy', {bhour: ck.h?.ch});
+      const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? (STK_PLAN ? 'already at the planned entry' : 'buy at the signal') : 'market buy', {bhour: ck.h?.ch, ...pk});
       if (ok && allIn) break;
     }
     if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}, added from ${UNI_ON && uni.hits.length ? "whole-market scan" : "most-traded"}: ${fomoSt.extra || 0}, hidden: ${night ? fomoSt.nightSkipped + ' not tradable overnight, ' : ''}${fomoSt.noQuote || 0} with no quote on the free feed): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
@@ -693,7 +706,7 @@ async function stocksCycle() {
       if (!stk.keyOk) { stk.keyOk = true; const a = await alpaca(base + '/v2/account').catch(() => null); say(`Alpaca key OK: ${base.includes('paper') ? 'PAPER keys' : 'LIVE keys (real stock orders only if STOCK_LIVE=on)'}${a ? ', account ' + a.status : ''}. Session now: ${SESSION_NAME[stkSession()]}`); }
     }
     const sess = stkSession(); stk.session = sess;
-    live ||= makeLive({getS: () => S, say, save, session: stkSession});
+    live ||= makeLive({getS: () => S, say, save, session: stkSession, onTp});
     await live.account();
     const held = Object.keys(B.pos).filter(k => !k.endsWith(':last'));
     if (sess === 'closed') { for (const s of STK_SYMS) stkSig[s] = {base: s, why: 'market closed', at: now()}; return; }
@@ -797,12 +810,18 @@ http.createServer((req, res) => {
 // Free Render services sleep after 15 min with no visits; a visit to our own public address every 10 min keeps it awake.
 if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}), 10 * 60e3);
 
+// Half limit at target filled on Alpaca: take the same share off the bot's book (the rest keeps the +3% floor and the trail).
+function onTp(sym, frac, avg, why) { const F = FO(), p = F?.pos[sym]; if (!p || !(frac > 0)) return;
+  const q = p.qty * Math.min(1, frac), c = p.cost * Math.min(1, frac), got = q * avg; F.cash += got; p.qty -= q; p.cost -= c; p.halfDone = true;
+  F.closed.unshift({base: sym, at: now(), heldMin: Math.round((now() - p.at) / 60e3), entry: p.entry, exit: avg, usdIn: r2(c), pnl: r2(got - c), pct: r2((got / c - 1) * 100), why}); F.closed.length = Math.min(F.closed.length, 200);
+  say(`FOMO STOCK SELL ${sym} half +$${r2(got - c)} (${why})`); afterAdd(sym, avg, why, got - c);
+  if (p.qty * avg < 0.5) delete F.pos[sym]; }
 await load();
 // Base memecoin PAPER bot (owner Dec 8): same process, so no extra free Render hours. BASE=off turns it off.
 baseBot = process.env.BASE === 'off' ? null : startBase({kvCmd});
 // BNB Chain PAPER bot (owner Dec 11 "add all"): same rules, own book (KV bsc:paper:v1), no real money. BSC=off turns it off.
 bscBot = process.env.BSC === 'off' ? null : startBase({kvCmd, chain: 'bsc'});
-if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
+if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession, onTp}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
 // Fast profit lock (owner Dec 11 10:01 AM CT "add something now that'll save us from those losses this morning"): every 15 s,
 // on Alpaca's own position price, a trade that has been up 4%+ sells when it falls to its +3% floor or its trail (same levels
@@ -813,7 +832,7 @@ setInterval(() => { try {
     const sym = o.base, p = F.pos[sym]; if (!p || o.src !== 'alpaca' || !(o.now > 0) || now() - (o.priceAt || 0) > 30e3 || (p.lots || []).length) continue;
     const px = o.now; p.high = Math.max(p.high || p.entry, px);
     const best = p.high / p.entry - 1; if (best < R9.floorAt) continue;
-    const trail = p.trail || Math.max(R9.trailMin, Math.min(R9.trailMax, p.stopPct)), stop = Math.max(p.entry * (1 + R9.floor), p.high * (1 - trail / 100));
+    const trail = trailPct(p), stop = Math.max(p.entry * (1 + R9.floor), p.high * (1 - trail / 100));
     const pnl = p.qty * px - p.cost; if (px > stop || pnl <= 0) continue;
     const why = stop > p.entry * (1 + R9.floor + 0.005) ? `trail after +4% (${trail}% under the best), 15-s check` : 'profit floor +3% (after +4%), 15-s check';
     live.onSell({sym, frac: 1, why, bid: px, sess}).catch(e => say('LIVE error: ' + e.message));

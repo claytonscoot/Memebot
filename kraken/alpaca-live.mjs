@@ -19,12 +19,12 @@ const r2 = x => Math.round(x * 100) / 100;
 const px = x => x >= 1 ? Math.round(x * 100) / 100 : Math.round(x * 10000) / 10000;     // Alpaca price ticks: 1c over $1, 0.01c under
 const ctDay = (t = now()) => new Date(t).toLocaleDateString('en-US', {timeZone: 'America/Chicago'});
 
-export function makeLive({getS, say, save, session}) {
+export function makeLive({getS, say, save, session, onTp = () => {}}) {
   const on = () => process.env.STOCK_LIVE === 'on';
   const kill = () => process.env.STOCK_KILL === 'on';
   const maxLoss = () => Math.max(1, Number(process.env.STOCK_DAILY_LOSS_USD || 10));
   const HARD_STOP = 0.25;
-  const st = {acct: null, acctAt: 0, keyLive: null, note: '', quotes: {}, assets: {}, busy: new Set(), apos: {}, aposAt: 0};
+  const st = {tpLock: new Set(), acct: null, acctAt: 0, keyLive: null, note: '', quotes: {}, assets: {}, busy: new Set(), apos: {}, aposAt: 0};
   const L = () => (getS().live ||= {pos: {}, closed: [], day: {date: ctDay(), realized: 0}});
   const hdr = () => ({'APCA-API-KEY-ID': (process.env.ALPACA_KEY || '').trim(), 'APCA-API-SECRET-KEY': (process.env.ALPACA_SECRET || '').trim(), 'content-type': 'application/json'});
   async function req(method, url, body) {
@@ -72,7 +72,7 @@ export function makeLive({getS, say, save, session}) {
   }
 
   // Paper bot bought (first buy or a step-add). share = paper $ / paper equity at that moment.
-  async function onBuy({sym, share, ask, sess, why, add}) {
+  async function onBuy({sym, share, ask, sess, why, add, tgt}) {
     if (!on()) return;
     const l = L(); if (st.busy.has(sym)) return;
     if (add && !l.pos[sym]) return;                                      // no real position to add to
@@ -88,7 +88,9 @@ export function makeLive({getS, say, save, session}) {
       if (!f.qty) { say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} not filled (${f.status})`); return; }
       const p = l.pos[sym];
       if (p) { p.qty = Math.round((p.qty + f.qty) * 1e6) / 1e6; p.cost += f.qty * f.avg; }
-      else l.pos[sym] = {base: sym, entry: f.avg, qty: f.qty, cost: f.qty * f.avg, at: now()};
+      else { l.pos[sym] = {base: sym, entry: f.avg, qty: f.qty, cost: f.qty * f.avg, at: now()};
+        // Plan package: half limit sell at the target, only if the target is still 3%+ over the real fill (never a loss).
+        if (tgt > 0 && process.env.STK_PKG !== 'off') { if (tgt >= f.avg * 1.03) l.pos[sym].tp = {px: px(tgt), at: now()}; else say(`LIVE ${sym}: target $${tgt} is under +3% from the fill $${f.avg}; no half limit (trail handles it)`); } }
       say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} filled ${f.qty} @ $${f.avg} = $${r2(f.qty * f.avg)} (${why})`);
       await save();
     } catch (e) { say(`LIVE ${add ? 'add' : 'buy'} error ${sym}: ${e.message}`); }
@@ -100,6 +102,9 @@ export function makeLive({getS, say, save, session}) {
     const l = L(), p = l.pos[sym]; if (!p || st.busy.has(sym)) return;
     st.busy.add(sym);
     try {
+      for (let i = 0; i < 40 && st.tpLock.has(sym); i++) await sleep(250);
+      if (p.tp?.id) await tpCancel(sym, p, frac < 0.999);
+      if (!(p.qty > 0) || !l.pos[sym]) return;
       const as = await asset(sym);
       const qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess, bid));
       if (!(qty > 0)) return;
@@ -120,6 +125,46 @@ export function makeLive({getS, say, save, session}) {
     finally { st.busy.delete(sym); }
   }
 
+  // Plan package half limit (owner Dec 11 "Yes"): a resting LIMIT sell for half the shares at the plan target. Alpaca day
+  // orders end with each session, so it is re-placed when it expires. A fill takes that share off the books (onTp).
+  function tpBook(sym, p, fq, avg) {
+    const l = L(), costPart = p.cost * Math.min(1, fq / p.qty), pnl = fq * avg - costPart, frac = fq / p.qty;
+    p.qty = Math.round((p.qty - fq) * 1e6) / 1e6; p.cost -= costPart; today().realized += pnl;
+    l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: avg, usdIn: r2(costPart), pnl: r2(pnl), pct: r2(pnl / costPart * 100), why: 'half at target (limit)'}); l.closed.length = Math.min(l.closed.length, 200);
+    say(`LIVE SELL ${sym} ${fq} @ $${avg}: ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (half at target, limit $${p.tp?.px})`);
+    try { onTp(sym, frac, avg, 'half at target (limit)'); } catch (e) {}
+    if (p.qty * avg < 0.5) delete l.pos[sym];
+  }
+  async function tpCancel(sym, p, keep) {
+    const T = p.tp; T.done = !keep; if (!T.id) return;
+    try { await req('DELETE', LIVE_URL + '/v2/orders/' + T.id); } catch (e) {}
+    await sleep(1200);
+    try { const o = await req('GET', LIVE_URL + '/v2/orders/' + T.id); const fq = +o.filled_qty || 0; if (fq > 0) tpBook(sym, p, fq, +o.filled_avg_price); } catch (e) {}
+    T.id = null; await save();
+  }
+  async function tpTick(sym, p, sess) {
+    const T = p.tp; if (!T || T.done || st.busy.has(sym) || p.retry || !on()) return;
+    st.tpLock.add(sym);
+    try {
+      if (T.id) {
+        const o = await req('GET', LIVE_URL + '/v2/orders/' + T.id), fq = +o.filled_qty || 0;
+        if (!['filled', 'canceled', 'expired', 'rejected'].includes(o.status)) return;
+        if (fq > 0) tpBook(sym, p, fq, +o.filled_avg_price);
+        T.id = null; if (o.status === 'filled') T.done = true;
+        else if (o.status === 'rejected' && (T.fail = (T.fail || 0) + 1) >= 3) { T.done = true; say(`LIVE ${sym}: half limit refused 3 times; giving up on it (trail still works)`); }
+        await save(); return;
+      }
+      const as = await asset(sym), frac = fracOk(as, sess, T.px), q = roundQty(p.qty / 2, frac);
+      if (!(q > 0)) { if (!(as.fractionable && T.px >= 1)) { T.done = true; say(`LIVE ${sym}: ${p.qty} share(s) can't be split in half; no half limit (trail handles it)`); } return; }
+      const o = await req('POST', LIVE_URL + '/v2/orders', {symbol: sym, side: 'sell', type: 'limit', time_in_force: 'day', qty: String(q), limit_price: String(T.px), extended_hours: sess !== 'regular'});
+      T.id = o.id; T.n = (T.n || 0) + 1;
+      const msg = `LIVE HALF LIMIT ${sym}: sell ${q} at $${T.px} (+${((T.px / p.entry - 1) * 100).toFixed(1)}% over the fill) placed (${sess})`;
+      if (T.n === 1) say(msg); else console.log(msg + ' [re-placed after the session order ended]');
+      await save();
+    } catch (e) { T.err = e.message; if (!/insufficient|held/i.test(e.message)) console.log(`LIVE ${sym} half limit: ${e.message}`); }
+    finally { st.tpLock.delete(sym); }
+  }
+
   // Every 15 s: fresh quotes for real positions; hard stop at -25% under the real fill; retry an unfilled stop sale.
   async function watch() {
     const l = L(); const syms = Object.keys(l.pos);
@@ -127,9 +172,11 @@ export function makeLive({getS, say, save, session}) {
     try {
       await account(true).catch(() => {});   // owner Dec 11 "data is stale": account every 15 s (was 60 s)
       try { const ps = await req('GET', LIVE_URL + '/v2/positions'); st.apos = {}; for (const x of ps) st.apos[x.symbol] = {price: +x.current_price, pl: +x.unrealized_pl, plpc: +x.unrealized_plpc * 100, qty: +x.qty, avg: +x.avg_entry_price, value: +x.market_value, today: +x.change_today * 100}; st.aposAt = now(); } catch (e) { st.note = 'positions: ' + e.message; }
+      for (const sym of syms) if (l.pos[sym]?.tp) await tpTick(sym, l.pos[sym], sess);
       const feed = sess === 'overnight' ? 'overnight' : 'iex';
       const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
       for (const sym of syms) {
+        if (!l.pos[sym]) continue;
         if (st.aposAt > now() - 20e3 && !st.apos[sym] && now() - (l.pos[sym].at || 0) > 120e3) { const p = l.pos[sym]; say(`LIVE ${sym}: Alpaca shows no shares any more (an earlier sale order filled); closing the bot's record. Check the Alpaca app for the exact sale price.`); l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: null, usdIn: r2(p.cost), pnl: 0, pct: 0, why: (p.retry?.why || 'sold') + ' (filled by an earlier order; see Alpaca for the price)'}); delete l.pos[sym]; await save(); continue; }
         const x = q.quotes?.[sym]; if (!x || !(+x.bp > 0)) continue;
         const p = l.pos[sym], ap = st.apos[sym]?.price, bid = ap > 0 ? Math.min(+x.bp, ap) : +x.bp; st.quotes[sym] = +x.bp;
@@ -160,7 +207,7 @@ export function makeLive({getS, say, save, session}) {
         return {status: a.status, cash: r2(+a.cash), buyingPower: r2(+a.buying_power), equity: r2(fresh ? +a.cash + mv : +a.equity), alpacaEquity: r2(+a.equity), at: st.acctAt, pricesAt: st.aposAt, blocked: !!(a.trading_blocked || a.account_blocked)}; })() : null,
       today: r2(today().realized), whyNoBuy: whyNoBuy(), note: st.note,
       open: Object.values(l.pos).map(p => { const A = st.apos[p.base];
-        if (A && A.price > 0) return {base: p.base, qty: p.qty, entry: A.avg || p.entry, now: A.price, iexBid: st.quotes[p.base] ?? null, usdIn: r2(p.cost), pnl: r2(A.pl), pct: r2(A.plpc), dayPct: r2(A.today), priceAt: st.aposAt, src: 'alpaca', selling: !!p.retry, at: p.at};
+        if (A && A.price > 0) return {base: p.base, qty: p.qty, entry: A.avg || p.entry, now: A.price, iexBid: st.quotes[p.base] ?? null, usdIn: r2(p.cost), pnl: r2(A.pl), pct: r2(A.plpc), dayPct: r2(A.today), priceAt: st.aposAt, src: 'alpaca', selling: !!p.retry, at: p.at, tp: p.tp ? {px: p.tp.px, live: !!p.tp.id, done: !!p.tp.done} : null};
         const b = st.quotes[p.base] || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), src: 'iex', selling: !!p.retry, at: p.at}; }),
       closed: l.closed.slice(0, 50)};
   }

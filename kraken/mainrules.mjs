@@ -78,13 +78,20 @@ export const R10 = {buyConf: Number(process.env.STK_BUY_CONF ?? 70),   // owner 
    maxOpen: 2, maxOpenUntil: Date.parse(process.env.STK_MAX2_UNTIL || '2026-12-11T06:00:00Z'), hiStop: 25, hiExitConf: 70};
 export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60), lowMin: Number(process.env.STK_LOW_MIN ?? 5)};   // owner Dec 10 4:21 PM CT: confidence exit needs a low score for 5 minutes (was 2 checks)
 export function swingStopPct9(h1) { return Math.round(Math.min(R.stopCap, Math.max(R9.stopMin, swingStopPct(h1))) * 10) / 10; }
+// Stock plan package (owner Dec 11 10:10 AM CT "Yes"): buy only with 4%+ room to the next high, half limit sell at that
+// target on Alpaca, and once +4% a TIGHT trail: quick plays (outside regular hours or up 50%+ today) 5% under the best,
+// swing plays 8% (was the stop % clamped 7-20, so trades bought at confidence 70+ trailed 20%). The +3% floor stays.
+// STK_PKG=off restores the old trail (and turns off the room check and half limit in server/alpaca-live).
+export const PKG_ON = () => process.env.STK_PKG !== 'off';
+export const pkgType = p => p.ptype || ((+p.dayGain || 0) >= 50 ? 'quick' : 'swing');
+export function trailPct(p) { return PKG_ON() ? (pkgType(p) === 'quick' ? 5 : 8) : (p.trail ||= Math.max(R9.trailMin, Math.min(R9.trailMax, p.stopPct))); }
 export function decide9(p, bid, now, cashFree) {
   p.high = Math.max(p.high, bid);
   const lotsQty = (p.lots || []).reduce((a, l) => a + l.qty, 0), lotsCost = (p.lots || []).reduce((a, l) => a + l.cost, 0);
   const pnl = (p.qty + lotsQty) * bid - (p.cost + lotsCost);
   const gain = bid / p.entry - 1, best = p.high / p.entry - 1, age = (now - p.at) / 60e3;
   let stop = p.entry * (1 - p.stopPct / 100), why = '';
-  if (best >= R9.floorAt) { p.trail ||= Math.max(R9.trailMin, Math.min(R9.trailMax, p.stopPct)); stop = Math.max(stop, p.entry * (1 + R9.floor), p.high * (1 - p.trail / 100)); }
+  if (best >= R9.floorAt) { p.trail = trailPct(p); stop = Math.max(stop, p.entry * (1 + R9.floor), p.high * (1 - p.trail / 100)); }
   if (bid <= stop) why = best >= R9.floorAt ? (stop > p.entry * (1 + R9.floor + 0.005) ? `trail after +4% (${p.trail}% under the best)` : 'profit floor +3% (after +4%)') : `stop -${p.stopPct}%`;
   else if (best >= R.keepFrom && gain <= best / 2 && gain > R9.floor) why = `kept half of the best gain (+${(best * 100).toFixed(1)}%)`;
   else if (p.low >= 2 && p.lowSince && now - p.lowSince >= R9.lowMin * 60e3) why = `confidence dropped to ${p.conf} (low for ${R9.lowMin}+ min)`;
