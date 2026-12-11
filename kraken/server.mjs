@@ -321,6 +321,8 @@ const quoteBars = sym => (qMem[sym] || []).slice(-60);
 //   skip a buy when the last IEX trade and the live quote disagree by 3%+ (stale price)
 // STK_DATA_FIX=off restores the old IEX-only data.
 const STK_DATA_FIX = process.env.STK_DATA_FIX !== 'off';
+// Owner Dec 10 9:20 PM CT: after-hours/pre/overnight spread limit 4% (was 1% pre/overnight, 3% after hours) "so it can buy". Regular stays 3%.
+const STK_EXT_SPREAD = Number(process.env.STK_EXT_SPREAD ?? 0.04);
 const sipCache = {};
 async function sipRv(sym) { const c = sipCache[sym]; if (c && now() - c.t < 60e3) return c.rv;
   let rv = null; try { const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=1Min&feed=sip&limit=30&sort=desc&start=${new Date(now() - 4 * 3600e3).toISOString()}&end=${new Date(now() - 16 * 60e3).toISOString()}`);
@@ -378,7 +380,7 @@ function fomoCheck(F, v9, g, t, bars, night = false) {
   if (!c) return {why: night ? `building price history from live quotes (${(qMem[sym] || []).length} of 12 min)` : 'too few trades on IEX'};
   const h = hourStats(bars), updh = v9 && h.ch != null && h.ch >= 0.01 && g.percent_change >= 1 && h.usd >= 5000;
   const conf = Math.round((1 - MKT_W) * c.score + MKT_W * (updh ? 100 : mkt.score));
-  const spr = (t.ask - t.bid) / t.bid, wide = spr > (night ? 0.01 : 0.03) ? `spread ${(spr * 100).toFixed(1)}% too wide${night ? ' (before/after hours needs under 1%)' : ''}` : '';
+  const spr = (t.ask - t.bid) / t.bid, reg = stkSession() === 'regular', lim = reg ? 0.03 : STK_EXT_SPREAD, wide = spr > lim ? `spread ${(spr * 100).toFixed(1)}% too wide (${reg ? '' : 'outside regular hours '}needs under ${(lim * 100).toFixed(0)}%)` : '';
   const mid = (t.ask + t.bid) / 2, lt = bars.lastTrade, stale = lt && mid > 0 && Math.abs(lt / mid - 1) >= 0.03 && bars.lastTradeAt && now() - Date.parse(bars.lastTradeAt) < 3 * 60e3 ? `price data disagree (last trade ${lt} vs quote ${mid.toPrecision(4)})` : '';
   const base = wide ? wide : stale ? stale : c.up5 < 0.005 ? `not rising now (${(c.up5 * 100).toFixed(1)}% in 5 min)` : c.rv < 1 ? 'volume fading' : '';
   if (!v9) {
@@ -421,12 +423,12 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     const syms = [...new Set([...held, ...Object.keys(F.plan), ...(open ? fomoSt.movers.map(g => g.symbol) : [])])]; if (!syms.length) return;
     const feed = sess === 'overnight' ? 'overnight' : 'iex';
     const q = await alpaca(`https://data.alpaca.markets/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
-    const qt = {}, qAll = {}; for (const [k, x] of Object.entries(q.quotes || {})) if (+x.bp > 0 && +x.ap >= +x.bp && (+x.ap - +x.bp) / +x.bp < 0.10) { qAll[k] = {bid: +x.bp, ask: +x.ap}; if ((+x.ap - +x.bp) / +x.bp < 0.03) qt[k] = qAll[k]; }
+    const qt = {}, qAll = {}; for (const [k, x] of Object.entries(q.quotes || {})) if (+x.bp > 0 && +x.ap >= +x.bp && (+x.ap - +x.bp) / +x.bp < 0.10) { qAll[k] = {bid: +x.bp, ask: +x.ap}; if ((+x.ap - +x.bp) / +x.bp < (sess === 'regular' ? 0.03 : Math.max(0.03, STK_EXT_SPREAD))) qt[k] = qAll[k]; }
     if (main) for (const [k, t] of Object.entries(qAll)) noteQuote(k, t);
     const copy = (fn, arg) => { if (main && live && live[fn]) live[fn]({...arg, sess}).catch(e => say('LIVE error: ' + e.message)); };   // real account copies the paper bot (OFF unless STOCK_LIVE=on)
     const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); return pnl; };
     for (const sym of held) {
-      const p = F.pos[sym], t = qt[sym]; if (!t) continue;
+      const p = F.pos[sym], t = qt[sym] || qAll[sym]; if (!t) continue;   // held trades are managed even with a wide spread
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
       const bid = t.bid * (1 - SLIP); p.lastBid = bid; const age = (now() - p.at) / 60e3;
       let c = null; if (open) { try { c = fomoConf(await getBars(sym), t); } catch (e) {} }
