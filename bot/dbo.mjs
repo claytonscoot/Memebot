@@ -19,8 +19,8 @@ export const DBO = {
 // Same pattern on shorter charts (owner Dec 11: "do the same thing several times a day"). Windows are in candles.
 export const DBO_TF = {
   day: {},
-  h4: {look: 90, minHist: 45, dbGap: 12, hiDays: 12, dayUp: 0.08, minMc: 10e6},
-  h1: {look: 96, minHist: 48, dbGap: 12, hiDays: 12, dayUp: 0.05, minMc: 10e6},
+  h4: {wkBars: 42, look: 90, minHist: 45, dbGap: 12, hiDays: 12, dayUp: 0.08, minMc: 10e6},
+  h1: {wkBars: 168, look: 96, minHist: 48, dbGap: 12, hiDays: 12, dayUp: 0.05, minMc: 10e6},
 };
 export const dboParams = (tf, extra = {}) => ({...DBO, ...(DBO_TF[tf] || {}), ...extra});
 // Group 1h candles into 4h candles (UTC 0/4/8/...).
@@ -59,16 +59,34 @@ export function dboSignal(rows, i, supply, P = DBO) {
   const higher = last3.length === 3 && last3[0].l < last3[1].l && last3[1].l < last3[2].l;
   const ok = P.base === '__none' ? true : P.base === 'double' ? !!dbl : P.base === 'higher' ? higher : (!!dbl || higher);
   if (!ok) return null;
-  return {v: DBO_VERSION, t: d.t, close: d.c, mc, dayUp: d.c / prev.c - 1, volX: vAvg ? d.v / vAvg : null, baseLow, dbl, higher,
+  // old ceiling: the highest high in the look-back window that is still above today's close (TAG: ~$99M)
+  const ceil = Math.max(...win.map(r => r.h));
+  const res = ceil > d.c * 1.03 ? ceil : null;
+  // every-timeframe read (owner Dec 11: "live, one day, one hour, one week ... all time"). Uses all history up to i.
+  const all = rows.slice(0, i + 1), ath = Math.max(...all.map(r => r.h)), atl = Math.min(...all.map(r => r.l));
+  const pivH = []; for (let k = 2; k < i - 1; k++) { const h = rows[k].h; if (h >= rows[k - 1].h && h >= rows[k - 2].h && h >= rows[k + 1].h && h >= (rows[k + 2]?.h ?? 0)) pivH.push(h); }
+  const above = pivH.filter(h => h > d.c * 1.03); const nextCeil = above.length ? Math.min(...above) : null;
+  const room = nextCeil ? nextCeil / d.c - 1 : null; // null = blue sky (no old ceiling above)
+  const athPos = ath > atl ? (d.c - atl) / (ath - atl) : null;
+  const per = P.wkBars || 7; const lowOf = (a, b) => Math.min(...rows.slice(Math.max(0, a), Math.max(0, b)).map(r => r.l).concat([Infinity]));
+  const wkUp = lowOf(i - per + 1, i + 1) > lowOf(i - 4 * per + 1, i - per + 1); // this week's low above the 3 weeks before
+  if (P.minRoom != null && room != null && room < P.minRoom) return null;
+  if (P.needWkUp && !wkUp) return null;
+  if (P.maxAthPos != null && athPos != null && athPos > P.maxAthPos) return null;
+  return {v: DBO_VERSION, t: d.t, res, room, nextCeil, athPos, wkUp, close: d.c, mc, dayUp: d.c / prev.c - 1, volX: vAvg ? d.v / vAvg : null, baseLow, dbl, higher,
     dayLow: d.l, supportLow: Math.min(d.l, ...rows.slice(i - 3, i).map(r => r.l))};
 }
 // Exits (owner rules): stop under support capped at -cap; once +beAt, floor at entry*(1+be); third off at +tp1;
 // the rest trails `trail` from the peak. No time exit. Bars: [{t,o,h,l,c}] after entry. Pessimistic in a bar: stop first.
-export function dboExit(entry, stopPx, bars, X) {
+export function dboExit(entry, stopPx, bars, X, res = null) {
+  // owner exit (TAG, Dec 11): half off early at +halfAt, the rest sold just under the old ceiling (res * resK); no ceiling -> trail
+  const tgt = X.resK && res ? res * X.resK : null;
   let peak = entry, stop = stopPx, sold = 0, got = 0, tookTp = false; const ev = [];
   for (const b of bars) {
     if (b.l <= stop) { const px = Math.min(stop, b.o); got += (1 - sold) * px / entry; ev.push(['stop', b.t, px]); return {ret: got - 1, ev, open: false}; }
     peak = Math.max(peak, b.h);
+    if (tgt && tgt > entry * 1.02 && b.h >= tgt) { if (!tookTp && X.halfAt && tgt >= entry * (1 + X.halfAt)) { tookTp = true; sold = 0.5; got += 0.5 * (1 + X.halfAt); } got += (1 - sold) * tgt / entry; ev.push(['ceiling', b.t, tgt]); return {ret: got - 1, ev, open: false}; }
+    if (!tookTp && X.halfAt && b.h >= entry * (1 + X.halfAt)) { tookTp = true; sold = 0.5; got += 0.5 * (1 + X.halfAt); ev.push(['half', b.t]); }
     if (!tookTp && X.tp1 && b.h >= entry * (1 + X.tp1)) { tookTp = true; sold = X.tp1Frac; got += X.tp1Frac * (1 + X.tp1); ev.push(['tp1', b.t]); }
     if (peak >= entry * (1 + X.beAt)) stop = Math.max(stop, entry * (1 + X.be));
     if (X.trailFrom != null && peak >= entry * (1 + X.trailFrom)) stop = Math.max(stop, peak * (1 - X.trail));
@@ -76,4 +94,29 @@ export function dboExit(entry, stopPx, bars, X) {
   }
   const last = bars.length ? bars[bars.length - 1].c : entry;
   return {ret: got + (1 - sold) * last / entry - 1, ev, open: true};
+}
+
+// qbb-v1 (owner Dec 11 "fix the bot so it would trade like I did"): QUIET BASE then VOLUME BREAKOUT on 1h candles, caught
+// within the hour (TAG: fires 03:00 UTC Dec 11 at $68.5M, an hour before the owner's $81.9M buy). Backtest Dec 11 (200
+// coins, 3% cost): best setting +$0.55/trade on 183 but all from the first half (2nd half -$0.41), median setting -$0.70.
+// Plain late buys (25%+ over the 6h low) lost -$0.65..-$1.20 on ~1,000+. PAPER ONLY.
+export const QBB = {baseH: 24, baseRange: 0.2, baseSwing: 0.03, volX: 20, brk: 0.10, closePos: 0.35, maxLag: 2, minMc: 1e6};
+const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+export function qbbSignal(H, i, supply, P) {
+  for (let lag = 0; lag <= (P.maxLag || 0); lag++) { const s = qbb1(H, i, supply, P, lag); if (s) return {...s, lag}; } return null;
+}
+function qbb1(H, i, supply, P, lag) {
+  if (i < P.baseH + 1 + lag) return null;
+  const b = H.slice(i - lag - P.baseH, i - lag), d = H[i];
+  const bHi = Math.max(...b.map(x => x.h)), bLo = Math.min(...b.map(x => x.l));
+  if (!(bLo > 0) || bHi / bLo - 1 > P.baseRange) return null;           // tight base
+  const sw = med(b.map(x => (x.h - x.l) / x.c));                         // quiet hours
+  if (sw > P.baseSwing) return null;
+  const vMed = med(b.map(x => x.v)); if (!(vMed > 0)) return null;
+  if (!(d.v >= P.volX * vMed)) return null;                              // volume explosion
+  if (!(d.c >= bHi * (1 + P.brk))) return null;                          // closes clearly above the base
+  if ((d.c - d.l) / Math.max(1e-12, d.h - d.l) < P.closePos) return null; // not a wick
+  const mc = d.c * supply; if (!(mc >= P.minMc) || (P.maxMc && mc > P.maxMc)) return null;
+  if (P.minVolUsd && d.v < P.minVolUsd) return null;
+  return {t: d.t, mc, bHi, bLo, volX: d.v / vMed, up: d.c / bHi - 1, sw};
 }

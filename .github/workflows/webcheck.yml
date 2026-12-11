@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          node .github/scripts/dboscan.mjs > check.txt 2>&1 || true
+          (for n in solana base bsc; do NET=$n node .github/scripts/dboscan.mjs; done) > check.txt 2>&1 || true
           tail -50 check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b dboscan-data && cp ../check.txt . && (true) && git add -A
