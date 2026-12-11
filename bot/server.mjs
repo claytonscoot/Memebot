@@ -1504,6 +1504,84 @@ async function withdrawOnce() {
   finally { wdBusy = false; }
 }
 
+// relaysend-v1 (owner Dec 11 12:29-12:30 AM CT "No not kraken move it from the bot wallet" + "Ok" to $30 for the Base bot):
+// one-time bridge of SOL from the bot wallet to the Base bot through Relay deposit addresses (plain SOL transfers only).
+// Runs only when bot/relaysend.json names this exact recipient (REL_TO, hard-coded), buying is paused and no trade is open.
+// Each send is recorded in KV before it goes out, so a restart never sends a leg twice. A $1 test must arrive first.
+const REL_TO = null; // Base bot 0x address, set when the Base thread confirms it
+const REL_API = 'https://api.relay.link', SOL_CHAIN = 792703809, BASE_CHAIN = 8453, SOL_NATIVE = '11111111111111111111111111111111';
+const REL_CUR = {USDC: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', ETH: '0x0000000000000000000000000000000000000000'};
+let relBusy = false;
+async function relaySend() {
+  if (!LIVE || !started || !unlockedKey || relBusy || !REL_TO) return;
+  let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/relaysend.json`, 'utf8')); } catch (e) { return; }
+  if (!req?.id || req.to !== REL_TO || !Array.isArray(req.legs) || now() - Date.parse(req.at || '') > 6 * 3.6e6) return;
+  if (!kv) return;
+  const key = 'rs:' + req.id; let st = {}; try { st = JSON.parse((await kv.get(key)) || '{}'); } catch (e) {}
+  if (st.done || st.stopped) return;
+  relBusy = true;
+  try {
+    if (!readCtl().paused) { say('[relay] waiting: buying is not paused'); return; }
+    const open = Object.entries(stateFiles()).filter(([k, v]) => v && (v.pos || v.pendingTx || v.exitPending)).map(([k]) => k);
+    if (open.length) { say('[relay] waiting: open trade(s) ' + open.slice(0, 3).join(', ')); return; }
+    if ((await kv.get('lock')) !== ME) return;
+    const {Connection, Keypair, PublicKey, SystemProgram, Transaction} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default;
+    const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey)), me = kp.publicKey.toBase58();
+    const conn = new Connection(process.env.HELIUS_URL || process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
+    let solPx = null;
+    try { const q = await jupFetch(`/price/v3?ids=${SOL}`, 8, 'relay sol price'); if (q.ok) solPx = Number((await q.json())[SOL]?.usdPrice); } catch (e) {}
+    if (!(solPx > 0)) throw new Error('no SOL price');
+    const save = async () => kv.set(key, JSON.stringify(st));
+    const quote = async (usdAmt, cur) => {
+      const lamports = Math.round(usdAmt / solPx * 1e9);
+      const r = await fetch(REL_API + '/quote', {method: 'POST', headers: {'content-type': 'application/json'}, signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({user: me, originChainId: SOL_CHAIN, originCurrency: SOL_NATIVE, destinationChainId: BASE_CHAIN, destinationCurrency: REL_CUR[cur], recipient: REL_TO, tradeType: 'EXACT_INPUT', amount: String(lamports), useDepositAddress: true, strict: true, refundTo: me})});
+      const txt = await r.text(); if (!r.ok) throw new Error('quote HTTP ' + r.status + ': ' + txt.slice(0, 200));
+      const j = JSON.parse(txt), dep = (j.steps || []).find(x => x.id === 'deposit');
+      const addr = dep?.depositAddress?.address ?? (typeof dep?.depositAddress === 'string' ? dep.depositAddress : null);
+      const requestId = dep?.requestId || j.steps?.[0]?.requestId;
+      if (typeof addr !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr) || !requestId) throw new Error('quote has no Solana deposit address/request id: ' + txt.slice(0, 300));
+      const outAmt = j.details?.currencyOut?.amountFormatted, outUsd = j.details?.currencyOut?.amountUsd, feeUsd = Object.values(j.fees || {}).reduce((a, x) => a + (Number(x?.amountUsd) || 0), 0);
+      return {lamports, addr, requestId, outAmt, outUsd, feeUsd, cur};
+    };
+    const sendSol = async (to, lamports) => {
+      const {blockhash} = await conn.getLatestBlockhash();
+      const tx = new Transaction({feePayer: kp.publicKey, recentBlockhash: blockhash}).add(SystemProgram.transfer({fromPubkey: kp.publicKey, toPubkey: new PublicKey(to), lamports}));
+      const ix = tx.instructions.length === 1 ? tx.instructions[0] : null;
+      if (!ix || !ix.programId.equals(SystemProgram.programId) || ix.keys[0].pubkey.toBase58() !== me || ix.keys[1].pubkey.toBase58() !== to || lamports > 0.6e9) throw new Error('pre-sign check refused');
+      tx.sign(kp); const sig = await conn.sendRawTransaction(tx.serialize());
+      for (let k = 0; k < 30; k++) { await new Promise(r => setTimeout(r, 2000)); const s0 = (await conn.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (s0?.confirmationStatus) { if (s0.err) throw new Error('failed on chain: ' + JSON.stringify(s0.err) + ' ' + sig); return sig; } }
+      throw new Error('not confirmed after 60 s: ' + sig);
+    };
+    const status = async rid => { try { const r = await fetch(REL_API + '/intents/status/v3?requestId=' + rid, {signal: AbortSignal.timeout(15000)}); return r.ok ? (await r.json()) : null; } catch (e) { return null; } };
+    const legs = [{usd: req.testUsd ?? 1, cur: 'USDC', test: true}, ...req.legs];
+    st.legs ||= [];
+    for (let i = 0; i < legs.length; i++) {
+      const L = legs[i], S0 = st.legs[i] ||= {};
+      if (S0.sentAt && !S0.arrived) { // the next leg waits until Relay delivers this one
+        const s1 = await status(S0.requestId), s = s1?.status;
+        if (s === 'success') { S0.arrived = now(); S0.destTx = s1?.txHashes?.[0] || null; await save(); say(`[relay] leg ${i}${L.test ? ' (test)' : ''} ARRIVED on Base ${S0.destTx || ''}`); continue; }
+        if (s === 'refund' || s === 'failure') { st.stopped = now(); await save(); say(`[relay] leg ${i} ${s}: stopping (a refund goes back to the bot wallet)`); return; }
+        if (now() - S0.sentAt > 30 * 60e3) { st.stopped = now(); await save(); say(`[relay] leg ${i} not delivered after 30 min (status ${s || 'unknown'}): stopping`); }
+        return;
+      }
+      if (S0.sentAt) continue;
+      if (S0.startedAt) { st.stopped = now(); await save(); say(`[relay] leg ${i} was started but not recorded as sent (restart mid-send?): stopping for a manual check`); return; }
+      const q = await quote(L.usd, L.cur || 'USDC');
+      say(`[relay] leg ${i}${L.test ? ' (test)' : ''}: ${(q.lamports / 1e9).toFixed(6)} SOL (~$${L.usd}) -> ${q.outAmt ?? '?'} ${q.cur} on Base (~$${q.outUsd ?? '?'}), Relay fees ~$${q.feeUsd.toFixed(2)}, deposit ${q.addr}, request ${q.requestId}`);
+      const bal = await conn.getBalance(kp.publicKey); if (bal - q.lamports < 0.003e9) throw new Error('not enough SOL left for fees');
+      Object.assign(S0, {startedAt: now(), addr: q.addr, requestId: q.requestId, lamports: q.lamports, outAmt: q.outAmt ?? null, outUsd: q.outUsd ?? null, feeUsd: q.feeUsd}); await save();
+      const sig = await sendSol(q.addr, q.lamports);
+      S0.sentAt = now(); S0.sig = sig; await save();
+      say(`[relay] leg ${i}${L.test ? ' (test)' : ''} SENT: https://solscan.io/tx/${sig}`);
+      return; // next round checks arrival first
+    }
+    st.done = now(); await save(); say('[relay] all legs delivered. Buying stays paused until resume.json.');
+  } catch (e) { say('[relay] stopped this round: ' + String(e.message).slice(0, 240)); }
+  finally { relBusy = false; }
+}
+setTimeout(relaySend, 160e3); setInterval(relaySend, 60e3);
+
 // ---- start ----
 setup();
 await checkWallet();
