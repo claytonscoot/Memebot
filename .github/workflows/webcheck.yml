@@ -13,7 +13,7 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (cp ../.github/scripts/snapcheck.mjs .; node snapcheck.mjs; npm i -s --no-save playwright@1.49.1; cp ../.github/scripts/pagecheck2.mjs .; node pagecheck2.mjs) > check.txt 2>&1 || true
+          (curl -s --compressed $S/state/bounce-data/funnel-flush.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const F=JSON.parse(s);delete F.old;console.log(JSON.stringify(F))})"; curl -s --compressed $S/state/audit-data/funnel.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const F=JSON.parse(s);console.log(JSON.stringify(F.levels));for(const h of F.hunt||[])console.log('H',h.coin,h.conf,h.section);console.log('W',JSON.stringify((F.watchlist||[]).filter(w=>/TWO/.test(w.coin))))})") > check.txt 2>&1 || true
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && (cp ../out/sa.json.gz . || true) && git add -A
