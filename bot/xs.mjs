@@ -178,14 +178,15 @@ export function dailyBuyLimitHit(lossBuys, hasOpen, max) { return (lossBuys || 0
 
 // Job 1d (owner, Dec 4 ~12:07 PM CT; ceiling "Don't go past 18%"): initial stop for NEW buys = normal hourly swing + 3
 // points, never past -18%. The swing-fit buy check blocks a coin whose swing leaves under 2.5 points of cushion (over 15.5%).
-export const SWSTOP_VERSION = 'swstop-v1', SWSTOP_CUSHION = 3, SWSTOP_CEIL = 18, SWSTOP_MIN_CUSHION = 2.5;
+export const SWSTOP_VERSION = 'swstop-v1', SWSTOP_CUSHION = 3, SWSTOP_CEIL = 25, SWSTOP_MIN_CUSHION = 2.5;
 // swstop-min12 (owner Dec 9 6:03 PM CT "I'm tired of selling these small losses we need to go back to the bigger stop"):
 // new trades' stop is never tighter than -12% (swing + 3 when that is bigger, still never past -18%). Env SWSTOP_MIN=0 reverts.
-export const SWSTOP_MIN = Number((typeof process !== 'undefined' && process.env?.SWSTOP_MIN) ?? 18); // Dec 9 10:30 PM CT owner "Move the 12% back to 18%": new trades' stop is -18% (NIO -18..-20%)
-export const swingStopFor = (sw, ceil = SWSTOP_CEIL) => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(ceil, Math.max(SWSTOP_MIN, Math.max(3, sw) + SWSTOP_CUSHION)) * 10) / 10;
+export const SWSTOP_MIN = Number((typeof process !== 'undefined' && process.env?.SWSTOP_MIN) ?? 25); // stop25-v1 (owner Dec 10 8:19 PM CT "Change the stop loss to 25% hard stop" + "37 for two" + "Yes"): new trades -25% (TWO -37%) // Dec 9 10:30 PM CT owner "Move the 12% back to 18%": new trades' stop is -18% (NIO -18..-20%)
+export const swingStopFor = (sw, ceil = SWSTOP_CEIL, min = SWSTOP_MIN) => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(Math.max(ceil, min), Math.max(min, Math.max(3, sw) + SWSTOP_CUSHION)) * 10) / 10;
 export const swingTooBig = (sw, ceil = SWSTOP_CEIL) => sw > ceil - SWSTOP_MIN_CUSHION;
 // Per-coin stop ceiling overrides (owner, Dec 4 ~10:31 PM CT: "just do it for Nio not others"). Every other coin keeps -18%.
-export const SWSTOP_COIN_CEIL = {'7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump': 20, 'BJL6UgRceGFc5JVtX7EPrVQdCbertqNtyVdAFWyHETCH': 22}; // NIO; OPCAT -22% (owner Dec 9 11:22 PM CT "increase it for Opcat": hourly swing ~18%)
+export const SWSTOP_COIN_CEIL = {'7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump': 37}; // stop25-v1: TWO -37% (NIO -20 / OPCAT -22 overrides removed: the -25% default is wider)
+export const SWSTOP_COIN_MIN = {'7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump': 37}; export const swMinFor = mint => SWSTOP_COIN_MIN[mint] ?? SWSTOP_MIN; // NIO; OPCAT -22% (owner Dec 9 11:22 PM CT "increase it for Opcat": hourly swing ~18%)
 export const swCeilFor = mint => SWSTOP_COIN_CEIL[mint] ?? SWSTOP_CEIL;
 
 // ---------- Momentum mode (owner, Dec 4 ~1:03 PM CT: "those are the winners we need to get in ... wait for a slight
