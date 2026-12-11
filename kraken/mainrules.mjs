@@ -76,7 +76,7 @@ export function marketScore(rows) {
 // $1+ net; trades bought at 80+ sell at -25% or when confidence stays under 70 (2 one-minute checks in a row).
 export const R10 = {buyConf: Number(process.env.STK_BUY_CONF ?? 70),   // owner Dec 10 1:53 PM CT: stocks back to 70 (memecoin stays 80)
    maxOpen: 2, maxOpenUntil: Date.parse(process.env.STK_MAX2_UNTIL || '2026-12-11T06:00:00Z'), hiStop: 25, hiExitConf: 70};
-export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: Number(process.env.STK_LOSS_PAUSE_H ?? 1) /* owner Dec 11 7:51 AM CT: wait 1 h (was 6) */, planMin: Number(process.env.STK_PLAN_MIN ?? 60), lowMin: Number(process.env.STK_LOW_MIN ?? 5)};   // owner Dec 10 4:21 PM CT: confidence exit needs a low score for 5 minutes (was 2 checks)
+export const R9 = {stopMin: 18, floorAt: 0.04, floor: 0.03, trailMin: 7, trailMax: 20, netUsd: 1, lossBlockH: 6, planMin: Number(process.env.STK_PLAN_MIN ?? 60), lowMin: Number(process.env.STK_LOW_MIN ?? 5)};   // owner Dec 10 4:21 PM CT: confidence exit needs a low score for 5 minutes (was 2 checks)
 export function swingStopPct9(h1) { return Math.round(Math.min(R.stopCap, Math.max(R9.stopMin, swingStopPct(h1))) * 10) / 10; }
 export function decide9(p, bid, now, cashFree) {
   p.high = Math.max(p.high, bid);
