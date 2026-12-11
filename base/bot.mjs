@@ -38,6 +38,12 @@ const KEY = 'base:paper:v1';
 const DS = 'https://api.dexscreener.com';
 const MIN_MC = 1e6, MIN_LIQ = 50e3, MIN_AGE_H = 24, MAX_TAX = 5, GAS = 0.03, SLIP = 0.003, MAX_RT_COST = 2.5;
 const SIZE_PCT = 0.20, DAY_LOSS = 10, WATCH_N = 25;
+// Owner plans (Dec 11 12:24 AM CT): buy a named coin on a retest of a market cap, with its own exits. PAPER ONLY here
+// (real money for plans is not built). TAG (Tagger) 0x208b...2025: buy ~$18 when MC comes back to $81.9M, stop -10%,
+// sell half at $90M MC, rest on a 7% trail from the best price, or all at $97M MC. The order is valid 24 h.
+// BASE_PLANS (JSON array) replaces this list.
+const PLANS = (() => { try { if (process.env.BASE_PLANS) return JSON.parse(process.env.BASE_PLANS); } catch (e) {}
+  return [{id: 'tag-retest-1', addr: '0x208bf3e7da9639f1eaefa2de78c23396b0682025', sym: 'TAG', buyMc: 81.9e6, usd: 18, stopPct: 10, halfMc: 90e6, trailPct: 7, allMc: 97e6, from: Date.parse('2026-12-11T06:24:00Z'), hours: 24}]; })();
 const SKIP = new Set(['WETH', 'ETH', 'USDC', 'USDBC', 'DAI', 'USDT', 'CBETH', 'WSTETH', 'CBBTC', 'WBTC', 'EURC', 'USDS', 'USDE', 'SUSDE', 'RETH', 'EZETH', 'WEETH', 'LBTC', 'TBTC']);
 const DEAD = new Set(['', '0x0000000000000000000000000000000000000000', '0x000000000000000000000000000000000000dead']);
 
@@ -105,7 +111,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     const ok = Object.values(best).filter(c => c.mc >= MIN_MC && c.liq >= MIN_LIQ && c.ageH >= MIN_AGE_H).sort((a, b) => b.vol24 - a.vol24).slice(0, WATCH_N);
     const all = Object.values(best), nMc = all.filter(c => c.mc >= MIN_MC).length, nLiq = all.filter(c => c.mc >= MIN_MC && c.liq >= MIN_LIQ).length;
     st.funnel = `${list.length} found, ${all.length} priced, ${nMc} at $1M+ MC, ${nLiq} with $50k+ liquidity, ${ok.length} 1 day+ old`;
-    const keep = new Set([...ok.map(c => c.addr), ...Object.keys(S.pos), ...Object.keys(S.real?.pos || {})]);
+    const keep = new Set([...ok.map(c => c.addr), ...Object.keys(S.pos), ...Object.keys(S.real?.pos || {}), ...PLANS.map(x => x.addr.toLowerCase())]);
     for (const a of Object.keys(coins)) if (!keep.has(a)) delete coins[a];
     for (const c of ok) coins[c.addr] = Object.assign(coins[c.addr] || {series: []}, {sym: c.sym, pool: c.pool, poolFee: c.poolFee, ageH: c.ageH, mc: c.mc, liq: c.liq});
     st.lastDiscover = now();
@@ -177,7 +183,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   // ---------- buy check ----------
   const sig = {};
   async function check(addr) {
-    const c = coins[addr]; if (!c.price || S.pos[addr]) return;
+    const c = coins[addr]; if (!c.price || S.pos[addr] || PLANS.some(x => x.addr.toLowerCase() === addr)) return;
     const out = (stage, extra = {}) => (sig[addr] = {sym: c.sym, mc: c.mc, price: c.price, stage, ...extra, t: now()});
     if (c.mc < MIN_MC) return out('market cap under $1M');
     if (c.liq < MIN_LIQ) return out('liquidity under $50k');
@@ -254,6 +260,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   // ---------- manage open trades ----------
   async function manage(addr) {
     const p = S.pos[addr], c = coins[addr]; if (!c || !c.price) return;
+    if (p.plan) return planManage(addr);
     p.last = c.price; p.liq = c.liq; p.hi = Math.max(p.hi, c.price);
     const peak = (p.hi / p.entry - 1) * 100;
     if (peak >= 10) p.stop = Math.max(p.stop, p.entry * (1 + Math.max(1.5, peak / 2) / 100));   // keephalf + break-even floor
@@ -268,6 +275,53 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
       else p.rug = null;
     }
     if (why) sell(addr, why);
+  }
+  // ---------- owner plans (paper) ----------
+  async function planSetup() {
+    S.plans ||= {};
+    for (const P of PLANS) {
+      const a = P.addr.toLowerCase(), ps = (S.plans[P.id] ||= {state: 'waiting', at: now()});
+      if (!ps.chain) {
+        try { st.ds++; const j = await getJson('ds', `${DS}/latest/dex/tokens/${a}`, 1100); const pairs = (j?.pairs || []).sort((x, y) => (y.liquidity?.usd || 0) - (x.liquidity?.usd || 0));
+          const chains = [...new Set(pairs.map(x => x.chainId))], top = pairs[0];
+          ps.chain = top?.chainId || 'not found'; ps.info = top ? {name: top.baseToken?.name, sym: top.baseToken?.symbol, isBase: (top.baseToken?.address || '').toLowerCase() === a, dex: top.dexId, pool: top.pairAddress, mc: top.marketCap || top.fdv, liq: top.liquidity?.usd, ageH: top.pairCreatedAt ? r2((now() - top.pairCreatedAt) / 36e5) : null, price: top.priceUsd, chains, pools: pairs.length} : null;
+          say(`PLAN ${P.sym}: contract ${a} is on ${chains.join(', ') || 'no chain DexScreener knows'}${top ? `; biggest pool ${top.dexId} ${top.baseToken?.symbol}/${top.quoteToken?.symbol}, name "${top.baseToken?.name}", MC ${fmtMc(top.marketCap || top.fdv)}, liquidity $${Math.round(top.liquidity?.usd || 0).toLocaleString()}, pool ${ps.info.ageH} h old, ${pairs.length} pools` : ''}`);
+        } catch (e) { say(`PLAN ${P.sym}: lookup failed (${e.message}), retrying`); continue; }
+      }
+      if (ps.chain === 'base' && !coins[a]) coins[a] = {series: [], sym: P.sym, mc: ps.info?.mc, liq: ps.info?.liq, ageH: ps.info?.ageH, pool: ps.info?.pool, poolFee: 0.3};
+      if (ps.chain === 'base' && !ps.safeLogged) { try { const sf = await safety(a); ps.safeLogged = 1; ps.safe = {ok: sf.ok, why: sf.why, holders: sf.holders, top10: sf.top10, buyTax: sf.buyTax, sellTax: sf.sellTax, lpLocked: sf.lpLocked};
+        say(`PLAN ${P.sym} checks: ${sf.holders || '?'} holders, top 10 wallets ${sf.top10}%, tax ${r2(sf.buyTax)}%/${r2(sf.sellTax)}%, liquidity locked ${sf.lpLocked ?? '?'}%${sf.why.length ? '; flags: ' + sf.why.join('; ') : '; no rug flags'}`); } catch (e) {} }
+    }
+  }
+  async function planCheck() {
+    for (const P of PLANS) {
+      const a = P.addr.toLowerCase(), ps = S.plans?.[P.id], c = coins[a]; if (!ps || ps.chain !== 'base' || !c?.price || !c.mc) continue;
+      if (ps.state !== 'waiting' || S.pos[a]) continue;
+      if (now() > P.from + P.hours * 36e5) { ps.state = 'expired'; say(`PLAN ${P.sym}: no retest to ${fmtMc(P.buyMc)} within ${P.hours} h, order expired`); dirty = true; continue; }
+      if (c.mc > P.buyMc) { ps.wait = `waiting: MC ${fmtMc(c.mc)}, buys at ${fmtMc(P.buyMc)} or lower`; continue; }
+      if (c.safe?.hard) { ps.wait = 'skipped: rug flag ' + c.safe.why.join('; '); continue; }
+      const usd = Math.min(S.cash, P.usd); if (usd < 5) { ps.wait = 'not enough paper cash'; continue; }
+      const fill = c.price * (1 + sideCost(c, usd, c.safe?.buyTax || 0) / 100), qty = (usd - GAS) / fill;
+      S.cash -= usd; S.pos[a] = {sym: P.sym, pool: c.pool, at: now(), entry: c.price, fill, qty, cost: usd, stop: c.price * (1 - P.stopPct / 100), stop0: c.price * (1 - P.stopPct / 100), hi: c.price, liq: c.liq, liq0: c.liq, mc0: c.mc, last: c.price, rug: null, plan: P.id, half: false};
+      ps.state = 'holding'; ps.boughtAt = now(); dirty = true;
+      say(`PLAN PAPER BUY ${P.sym} at ${fmtMc(c.mc)} MC ($${c.price.toPrecision(4)}), $${r2(usd)}; stop -${P.stopPct}%, half at ${fmtMc(P.halfMc)}, rest ${P.trailPct}% trail or all at ${fmtMc(P.allMc)}`);
+    }
+  }
+  function planManage(addr) {
+    const p = S.pos[addr], c = coins[addr], P = PLANS.find(x => x.id === p.plan); if (!P) return;
+    p.last = c.price; p.liq = c.liq; p.hi = Math.max(p.hi, c.price);
+    if (p.half) p.stop = Math.max(p.stop, p.hi * (1 - P.trailPct / 100));
+    let why = null;
+    if (c.mc >= P.allMc) why = `target ${fmtMc(P.allMc)} MC reached`;
+    else if (c.price <= p.stop) why = p.half ? `${P.trailPct}% trail after the half sale` : `stop -${P.stopPct}%`;
+    else if (!p.half && c.mc >= P.halfMc) {
+      const got = valueNow(addr, {...p, qty: p.qty / 2}), costHalf = p.cost / 2, pnl = got - costHalf;
+      p.qty /= 2; p.cost -= costHalf; p.half = true; S.cash += got; S.day.realized += pnl; dirty = true;
+      S.closed.unshift({sym: p.sym, addr, at: p.at, out: now(), mc0: p.mc0, mc1: c.mc, entry: p.entry, exit: c.price, cost: r2(costHalf), got: r2(got), pnl: r2(pnl), pct: r2((got / costHalf - 1) * 100), peak: r2((p.hi / p.entry - 1) * 100), why: `plan: half at ${fmtMc(P.halfMc)} MC`});
+      say(`PLAN PAPER SELL HALF ${p.sym} at ${fmtMc(c.mc)} MC: ${pnl >= 0 ? '+' : ''}$${r2(pnl)}; rest trails ${P.trailPct}%`);
+      return;
+    }
+    if (why) { if (S.plans?.[P.id]) S.plans[P.id].state = 'done'; sell(addr, 'plan: ' + why); }
   }
   function sell(addr, why) {
     const p = S.pos[addr], c = coins[addr] || {}; const got = valueNow(addr, p);
@@ -304,8 +358,10 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     if (busy) return; busy = true;
     try {
       if (now() - st.lastDiscover > 15 * 60e3 && now() - (st.discoverTry || 0) > 5 * 60e3) { st.discoverTry = now(); await discover(); }
+      if (now() - (st.planAt || 0) > 10 * 60e3) { st.planAt = now(); await planSetup(); }
       await prices();
       for (const a of Object.keys(S.pos)) await manage(a);
+      await planCheck();
       if (live.keyOk) await realSync();
       for (const a of Object.keys(coins)) if (!S.pos[a]) await check(a);
       if (live.keyOk && now() - (live.acct.t || 0) > 5 * 60e3) { await live.refresh(); realDay(); }
@@ -320,7 +376,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     const open = Object.entries(S.pos).map(([a, p]) => { const v = valueNow(a, p), c = coins[a] || {}; return {sym: p.sym, addr: a, at: p.at, mc0: p.mc0, mcNow: c.mc, entry: p.entry, now: p.last, usdIn: r2(p.cost), value: r2(v), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stopPct: r2((p.stop / p.entry - 1) * 100), peak: r2((p.hi / p.entry - 1) * 100)}; });
     const wins = S.closed.filter(x => x.pnl > 0), losses = S.closed.filter(x => x.pnl <= 0);
     const avg = xs => xs.length ? r2(xs.reduce((s, x) => s + x.pct, 0) / xs.length) : null;
-    return {mode: 'PAPER', chain: 'Base', strat: STRAT, updated: now(), startedAt: S.startedAt, startUsd: S.startUsd, cash: r2(S.cash), equity: r2(equity()),
+    return {mode: 'PAPER', chain: 'Base', strat: STRAT, plans: PLANS.map(P => ({...P, ...(S.plans?.[P.id] || {}), mcNow: coins[P.addr.toLowerCase()]?.mc ?? null})), updated: now(), startedAt: S.startedAt, startUsd: S.startUsd, cash: r2(S.cash), equity: r2(equity()),
       realized: r2(S.closed.reduce((s, x) => s + x.pnl, 0)), today: r2(dayKey() === S.day.key ? S.day.realized : 0), trades: S.closed.length, wins: wins.length, avgWinPct: avg(wins), avgLossPct: avg(losses),
       open, closed: S.closed.slice(0, 40), equityCurve: S.equity.slice(-200),
       watching: Object.values(sig).sort((a, b) => (b.mc || 0) - (a.mc || 0)),
