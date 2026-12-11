@@ -82,7 +82,7 @@ async function load() {
         el.innerHTML = `<b>Market: ${lvl}</b> · ${known ? (blend != null ? 'score ' + pc(blend) + ' (day ' + pc(r24) + ' ×40%, 12h ' + pc(r12) + ' ×20%, 6h ' + pc(r6) + ' ×20%, this hour ' + pc(r1) + ' ×20% of top coins up)' : Math.round(b * 100) + '% of ' + (m.n || 'top') + ' top coins up this hour') : ''}${m.med1h != null ? ' · typical coin ' + (m.med1h > 0 ? '+' : '') + m.med1h + '% (1h)' : ''}${trend}<br><span class="sub">${net < 15 ? `The market is costing every coin ${15 - net} confidence points vs a healthy market (it gives ${net >= 0 ? '+' : ''}${net} instead of +15; a buy needs 78+)` : 'The market gives every coin the full +15 confidence points'} · ${age} min ago</span>`;
         { /* day-read (owner Dec 8 "hourly isn't a good read of the day"): coins up over 24 h (screener) and the 24-h average of the hourly reading. Display only. */ const cs = (SCR?.coins || []).filter(c => c.breadth2 && Number.isFinite(c.ch24h)), up24 = cs.length ? Math.round(cs.filter(c => c.ch24h > 0).length / cs.length * 100) : null, w = MH.filter(x => x.at > m.at - 864e5 && x.up1h != null), dAvg = w.length ? Math.round(w.reduce((a, x) => a + x.up1h, 0) / w.length * 100) : null; if (up24 != null || dAvg != null) el.innerHTML += `<br><b>Today:</b> ${up24 != null ? up24 + '% of ' + cs.length + ' top coins up over 24 h' : ''}${up24 != null && dAvg != null ? ' · ' : ''}${dAvg != null ? 'hourly reading averaged ' + dAvg + '% over the last 24 h' : ''}`; } } } }
   { const b = await fromServer('audit-data/breaker.json'); const el = $('breakerBox'); if (el) { el.hidden = !b; if (b) { const age = Math.round((Date.now() - b.at) / 60e3); el.innerHTML = `<b>60% loss stop:</b> ${esc(b.status)} · wallet ${usd(b.current)} vs its highest in the last 24 hours ${usd(b.reference)} (down ${b.declinePct.toFixed(1)}%, trips at 60%) · last reading ${age} min ago${b.source && b.source !== 'whole-wallet reading' ? ' (' + esc(b.source) + ')' : ''}${age > 10 ? ' <b class="dn">(stale)</b>' : ''}. It only stops new buys; open trades keep their own stops.`; } } }
-  const ALL = !!$('allDetails')?.open; // Dec 4: the full list renders only when opened (keeps the first load fast)
+  const ALL = SUBTAB !== 'account'; // broker-v1: the full lists render when a sub-tab other than Assets is open // Dec 4: the full list renders only when opened (keeps the first load fast)
   if (ALL) loadFunnel(); loadHealth(); // fomo-off (owner Dec 7 10:20 PM CT): FOMO paper removed; its record is archived on the server
   { const wa = await fromServer('audit-data/wallet-alert.json'); const el = $('walletAlert'); if (el) { el.hidden = !(wa && wa.stale); if (wa && wa.stale) el.textContent = wa.text; } }
   SNAP = snap && Date.now() - snap.at < 30 * 60e3 ? snap : null;
@@ -169,7 +169,7 @@ async function load() {
     $('rejects').innerHTML = rows.map(r => `<tr><td>${esc(r.k)}${r.lo != null ? ` <small>(${r.unit === 'confidence' ? 'scores ' + r.lo + '–' + r.hi : r.lo + '–' + r.hi + ' h old'})</small>` : ''}</td><td>${r.n}</td><td>${r.coins.size}</td><td>${Math.round(r.win / r.n * 100)}%</td><td>${pc(r.gross)}</td><td class="${r.net > 0 ? 'up' : 'dn'}">${pc(r.net)}</td><td>${ago(r.last)}</td></tr>`).join('');
   }
   { const inCoins = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0); if ($('expo') && lastWallet) $('expo').textContent = Math.round(inCoins / lastWallet * 100) + '% in coins'; }
-  $('positions').innerHTML = held.map(b => tickCard(b) + row('posold-' + b.key + '-' + b.S.pos.at, '<span class="sub">More details (older view)</span>', '', cardBody(b))).join('') || '<div class="empty" style="padding:14px">No open trades right now.</div>';
+  $('positions').innerHTML = held.map(b => tickCard(b) + row('posold-' + b.key + '-' + b.S.pos.at, '<span class="sub">More details (older view)</span>', '', cardBody(b))).join('') || '<div class="empty">No open trades right now.</div>';
   // Owner (Dec 6 4:22 PM CT, DOOMSDAY): stopped bots (no reading in 15 min, e.g. under $1M) no longer show as "watching"
   const idle = liveSorted.filter(b => !held.includes(b) && shown.includes(b)).sort((a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1));
   $('nWatch').textContent = idle.length ? '(' + idle.length + ')' : '';
@@ -200,6 +200,12 @@ function renderQuick(live, held, H, wallet, closed) {
   $('qToday').textContent = sgn(todayPnl); $('qToday').className = todayPnl >= 0 ? 'up' : 'dn';
   $('qRisk').textContent = usd(risk) + (wallet ? ' (' + Math.round(risk / wallet * 100) + '%)' : '');
   $('qTrades').textContent = buys;
+  { // broker-v1 (owner Dec 10 9:21 PM CT): broker-style account box
+    const o = $('qOpen'); if (o) { const ci = held.reduce((a, b) => a + (b.S.pos.capIn ?? b.S.pos.cost), 0); o.textContent = held.length ? sgn(openPnl) + ' ' + (ci ? (openPnl >= 0 ? '+' : '−') + Math.abs(openPnl / ci * 100).toFixed(2) + '%' : '') : '0.00'; o.className = openPnl > 0 ? 'up' : openPnl < 0 ? 'dn' : ''; }
+    if ($('qCash')) $('qCash').textContent = wallet != null ? usd(Math.max(0, wallet - risk)) : '–';
+    if ($('qNPos')) $('qNPos').textContent = held.length;
+    const rl = $('qRiskLvl'); if (rl) { const f = wallet ? risk / wallet : 0, br = !!($('breakerBox') && !$('breakerBox').hidden && /trip|paus/i.test($('breakerBox').textContent)); const [t, c] = br ? ['Paused', 'dn'] : f > 0.75 ? ['High', 'dn'] : f > 0.4 ? ['Medium', ''] : ['Safe', 'up']; rl.textContent = t; rl.className = c; rl.title = Math.round(f * 100) + '% of the wallet is in open trades'; }
+    const qt = $('qToday'); if (qt && wallet) qt.textContent = sgn(todayPnl) + ' ' + (todayPnl >= 0 ? '+' : '−') + Math.abs(todayPnl / Math.max(1, wallet - todayPnl) * 100).toFixed(2) + '%'; }
   const fresh = b => Date.now() - (b.S.updated || 0) < 3 * 60e3;
   const byV1 = (a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1);
   // lossout-v1 (owner Dec 8 8:25 PM CT "we shouldn't see any on this list that we've lost from today"): coins with a losing
@@ -243,13 +249,21 @@ function renderQuick(live, held, H, wallet, closed) {
   // owner (Dec 5 12:51 PM CT): show how much money is in each open trade, plus a total line for all of them.
   const totIn = held.reduce((a, b) => a + (b.S.pos.capIn ?? b.S.pos.cost), 0), totNow = held.reduce((a, b) => a + (b.S.pos.value ?? b.S.pos.cost), 0), totOut = held.reduce((a, b) => a + (b.S.pos.outSoFar || 0), 0), totPnl = totNow + totOut - totIn;
   const totRow = held.length ? `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${held.length > 1 ? 'All ' + held.length + ' open trades' : '1 open trade'} (total)</b><span class="sub money">${usd(totIn)} in → worth ${usd(totNow)} now${totOut ? ' + ' + usd(totOut) + ' already sold' : ''}</span></div><div class="r" style="text-align:right"><b class="${totPnl >= 0 ? 'up' : 'dn'}">${sgn(totPnl)}</b>${pctPill(totIn ? totPnl / totIn * 100 : 0)}</div></div></div>` : '';
-  $('qPos').innerHTML = totRow + held.map(b => { const S = b.S, p = S.pos, capIn = p.capIn ?? p.cost, pnl = (p.value ?? p.cost) + (p.outSoFar || 0) - capIn, ch = capIn ? pnl / capIn * 100 : 0;
+  $('qPos').innerHTML = held.map(b => { const S = b.S, p = S.pos, capIn = p.capIn ?? p.cost, pnl = (p.value ?? p.cost) + (p.outSoFar || 0) - capIn, ch = capIn ? pnl / capIn * 100 : 0;
     const st = p.half ? 'third sold, rest trails 12%' : p.locked ? 'profit lock on' : p.stopFloor >= p.entry ? 'stop at break-even +1.5%' : p.stopFloor ? 'stop ' + ((p.stopFloor / p.entry - 1) * 100).toFixed(1) + '%' : 'stop –';
     // owner (Dec 5 7:36 AM CT): tap a position to open its full trade card right here (no scrolling to "Show all tickers")
     const k = 'qp-' + b.key + '-' + p.at, open = OPEN_POS.has(k) ? ' open' : '';
-    return `<details class="row fold" data-k="${esc(k)}"${open}><summary><div class="l"><b>${esc(b.name.replace(/ \((auto-added|bounce watch)\)$/, ''))}</b><span class="sub money">${usd(capIn)} in → worth ${usd(p.value ?? p.cost)} now${p.outSoFar ? ' + ' + usd(p.outSoFar) + ' already sold' : ''}</span><span class="sub">${addsWithQty(p).length ? 'avg buy ' : 'bought '}${mcOnly(S, buyPx(p))} → now ${mcOnly(S, S.price)} · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div><div class="r"><b class="${pnl >= 0 ? 'up' : 'dn'}">${sgn(pnl)}</b>${pctPill(ch)}</div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary><div class="more">${tickCard(b)}</div></details>`; }).join('')
+    const nm0 = b.name.replace(/ \((auto-added|bounce watch)\)$/, '');
+    return `<details data-k="${esc(k)}"${open}><summary><div class="sym"><span class="dot">${esc(nm0.replace(/^\$/, '').slice(0, 1).toUpperCase())}</span><div style="min-width:0"><b>${esc(nm0)}</b><span class="nm">${mcOnly(S, S.price)} MC · ${esc(st)}${S.exitPending ? ' · SELLING' : ''}</span></div></div><div style="text-align:right"><b>${usd(p.value ?? p.cost)}</b><span class="nm" style="margin-left:auto">${usd(capIn)} in</span></div><div style="text-align:right" class="${pnl >= 0 ? 'up' : 'dn'}"><b>${sgn(pnl)}</b><span style="display:block;font-size:13px">${(ch >= 0 ? '+' : '') + ch.toFixed(2)}%</span></div></summary><div class="card">${tickCard(b)}</div></details>`; }).join('')
     || '<div class="empty" style="padding:14px">No open trades right now.</div>';
 }
+let SUBTAB = 'account'; // broker-v1 sub-tabs of the Real tab: account (Assets), hunt, trades, more
+try { const v = localStorage.getItem('memebotSub'); if (v) SUBTAB = v; } catch (e) {}
+function showSub(v, reload) { SUBTAB = v; try { localStorage.setItem('memebotSub', v); } catch (e) {}
+  document.querySelectorAll('#realView > [data-sub]').forEach(el => { el.hidden = el.dataset.sub !== v; });
+  document.querySelectorAll('#subtabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.sub === v)); if (reload) load(); }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#subtabs button'); if (b) showSub(b.dataset.sub, true); });
+showSub(SUBTAB, false);
 const OPEN_POS = new Set(); // keeps a tapped position open across the 1-minute refresh
 document.addEventListener('toggle', e => { const k = e.target?.dataset?.k; if (k) { if (e.target.open) OPEN_POS.add(k); else OPEN_POS.delete(k); } }, true);
 document.addEventListener('toggle', e => { if (e.target && e.target.id === 'allDetails' && e.target.open) load(); }, true);

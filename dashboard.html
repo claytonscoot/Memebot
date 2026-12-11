@@ -160,35 +160,109 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <div class="view" id="realView">
 <!-- Dec 4 (owner): one-screen default view. Display only: nothing here changes how the bots trade. -->
 <div id="mktBar" hidden style="margin:8px 0;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.4"></div>
-<section class="hero" id="quick">
-  <div class="tiny"><span class="tag">REAL MONEY</span> Account</div>
-  <div class="minis">
-    <div><span>Wallet</span><b id="qWallet">–</b></div>
-    <div><span>Today (CT)</span><b id="qToday">–</b></div>
-    <div><span>In open trades</span><b id="qRisk">–</b></div>
-    <div><span>Buys today</span><b id="qTrades">–</b></div>
+<!-- broker-v1 (owner Dec 10 9:21 PM CT "I want the same look for the Memebot dash or top page. But find a way to keep all the info we have use more tabs"): navy account box + My Positions like the Alpaca tab; everything else moved into sub-tabs. Display only. -->
+<style>
+#realView .acct{background:#0f1a33;color:#fff;border-radius:16px;padding:16px;margin:10px 0}
+#realView .acct .lab{color:#9aa6c0;font-size:13px}
+#realView .acct .up{color:#3ddc97}#realView .acct .dn{color:#ff4d6d}
+#realView .acct .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px 10px;margin-top:16px}
+#realView .acct .grid b{display:block;font-size:18px;margin-top:2px}
+#realView .acct .r{text-align:right}
+#realView .acct .sub,#realView .acct .now{color:#9aa6c0}#realView .acct .now b{color:#fff}#realView .acct a{color:#8fb4ff}
+#realView .pos{background:#0f1a33;color:#fff;border-radius:16px;padding:14px 0 4px;margin:10px 0}
+#realView .pos h2{margin:0 16px 8px;font-size:20px;color:#fff}
+#realView .pos .hd{display:grid;grid-template-columns:1.6fr 1fr 1fr;padding:0 16px 6px;color:#9aa6c0;font-size:13px}
+#realView .pos details{border-top:1px solid #1e2b4a}
+#realView .pos summary{list-style:none;display:grid;grid-template-columns:1.6fr 1fr 1fr;align-items:center;padding:12px 16px;cursor:pointer}
+#realView .pos summary::-webkit-details-marker{display:none}
+#realView .pos .sym{display:flex;gap:10px;align-items:center;min-width:0}
+#realView .pos .dot{width:34px;height:34px;border-radius:50%;background:#7b4bd6;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+#realView .pos .nm{color:#9aa6c0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;display:block}
+#realView .pos .up{color:#3ddc97}#realView .pos .dn{color:#ff4d6d}
+#realView .pos .card{background:var(--bg);color:var(--ink);margin:0 10px 10px;border-radius:12px;padding:4px}
+#realView .pos .empty{padding:12px 16px;color:#9aa6c0}
+#realView .acct #switchBox,#realView .acct #walletAlert{background:#16233f!important;color:#c9d3ea}
+.subtabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 4px;scrollbar-width:none}
+.subtabs button{font:inherit;font-weight:700;font-size:15px;white-space:nowrap;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--rule);background:var(--panel);color:var(--mute)}
+.subtabs button[aria-pressed=true]{background:#0f1a33;color:#fff;border-color:#0f1a33}
+</style>
+<div class="subtabs" id="subtabs" role="tablist">
+  <button data-sub="account" aria-pressed="true">Assets</button>
+  <button data-sub="hunt" aria-pressed="false">Hunt</button>
+  <button data-sub="trades" aria-pressed="false">Sales &amp; history</button>
+  <button data-sub="more" aria-pressed="false">More</button>
+</div>
+<div data-sub="account">
+<section class="acct" id="quick">
+  <div class="lab"><span class="tag">REAL MONEY</span> Net Account Value · Memecoins</div>
+  <div id="qWallet" style="font-size:40px;font-weight:700;margin-top:4px">–</div>
+  <div style="font-size:15px;margin-top:2px"><span class="lab">Day's P&amp;L (CT)</span> <b id="qToday">–</b></div>
+  <div class="grid">
+    <div style="grid-column:span 2"><span class="lab">Open P&amp;L</span><b id="qOpen">–</b></div>
+    <div class="r"><span class="lab">Market Value</span><b id="qRisk">–</b></div>
+    <div><span class="lab">Cash Balance</span><b id="qCash">–</b></div>
+    <div><span class="lab">Buys today</span><b id="qTrades">–</b></div>
+    <div class="r"><span class="lab">Risk Level</span><b id="qRiskLvl">–</b></div>
   </div>
-  <div id="qAll" class="now" style="margin:8px 0 2px;font-size:15px"></div>
-  <div id="eqChart" hidden style="margin:8px 0;padding:10px 12px;border-radius:12px;background:var(--panel)"></div>
-  <div class="now sub" style="margin:2px 0 4px;font-size:13px;word-break:break-all">Bot wallet: <span id="botAddr">8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra</span> <button type="button" id="copyAddr" style="margin-left:6px;padding:4px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-size:13px">Copy</button> <a href="https://solscan.io/account/8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra" target="_blank" rel="noopener">Solscan</a></div>
-<script>document.getElementById('copyAddr').onclick = function () { var b = this, t = document.getElementById('botAddr').textContent; try { navigator.clipboard.writeText(t).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); }); } catch (e) { var r = document.createRange(); r.selectNodeContents(document.getElementById('botAddr')); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } };</script>
+  <div id="qAll" class="now" style="margin:12px 0 2px;font-size:14px"></div>
   <div id="switchBox" class="now" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
 <div id="walletAlert" class="now dn" hidden style="margin:8px 0;padding:10px;border-radius:10px;background:var(--panel)"></div>
 <div id="pauseBox" class="pausebox"></div>
 <div id="breakerBox" class="now sub" hidden style="margin:6px 0;font-size:13px"></div>
 </section>
-<h2 class="sec">Current positions <span class="sub">(tap for details)</span></h2>
-<div class="list" id="qPos"></div>
+<section class="pos">
+  <h2>My Positions (<span id="qNPos">0</span>)</h2>
+  <div class="hd"><span>Coin</span><span style="text-align:right">Value / In</span><span style="text-align:right">Open P&amp;L</span></div>
+  <div id="qPos"></div>
+</section>
+<div id="eqChart" hidden style="margin:8px 0;padding:10px 12px;border-radius:12px;background:var(--panel)"></div>
 <h2 class="sec">Most likely to buy (next hour) <span class="sub" id="qBuyNote"></span></h2>
 <div class="list" id="topBuy"></div>
+</div>
+<div data-sub="trades" hidden>
 <!-- Dec 4 (owner): recent sales near the top, losses in red. Display only. -->
-<details class="row fold" id="salesFold"><summary><div class="l"><b>Recent sales</b><span class="sub" id="salesNote">Sold trades, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<details class="row fold" id="salesFold" open><summary><div class="l"><b>Recent sales</b><span class="sub" id="salesNote">Sold trades, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more"><div class="list" id="qSales"></div></div></details>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<details class="row fold"><summary><div class="l"><b>Whole trades</b><span class="sub" id="wholeSub">First buy, adds and every sell counted together</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="list" id="wholeTrades"></div>
+<div class="empty" id="wholeE">No whole trades closed yet. They start counting from Dec 3.</div></div></details>
+<details class="row fold"><summary><div class="l"><b>History</b><span class="sub">Each sell, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="list" id="trades"></div>
+<div class="empty" id="tradesE">No trades yet.</div></div></details>
+<details class="row fold"><summary><div class="l"><b>Where the money went</b><span class="sub">Deposits, SOL price, fees, trades</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+  <div class="more"><div class="scroll"><table><tbody id="money"></tbody></table></div><p class="note" id="moneyNote">Loading the wallet history…</p>
+  <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits.</p></div></details>
+<details class="row fold" hidden><summary><div class="l"><b>Open trades (older view)</b><span class="sub">Same trades as Current positions at the top</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="ticker" id="ticker" hidden></div>
+<div class="list" id="positions"></div></div></details>
+</div>
+<div data-sub="hunt" hidden>
+<div class="strip" id="strip" hidden></div>
+<details class="row fold" open><summary><div class="l"><b>Hunt board</b><span class="sub">Which coins the bots are hunting, and why</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div id="huntBoard"></div></div></details>
+<details class="row fold"><summary><div class="l"><b>Bots watching <span class="sub" id="nWatch" style="display:inline"></span></b><span class="sub">Every coin a bot is watching right now</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+<div class="more"><div class="list" id="bots"></div></div></details>
+<details class="row fold"><summary><div class="l"><b>Skipped buys, checked afterwards</b><span class="sub" id="rejSum">Research only. Loading…</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
+  <div class="more"><div class="scroll"><table><thead><tr><th>Rule that blocked the buy</th><th>Settled</th><th>Coins</th><th>Hit +10% first</th><th>Avg move (gross)</th><th>After ~3% costs</th><th>Last seen</th></tr></thead><tbody id="rejects"></tbody></table></div>
+  <p class="note">Each skipped buy is followed for up to 6 h: +10% first counts +10%, −5% first counts −5%, otherwise its move at 6 h. "After costs" takes off about 3% for a round trip. Positive after costs means the rule may be blocking good buys; negative means it is saving money. Same coin within 30 min counts once. Kept for 48 h. Research only: it never changes a trade.</p></div>
+</details>
+</div>
+<div data-sub="more" hidden>
 <details class="row fold" id="fomoFold"><summary><div class="l"><b>FOMO stocks (paper only)</b><span class="sub" id="fomoNote">Buys and sells stocks that are running today. No real money.</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more"><div id="fomoBox" style="padding:8px 14px"></div></div></details>
-<details class="row fold" id="allDetails"><summary><div class="l"><b>Show all tickers and details</b><span class="sub" id="allNote">Every coin watched, full trade cards, hunt board, skipped buys, history</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more" id="allMore">
-<div class="strip" id="strip" hidden></div>
 <details class="row fold"><summary><div class="l"><b>Account details</b><span class="sub">Wallet total, closed vs open results, win rate, server health</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more"><section class="hero">
   <div class="tiny"><span class="tag">REAL MONEY</span> Bot wallet total</div>
@@ -208,31 +282,11 @@ details[open]>summary .chev{transform:rotate(180deg)}
   <div class="bar"><i id="prog" style="width:0"></i></div>
   <p class="note" id="progT" style="margin-top:6px"></p>
 </section></div></details>
-
-<details class="row fold" hidden><summary><div class="l"><b>Open trades (older view)</b><span class="sub">Same trades as Current positions at the top</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more"><div class="ticker" id="ticker" hidden></div>
-<div class="list" id="positions"></div></div></details>
-<details class="row fold"><summary><div class="l"><b>Hunt board</b><span class="sub">Which coins the bots are hunting, and why</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more"><div id="huntBoard"></div></div></details>
-<details class="row fold"><summary><div class="l"><b>Bots watching <span class="sub" id="nWatch" style="display:inline"></span></b><span class="sub">Every coin a bot is watching right now</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more"><div class="list" id="bots"></div></div></details>
-<details class="row fold"><summary><div class="l"><b>Skipped buys, checked afterwards</b><span class="sub" id="rejSum">Research only. Loading…</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-  <div class="more"><div class="scroll"><table><thead><tr><th>Rule that blocked the buy</th><th>Settled</th><th>Coins</th><th>Hit +10% first</th><th>Avg move (gross)</th><th>After ~3% costs</th><th>Last seen</th></tr></thead><tbody id="rejects"></tbody></table></div>
-  <p class="note">Each skipped buy is followed for up to 6 h: +10% first counts +10%, −5% first counts −5%, otherwise its move at 6 h. "After costs" takes off about 3% for a round trip. Positive after costs means the rule may be blocking good buys; negative means it is saving money. Same coin within 30 min counts once. Kept for 48 h. Research only: it never changes a trade.</p></div>
-</details>
-<details class="row fold"><summary><div class="l"><b>Whole trades</b><span class="sub" id="wholeSub">First buy, adds and every sell counted together</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more"><div class="list" id="wholeTrades"></div>
-<div class="empty" id="wholeE">No whole trades closed yet. They start counting from Dec 3.</div></div></details>
-<details class="row fold"><summary><div class="l"><b>History</b><span class="sub">Each sell, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-<div class="more"><div class="list" id="trades"></div>
-<div class="empty" id="tradesE">No trades yet.</div></div></details>
-<details class="row fold"><summary><div class="l"><b>Where the money went</b><span class="sub">Deposits, SOL price, fees, trades</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
-  <div class="more"><div class="scroll"><table><tbody id="money"></tbody></table></div><p class="note" id="moneyNote">Loading the wallet history…</p>
-  <p class="note">The big number is everything in the bot wallet right now. Closed trades + open trades = what the bots made or lost trading. The rest of the gap to what you put in is SOL's own price move, network fees and refundable coin-account deposits.</p></div></details>
-</div></details>
-<p class="note mono">Bot wallet: <span id="addr">–</span></p>
+<div class="now sub" style="margin:10px 0 4px;font-size:13px;word-break:break-all">Bot wallet: <span id="botAddr">8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra</span> <button type="button" id="copyAddr" style="margin-left:6px;padding:4px 10px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-size:13px">Copy</button> <a href="https://solscan.io/account/8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra" target="_blank" rel="noopener">Solscan</a><span id="addr" hidden></span></div>
+<script>document.getElementById('copyAddr').onclick = function () { var b = this, t = document.getElementById('botAddr').textContent; try { navigator.clipboard.writeText(t).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); }); } catch (e) { var r = document.createRange(); r.selectNodeContents(document.getElementById('botAddr')); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } };</script>
 <div class="controls"><button class="go" id="refreshBtn">Refresh</button></div>
 <p class="note">Updates about every minute. Tap any row to see its details.</p>
+</div>
 </div>
 <div class="view" id="testView" hidden>
 <p class="note"><span class="tag test-tag">PRACTICE ONLY</span> Nothing on this tab uses real money.</p>
@@ -312,7 +366,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <details class="row fold"><summary><div class="l"><b>Rules and details</b><span class="sub">How it trades, bot log</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
 <div class="more" style="padding:8px 14px"><p class="note" id="sfRules"></p><pre id="sfLog" style="white-space:pre-wrap;font-size:12px"></pre></div></details>
 </div>
-<script src="dashboard.js?v=20261210c78"></script>
+<script src="dashboard.js?v=20261210brk"></script>
 <script src="kraken-tab.js?v=20261210t"></script>
 </body>
 </html>
