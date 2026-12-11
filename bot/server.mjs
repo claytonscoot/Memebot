@@ -302,6 +302,12 @@ async function bounceWatch() {
     if (upBoth) { cands.push({mint: c.mint, symbol: c.symbol, score: Math.max(sc.stale ? 0 : sc.score, HOT_SCORE), pool: watch[c.mint]?.pool || c.pool || '', hot: true, upBoth: true, swing: sc.swing ?? null}); continue; }
     if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
+  // pick-v1 (owner Dec 10 9:19 PM CT "Why is zcat not being looked at"): coins the owner names in rotate-now.json `mints` are
+  // candidates even when their discovery score is low (still safe, $1M+, not banned, not loss-blocked).
+  try { const rq = JSON.parse(fs.readFileSync(`${ROOT}/bot/rotate-now.json`, 'utf8')); if (now() - Date.parse(rq.at || '') < 3 * 3.6e6) for (const m of rq.mints || []) {
+    if (cands.some(c => c.mint === m) || hunt.some(h => h.mint === m) || BANNED.has(m) || fmem[m]?.lossBlockUntil > now()) continue;
+    const r = scrRow[m], mc = mcOf(m); if (!r?.safe || !(mc >= MINMC_USD)) continue; const sc = scoreOf(m, r.symbol); FUNNEL.scores[m] = sc;
+    cands.push({mint: m, symbol: r.symbol, score: Math.max(sc.stale ? 0 : sc.score, FUNNEL_P.promoteMin), pool: watch[m]?.pool || '', owner: true, swing: sc.swing ?? null}); } } catch (e) {}
   for (const h of hunt) FUNNEL.scores[h.mint] = scoreOf(h.mint, h.name);
   const dipHunt = hunt.filter(h => h.dip), normHunt = hunt.filter(h => !h.dip);
   const dec = rotate({cands, hunt: normHunt, mem: fmem, slots: MAX_BOUNCE - (DIP_ON ? DIP_SLOTS : 0)});
