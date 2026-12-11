@@ -10,9 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          node .github/scripts/dailydump.mjs > check.txt 2>&1 || true
+          node .github/scripts/coinlook.mjs solana FeR8VBqNRSUD5NtXAj2n3j1dAHkZHfyDktKuLXD4pump > check.txt 2>&1 || true
           tail -50 check.txt
       - run: |
-          git init -q d && cd d && git checkout -q -b daily-data && cp ../check.txt . && (cp ../daily.json.gz . || true) && git add -A
+          git init -q d && cd d && git checkout -q -b coinlook-data && cp ../check.txt . && (cp ../daily.json.gz . || true) && git add -A
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm daily
-          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git daily-data
+          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git coinlook-data
