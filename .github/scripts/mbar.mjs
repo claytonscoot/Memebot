@@ -1,0 +1,10 @@
+const S='https://memebot-live-bots.onrender.com/state/';
+const j=async f=>{try{const r=await fetch(S+f);return r.ok?await r.json():('HTTP '+r.status);}catch(e){return 'ERR '+e.message;}};
+const now=Date.now();
+const h=await j('audit-data/market-hot-history.json');
+if(Array.isArray(h)){console.log('HOT n',h.length);for(const e of h.slice(-4))console.log('HOT',new Date(e.at).toISOString(),'ageMin',((now-e.at)/6e4).toFixed(1),JSON.stringify({n:e.n,up1h:e.up1h,med1h:e.med1h,up24:e.up24}));} else console.log('HOT',typeof h==='string'?h:JSON.stringify(h).slice(0,300));
+const m=await j('audit-data/market-history.json');
+if(Array.isArray(m)){const e=m[m.length-1];console.log('MKT n',m.length,new Date(e.at||e.t).toISOString(),JSON.stringify(e).slice(0,200));} else console.log('MKT',String(m).slice(0,200));
+const hi=await j('audit-data/history.json');
+const arr=Array.isArray(hi)?hi:(hi?.sales||hi?.trades||[]);
+console.log('HIST n',arr.length);for(const s of arr.slice(-12))console.log('SALE',JSON.stringify(s).slice(0,260));
