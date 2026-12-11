@@ -14,6 +14,32 @@
   const keepOpen = (id, html) => { const box = g(id); if (!box) return; const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.k)); box.innerHTML = html; for (const d of box.querySelectorAll('details')) if (open.has(d.dataset.k)) d.open = true; };
   const RULES = 'Trades the real Alpaca account directly (no paper bot). After hours it also checks the most-traded stocks that have a live price. Finds stocks up 5%+ today ($0.10 and up, penny stocks OK) that are still rising; buys at confidence 70+ (the stock’s own momentum, trend, volume and spread; the overall market is not counted). Size grows with confidence: 70 = 10% of the account, 80 = 20%, 90 = 60%, 100 = everything (never more than the cash). It buys right at the signal, with a limit just above the ask. Stop −25%; once up +4% it never sells under +3% and trails under the best price; keeps half the best gain after +10%; adds $10 at every +15%; sells when confidence stays under 60 (bought at 70–79) or under 70 (bought at 80+); a winning sale needs $1+; after a loss, 6 h pause on that stock. Real money: no new buys after a $10 loss in a day. Trades 24/5 (Sun 7 PM – Fri 7 PM CT).';
   let busy = false, lastOk = 0, lastPx = null;
+  // Owner Dec 10 8:49 PM CT: open trades look like a stock app: ticker + company name, big live price, Today and After-hours
+  // change, a price chart (dashed = our buy price, red dotted = stop), then the bot's own numbers. Tap for the details.
+  const chg = (d, base, label) => { if (d == null || !base) return ''; const c = d >= 0 ? 'up' : 'dn'; return `<div class="${c}" style="font-size:15px;font-weight:600;margin-top:2px">${d >= 0 ? '▲' : '▼'} $${Math.abs(d) >= 1 ? Math.abs(d).toFixed(2) : Math.abs(d).toFixed(3)} (${(Math.abs(d) / base * 100).toFixed(2)}%) <span style="color:inherit;opacity:.75;font-weight:400">${label}</span></div>`; };
+  function miniChart(pts, entry, stop, up) {
+    if (!pts || pts.length < 2) return '<div class="sub" style="padding:6px 0">Chart: collecting prices…</div>';
+    const W = 340, H = 140, T = 6, B = 6, vals = pts.map(q => q[1]).concat([entry]), lo0 = Math.min(...vals), hi0 = Math.max(...vals), pad = (hi0 - lo0) * 0.06 || hi0 * 0.01, lo = lo0 - pad, hi = hi0 + pad;
+    const t0 = pts[0][0], t1 = pts[pts.length - 1][0], x = t => (t - t0) / Math.max(1, t1 - t0) * W, y = v => T + (hi - v) / Math.max(1e-9, hi - lo) * (H - T - B);
+    const line = pts.map((q, i) => (i ? 'L' : 'M') + x(q[0]).toFixed(1) + ' ' + y(q[1]).toFixed(1)).join(' '), col = up ? 'var(--up)' : 'var(--dn)';
+    const st = stop && stop > lo && stop < hi ? `<line x1="0" x2="${W}" y1="${y(stop).toFixed(1)}" y2="${y(stop).toFixed(1)}" stroke="var(--dn)" stroke-dasharray="2 3" stroke-width="1"/>` : '';
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;margin:8px 0 2px" role="img" aria-label="Price chart"><line x1="0" x2="${W}" y1="${y(entry).toFixed(1)}" y2="${y(entry).toFixed(1)}" stroke="currentColor" opacity=".45" stroke-dasharray="4 3" stroke-width="1"/>${st}<path d="${line}" stroke="${col}" fill="none" stroke-width="1.8"/><circle cx="${x(t1).toFixed(1)}" cy="${y(pts[pts.length - 1][1]).toFixed(1)}" r="3" fill="${col}"/></svg><div class="sub" style="font-size:12px">Since ${ct(t0)} CT · dashed = bought ${px(entry)}${st ? ' · red dots = stop ' + px(stop) : ''}</div>`;
+  }
+  function stockCard(p, pp, C, sess, _l, _r, more) {
+    const reg = /regular/.test(sess || ''), now = p.now, prev = C.prevClose, close = C.dayClose;
+    const today = reg ? (prev ? now - prev : null) : (close && prev ? close - prev : null), after = !reg && close ? now - close : null;
+    const ahLabel = /overnight/.test(sess || '') ? 'Overnight' : /pre/.test(sess || '') ? 'Pre-market' : 'After-hours';
+    const stopPx = pp ? p.entry * (1 - pp.stopPct / 100) : null;
+    const pts = (C.chart || []).slice(); if (now && pts.length) pts.push([Date.now(), now]);
+    const k = 'o' + p.base, open = '';
+    return `<details class="row" data-k="${e(k)}"${open}><summary style="display:block;padding:12px 14px">`
+      + `<div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px;letter-spacing:.04em">${e(p.base)}</b>${p.selling ? ' <span class="dn" style="font-size:12px;font-weight:700">SELLING</span>' : ''}<div style="font-size:19px;font-weight:700;line-height:1.2;margin-top:2px">${e(C.name || p.base)}</div></div>${CHEV}</div>`
+      + `<div style="font-size:34px;font-weight:700;margin-top:4px">${px(now)}</div>`
+      + chg(today, prev, 'Today') + chg(after, close, ahLabel)
+      + miniChart(pts, p.entry, stopPx, now >= p.entry)
+      + `<div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--rule)"><div class="sub money">Your trade: ${usd(p.usdIn)} in → ${usd(p.usdIn + p.pnl)} now<br>${p.qty} sh · bought ${px(p.entry)}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</div><div style="text-align:right"><b class="${cls(p.pnl)}" style="font-size:18px;display:block">${sgn(p.pnl)}</b>${pct(p.pct)}</div></div>`
+      + `</summary><div class="more" style="padding:4px 14px 12px">${more}</div></details>`;
+  }
   const DEPOSIT = 100, DEP_AT = Date.parse('2026-12-10T18:47:00Z');   // owner's $100 ACH deposit; real trading on 12:47 PM CT Dec 10
   const agoTxt = ms => ms < 90e3 ? Math.round(ms / 1000) + ' sec ago' : Math.round(ms / 60e3) + ' min ago';
   setInterval(() => { const a = g('sfAgo'); if (a && lastOk) a.innerHTML = `Updated ${agoTxt(Date.now() - lastOk)}${lastPx ? ' · last price ' + agoTxt(Date.now() - lastPx) : ''}${Date.now() - lastOk > 150e3 ? ' <span class="dn">(not refreshing; pull down to reload)</span>' : ''}`; }, 1000);
@@ -54,8 +80,9 @@
       const paperOf = b => F.open.find(p => p.base === b);
       const tIn = RO.reduce((a, p) => a + p.usdIn, 0), tPnl = RO.reduce((a, p) => a + p.pnl, 0);
       const totRow = RO.length ? `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${RO.length > 1 ? 'All ' + RO.length + ' open trades' : '1 open trade'} (total)</b><span class="sub money">${usd(tIn)} in → worth ${usd(tIn + tPnl)} now</span></div><div class="r" style="text-align:right"><b class="${cls(tPnl)}">${sgn(tPnl)}</b>${pct(tIn ? tPnl / tIn * 100 : 0)}</div></div></div>` : '';
-      keepOpen('sfPos', RO.length ? totRow + RO.map(p => { const pp = paperOf(p.base); return row('o' + p.base,
-        `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now <b>${px(p.now)}</b>${p.src === "alpaca" ? " (real price from Alpaca)" : ""}${p.selling ? " · <span class=\"dn\">SELLING</span>" : ""}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
+      const CARDS = K.cards || {};
+      keepOpen('sfPos', RO.length ? totRow + RO.map(p => { const pp = paperOf(p.base); return stockCard(p, pp, CARDS[p.base] || {}, K.session,
+        /* header built by stockCard */ `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now <b>${px(p.now)}</b>${p.src === "alpaca" ? " (real price from Alpaca)" : ""}${p.selling ? " · <span class=\"dn\">SELLING</span>" : ""}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
         `<b class="${cls(p.pnl)}">${sgn(p.pnl)}</b>${pct(p.pct)}`,
         `<div class="sub">${p.qty} shares · bought ${ct(p.at)} CT at ${px(p.entry)}${pp ? ' · stock was up ' + (+pp.dayGain).toFixed(1) + '% that day' + (pp.adds ? ' · ' + pp.adds + ' add' + (pp.adds > 1 ? 's' : '') : '') : ''}`
         + `<br><b>Stop:</b> ${pp ? '−' + pp.stopPct + '% (' + px(p.entry * (1 - pp.stopPct / 100)) + ')' : '–'} · hard stop −${LV.hardStopPct ?? 25}% (${px(p.entry * (1 - (LV.hardStopPct ?? 25) / 100))})`
