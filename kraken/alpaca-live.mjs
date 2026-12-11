@@ -133,7 +133,10 @@ export function makeLive({getS, say, save, session}) {
         if (st.aposAt > now() - 20e3 && !st.apos[sym] && now() - (l.pos[sym].at || 0) > 120e3) { const p = l.pos[sym]; say(`LIVE ${sym}: Alpaca shows no shares any more (an earlier sale order filled); closing the bot's record. Check the Alpaca app for the exact sale price.`); l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: null, usdIn: r2(p.cost), pnl: 0, pct: 0, why: (p.retry?.why || 'sold') + ' (filled by an earlier order; see Alpaca for the price)'}); delete l.pos[sym]; await save(); continue; }
         const x = q.quotes?.[sym]; if (!x || !(+x.bp > 0)) continue;
         const p = l.pos[sym], ap = st.apos[sym]?.price, bid = ap > 0 ? Math.min(+x.bp, ap) : +x.bp; st.quotes[sym] = +x.bp;
-        if (bid <= (p.cost / p.qty) * (1 - HARD_STOP)) await onSell({sym, frac: 1, why: 'hard stop -25% (real account)', bid, sess});
+        // Owner Dec 11: YXT was sold at -7% because the thin overnight IEX bid read -25%. The trigger now uses Alpaca's own
+        // position price when it is fresh (60 s); the IEX bid alone only counts when Alpaca's price is missing.
+        const trig = ap > 0 && now() - (st.aposAt || 0) < 60e3 ? ap : +x.bp;
+        if (trig <= (p.cost / p.qty) * (1 - HARD_STOP)) await onSell({sym, frac: 1, why: 'hard stop -25% (real account)', bid, sess});
         else if (p.retry && now() - p.retry.at > 15e3) await onSell({sym, frac: 1, why: p.retry.why, bid, sess});
       }
     } catch (e) { st.note = 'watch: ' + e.message; }
