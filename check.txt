@@ -1,0 +1,39 @@
+after jup 0
+search tagger TAG / WETH 0x3ca7270036cfc5c94282eecf87643fdcad6325bb null 72772.70385
+search tagger TAG / WETH 0x7910bdb08792a702a520ddc243cf62994049bd81 null 100187.6295
+search TAG TAGAI / WETH 0xa3c285b49fdc0a5498fddb629f975cb40aecabd4 208740.03771663 644234.989438255
+search TAG TAG / WETH 0x3ca7270036cfc5c94282eecf87643fdcad6325bb null 72772.70385
+search TAG TAG / WETH 0x7910bdb08792a702a520ddc243cf62994049bd81 null 100187.6295
+search TAG TAGURU / VIRTUAL 0xafb4e03ffb4c2c283d4304a791d3a9896957aa6a null 2956.625149
+search TAG TAGURU / USDC 88% 0xafb4e03ffb4c2c283d4304a791d3a9896957aa6a null 40515.32792
+universe 227
+short ELSA 2
+short ELSA 1
+short ELSA 1
+short ELSA 1
+short ELSA 1
+short NVDA 4
+short USDA 14
+short QNTS 1
+progress 20 / 227 kept 12
+short TWO 1
+short ACR 1
+short ACR 1
+short ACR 1
+short Global Oil Trust Fund 1
+short Global Oil Trust Fund 1
+short ACR🔥 1
+short ACR🔥 1
+short ACR🔥 1
+progress 120 / 227 kept 37
+short ACR🔥 1
+short ACR🔥 1
+short ACR🔥 1
+short ants 9
+progress 140 / 227 kept 50
+short PROS 10
+progress 160 / 227 kept 64
+short O 13
+short ACU 12
+progress 220 / 227 kept 108
+DONE kept 111 of 227
