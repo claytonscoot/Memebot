@@ -1104,7 +1104,7 @@ function confidence(price, info) {
   // chase-conf-v1 (owner Dec 9 9:11 AM CT "just take that perimeter away or lower it on the confidence scale"): the old
   // hard "no chasing" block is now a confidence penalty (5-15 points) that grows with how far the run-up goes past the
   // limit. No penalty while the coin is still 10%+ under its 6-hour high (bouncing back). Env CHASE_CONF=off = old block.
-  if (!S.pos && CHASE_CONF) { const cp = chasePen(price, info); if (cp.pen) { n -= cp.pen; no.push(cp.why + ': −' + cp.pen); } }
+  if (!S.pos && CHASE_CONF && !NOCHASE) { const cp = chasePen(price, info); if (cp.pen) { n -= cp.pen; no.push(cp.why + ': −' + cp.pen); } }
   const old = n, DA = demandAdj(info?.dem, now()), adj = DA.adj; n += DA.pts; yes.push(...DA.yes); no.push(...DA.no);
   adj.net = n - old;
   n = Math.max(0, n);
@@ -1531,7 +1531,7 @@ function entryQuality(price, info) {
   // Rules 2026-12-04c (owner-approved Dec 4 ~08:06 CT, Job 1b): no candle coverage AND under 3.9 h of own prices = no 6-hour
   // low = no funded buy (stricter only). Before 04c an unknown low did not block.
   if (L6.cover == null) return 'Entry check: no 6-hour low yet (' + L6.n + ' hourly candles, ' + L6.ownSpanH + ' h of own prices; needs 4 candles or 3.9 h)';
-  if (up6 != null && up6 >= 25) return 'Entry check: late buy (' + up6.toFixed(0) + '% above the 6-hour low, limit 25%)';
+  if (!NOCHASE && up6 != null && up6 >= 25) return 'Entry check: late buy (' + up6.toFixed(0) + '% above the 6-hour low, limit 25%)';
   return null;
 }
 // % above the lowest price of the last 6 hours (hourly candle lows incl. the forming hour, plus the bot's own prices).
@@ -3009,6 +3009,9 @@ function updhVolBar() { return Math.max(UPDH_MINVOL, THIN?.minVol1h || 0); }
 function updhBase(info) { return UPDH && !updhSizing && !S.pos && info?.ch1h >= UPDH_MIN1H && info?.ch24h >= UPDH_MIN24 && info?.mcap >= MINMC_USD; }
 function updh(info) { const v = vol1h(info); return updhBase(info) && v != null && v >= updhVolBar(); }
 const CHASE_CONF = process.env.CHASE_CONF !== 'off'; // chase-conf-v1 (owner Dec 9 9:11 AM CT)
+// nochase-v1 (owner Dec 11 5:41 AM CT "Chasing don't matter just look at the set up"): no late-buy block (25%+ over the 6-hour low)
+// and no chase confidence penalty; the setup (confidence 78+, rug, liquidity, stops) decides. Env NOCHASE=off brings both back.
+const NOCHASE = process.env.NOCHASE !== 'off';
 const LOSS_BAR = process.env.LOSS_BAR !== 'off';
 // lessons-v2 (owner Dec 9 8:34 AM CT "Activate now / Real bot"): before buying a coin we've lost on, read its last 3 loss
 // reviews. Each condition present in any of them must be the opposite now: weak market (<40% of top coins up) -> market 40%+;
