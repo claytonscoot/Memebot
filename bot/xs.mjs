@@ -185,8 +185,8 @@ export const SWSTOP_MIN = Number((typeof process !== 'undefined' && process.env?
 export const swingStopFor = (sw, ceil = SWSTOP_CEIL, min = SWSTOP_MIN) => sw == null || !Number.isFinite(sw) ? null : Math.round(Math.min(Math.max(ceil, min), Math.max(min, Math.max(3, sw) + SWSTOP_CUSHION)) * 10) / 10;
 export const swingTooBig = (sw, ceil = SWSTOP_CEIL) => sw > ceil - SWSTOP_MIN_CUSHION;
 // Per-coin stop ceiling overrides (owner, Dec 4 ~10:31 PM CT: "just do it for Nio not others"). Every other coin keeps -18%.
-export const SWSTOP_COIN_CEIL = {'7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump': 37}; // stop25-v1: TWO -37% (NIO -20 / OPCAT -22 overrides removed: the -25% default is wider)
-export const SWSTOP_COIN_MIN = {'7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump': 37}; export const swMinFor = mint => SWSTOP_COIN_MIN[mint] ?? SWSTOP_MIN; // NIO; OPCAT -22% (owner Dec 9 11:22 PM CT "increase it for Opcat": hourly swing ~18%)
+export const SWSTOP_COIN_CEIL = {'7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump': 35}; // stop25-v1: TWO -35% (owner Dec 10 8:45 PM CT; was -37) (NIO -20 / OPCAT -22 overrides removed: the -25% default is wider)
+export const SWSTOP_COIN_MIN = {'7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump': 35}; export const swMinFor = mint => SWSTOP_COIN_MIN[mint] ?? SWSTOP_MIN; // NIO; OPCAT -22% (owner Dec 9 11:22 PM CT "increase it for Opcat": hourly swing ~18%)
 export const swCeilFor = mint => SWSTOP_COIN_CEIL[mint] ?? SWSTOP_CEIL;
 
 // ---------- Momentum mode (owner, Dec 4 ~1:03 PM CT: "those are the winners we need to get in ... wait for a slight
