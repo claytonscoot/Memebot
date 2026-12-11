@@ -62,7 +62,7 @@
     box.innerHTML = `<div class="sub" style="font-size:13px;margin-bottom:4px">Account value since the deposit (dashed = $${DEPOSIT} put in)</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Account value chart">${grid}<path d="M${x(t0)} ${y(DEPOSIT).toFixed(1)} L${x(t1)} ${y(DEPOSIT).toFixed(1)}" stroke="currentColor" opacity=".5" stroke-dasharray="4 3" fill="none" stroke-width="1"/><path d="${line}" stroke="${col}" fill="none" stroke-width="2"/><circle cx="${x(t1).toFixed(1)}" cy="${y(eqNow).toFixed(1)}" r="3" fill="${col}"/><text x="${L}" y="${H - 4}" font-size="9" fill="currentColor" opacity=".6">${ct(t0)} CT</text><text x="${W - R}" y="${H - 4}" font-size="9" fill="currentColor" opacity=".6" text-anchor="end">now</text></svg>`;
   }
   async function loadKraken() {
-    if (busy || location.hash !== '#kraken') return; busy = true;
+    if (busy || location.hash !== '#kraken' || document.hidden) return; busy = true;
     try {
       const r = await fetch(KR + '?t=' + Date.now(), {cache: 'no-store', signal: AbortSignal.timeout(70000)});
       const s = await r.json(), K = s.stocks || {}, F = K.fomo;
@@ -116,7 +116,7 @@
     } catch (err) { g('sfStatus').textContent = 'Could not reach the stock bot yet (it may be waking up). Retrying…'; }
     busy = false;
   }
-  addEventListener('hashchange', loadKraken); loadKraken(); setInterval(loadKraken, 60e3);
+  addEventListener('hashchange', loadKraken); addEventListener('visibilitychange', loadKraken); loadKraken(); setInterval(loadKraken, 20e3);   // owner Dec 11: 20 s (was 60 s), paused while the page is hidden
 
   // Main-view "FOMO stocks" fold (owner Dec 8 7:42 AM CT): the stock FOMO paper bot's buys and sells of running stocks.
   // Display only. Reads the same separate Kraken/stock server; refreshes every minute while the page is visible.
