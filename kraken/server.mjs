@@ -688,11 +688,13 @@ function view() {
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
-let baseBot = null; // Base paper bot, started after load()
+let baseBot = null, bscBot = null; // Base + BNB Chain paper bots, started after load()
 http.createServer((req, res) => {
   const h = {'access-control-allow-origin': '*', 'cache-control': 'no-store'};
   if (req.url.startsWith('/base/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(baseBot ? baseBot.view() : {on: false})); }
   else if (req.url === '/base' || req.url.startsWith('/base?') || req.url === '/base/') { res.writeHead(200, {...h, 'content-type': 'text/html; charset=utf-8'}); res.end(basePage()); }
+  else if (req.url.startsWith('/bsc/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(bscBot ? bscBot.view() : {on: false})); }
+  else if (req.url === '/bsc' || req.url.startsWith('/bsc?') || req.url === '/bsc/') { res.writeHead(200, {...h, 'content-type': 'text/html; charset=utf-8'}); res.end(basePage('bsc')); }
   else if (req.url.startsWith('/state')) { res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify(view())); }
   else if (req.url.startsWith('/confhist')) { const q = new URL(req.url, 'http://x').searchParams.get('sym'); res.writeHead(200, {...h, 'content-type': 'application/json'}); res.end(JSON.stringify({cols: ['minute (unix/60)', 'confidence', 'price', 'momentum/30', 'trend/30', 'volume/25', 'spread/15', 'market', 'held'], data: q ? {[q]: confHist[q] || []} : confHist})); }
   else if (req.url.startsWith('/health')) { res.writeHead(200, h); res.end('ok'); }
@@ -705,6 +707,8 @@ if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_
 await load();
 // Base memecoin PAPER bot (owner Dec 8): same process, so no extra free Render hours. BASE=off turns it off.
 baseBot = process.env.BASE === 'off' ? null : startBase({kvCmd});
+// BNB Chain PAPER bot (owner Dec 11 "add all"): same rules, own book (KV bsc:paper:v1), no real money. BSC=off turns it off.
+bscBot = process.env.BSC === 'off' ? null : startBase({kvCmd, chain: 'bsc'});
 if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
 // Data check (owner Dec 10 "Are you sure the market data is correct?"): compare the free IEX feed the bot trades on with the

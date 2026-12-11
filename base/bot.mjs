@@ -34,9 +34,18 @@ import {makeBaseLive} from './live.mjs';
 
 const START = Number(process.env.BASE_START_USD || 100);
 const STRAT = 'base-mom-v1';
-const KEY = 'base:paper:v1';
+// Chains (owner Dec 11 12:35 AM CT "Why don't we just add all"): the same rules run per EVM chain, each with its own paper
+// book. Real money exists only for Base (live.mjs); BNB Chain is PAPER only until it gets its own real-money code + OK.
+const CHAINS = {
+  base: {ds: 'base', id: 8453, name: 'Base', key: 'base:paper:v1', tag: 'base', native: '0x4200000000000000000000000000000000000006', nativeSym: 'ETH', gas: 0.03,
+    quotes: ['0x4200000000000000000000000000000000000006', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', '0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b' /* VIRTUAL */, '0x1111111111166b7fe7bd91427724b487980afc69' /* ZORA */, '0x1bc0c42215582d5a085795f4badbac3ff36d1bcb' /* CLANKER */],
+    searches: ['base', 'base meme', 'WETH', 'VIRTUAL', 'ZORA', 'clanker', 'AERO', 'degen'], real: true},
+  bsc: {ds: 'bsc', id: 56, name: 'BNB Chain', key: 'bsc:paper:v1', tag: 'bsc', native: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', nativeSym: 'BNB', gas: 0.03,
+    quotes: ['0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c' /* WBNB */, '0x55d398326f99059ff775485246999027b3197955' /* USDT */, '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d' /* USDC */],
+    searches: ['bsc', 'bnb meme', 'four.meme', 'WBNB', 'pancakeswap', 'binance', 'bnb chain meme', 'CAKE'], real: false},
+};
 const DS = 'https://api.dexscreener.com';
-const MIN_MC = 1e6, MIN_LIQ = 50e3, MIN_AGE_H = 24, MAX_TAX = 5, GAS = 0.03, SLIP = 0.003, MAX_RT_COST = 2.5;
+const MIN_MC = 1e6, MIN_LIQ = 50e3, MIN_AGE_H = 24, MAX_TAX = 5, SLIP = 0.003, MAX_RT_COST = 2.5;
 const SIZE_PCT = 0.20, DAY_LOSS = 10, WATCH_N = 25;
 // Owner plans (Dec 11 12:24 AM CT): buy a named coin on a retest of a market cap, with its own exits. PAPER ONLY here
 // (real money for plans is not built). TAG (Tagger) 0x208b...2025: buy ~$18 when MC comes back to $81.9M, stop -10%,
@@ -44,7 +53,7 @@ const SIZE_PCT = 0.20, DAY_LOSS = 10, WATCH_N = 25;
 // BASE_PLANS (JSON array) replaces this list.
 const PLANS = (() => { try { if (process.env.BASE_PLANS) return JSON.parse(process.env.BASE_PLANS); } catch (e) {}
   return [{id: 'tag-retest-1', addr: '0x208bf3e7da9639f1eaefa2de78c23396b0682025', sym: 'TAG', buyMc: 81.9e6, usd: 18, stopPct: 10, halfMc: 90e6, trailPct: 7, allMc: 97e6, from: Date.parse('2026-12-11T06:24:00Z'), hours: 24}]; })();
-const SKIP = new Set(['WETH', 'ETH', 'USDC', 'USDBC', 'DAI', 'USDT', 'CBETH', 'WSTETH', 'CBBTC', 'WBTC', 'EURC', 'USDS', 'USDE', 'SUSDE', 'RETH', 'EZETH', 'WEETH', 'LBTC', 'TBTC']);
+const SKIP = new Set(['WBNB', 'BNB', 'BUSD', 'FDUSD', 'USD1', 'BTCB', 'CAKE', 'WETH', 'ETH', 'USDC', 'USDBC', 'DAI', 'USDT', 'CBETH', 'WSTETH', 'CBBTC', 'WBTC', 'EURC', 'USDS', 'USDE', 'SUSDE', 'RETH', 'EZETH', 'WEETH', 'LBTC', 'TBTC']);
 const DEAD = new Set(['', '0x0000000000000000000000000000000000000000', '0x000000000000000000000000000000000000dead']);
 
 const now = () => Date.now();
@@ -53,15 +62,16 @@ const ct = (t = now()) => new Date(t).toLocaleString('en-US', {timeZone: 'Americ
 const dayKey = (t = now()) => new Date(t).toLocaleDateString('en-US', {timeZone: 'America/Chicago'});
 const fmtMc = v => !v ? '?' : v >= 1e9 ? '$' + r2(v / 1e9) + 'B' : v >= 1e6 ? '$' + r2(v / 1e6) + 'M' : '$' + Math.round(v / 1e3) + 'K';
 
-export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale = 1} = {}) {
+export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale = 1, chain = 'base'} = {}) {
+  const CH = CHAINS[chain], KEY = CH.key, GAS = CH.gas;
   let S = {strat: STRAT, startUsd: START, cash: START, pos: {}, closed: [], equity: [], lastSell: {}, day: {key: dayKey(), realized: 0}, log: [], startedAt: now(), real: null};
   const realBook = () => (S.real ||= {pos: {}, closed: [], fails: {}, day: {key: dayKey(), realized: 0, startEq: null}});
   let ethUsd = 0, dirty = false;
-  const WETH = '0x4200000000000000000000000000000000000006', USDC_ADDR = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+  const WETH = CH.native;
   const coins = {};   // addr -> {sym, pool, poolFee, ageH, mc, liq, price, m5vol, h1vol, buys5, sells5, ch1, ch24, series:[[t,p]], h1:{t,c}, safe:{t,ok,why,sellTax,buyTax,...}}
   const st = {gt: 0, gtErr: 0, ds: 0, dsErr: 0, hp: 0, gp: 0, lastPrices: 0, lastDiscover: 0, kv: '', err: ''};
-  const say = m => { const l = `${ct()} ${m}`; console.log('[base] ' + m); S.log.unshift(l); S.log.length = Math.min(S.log.length, 80); onLog(l); };
-  const live = makeBaseLive({say});
+  const say = m => { const l = `${ct()} ${m}`; console.log(`[${CH.tag}] ` + m); S.log.unshift(l); S.log.length = Math.min(S.log.length, 80); onLog(l); };
+  const live = CH.real ? makeBaseLive({say}) : {on: () => false, paused: () => false, keyOk: false, address: null, acct: {}, refresh: async () => ({}), buy: async () => { throw new Error('no real money on ' + CH.name); }, sell: async () => { throw new Error('no real money on ' + CH.name); }};
 
   // ---------- HTTP: one queue per provider, with spacing ----------
   const q = {};
@@ -86,17 +96,17 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     const ds = path => { st.ds++; return getJson('ds', DS + path, 1100).catch(e => { st.dsErr++; st.err = 'discover: ' + e.message; return null; }); };
     const cand = new Set();
     for (const path of ['/token-boosts/top/v1', '/token-boosts/latest/v1', '/token-profiles/latest/v1']) {
-      const j = await ds(path); for (const x of Array.isArray(j) ? j : []) if (x.chainId === 'base' && x.tokenAddress) cand.add(x.tokenAddress.toLowerCase());
+      const j = await ds(path); for (const x of Array.isArray(j) ? j : []) if (x.chainId === CH.ds && x.tokenAddress) cand.add(x.tokenAddress.toLowerCase());
     }
-    const QUOTES = [WETH, USDC_ADDR, '0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b' /* VIRTUAL */, '0x1111111111166b7fe7bd91427724b487980afc69' /* ZORA */, '0x1bc0c42215582d5a085795f4badbac3ff36d1bcb' /* CLANKER */];
-    for (const path of [...QUOTES.map(q => `/token-pairs/v1/base/${q}`), ...['base', 'base meme', 'WETH', 'VIRTUAL', 'ZORA', 'clanker', 'AERO', 'degen'].map(q => '/latest/dex/search?q=' + encodeURIComponent(q))]) {
+    const QUOTES = CH.quotes;
+    for (const path of [...QUOTES.map(q => `/token-pairs/v1/${CH.ds}/${q}`), ...CH.searches.map(q => '/latest/dex/search?q=' + encodeURIComponent(q))]) {
       const j = await ds(path); const arr = Array.isArray(j) ? j : j?.pairs || [];
-      for (const p of arr) if (p.chainId === 'base') for (const t of [p.baseToken, p.quoteToken]) if (t?.address) cand.add(t.address.toLowerCase());
+      for (const p of arr) if (p.chainId === CH.ds) for (const t of [p.baseToken, p.quoteToken]) if (t?.address) cand.add(t.address.toLowerCase());
     }
     for (const a of QUOTES) cand.delete(a);
     const list = [...cand].slice(0, 300), best = {};
     for (let i = 0; i < list.length; i += 30) {
-      const arr = await ds(`/tokens/v1/base/${list.slice(i, i + 30).join(',')}`);
+      const arr = await ds(`/tokens/v1/${CH.ds}/${list.slice(i, i + 30).join(',')}`);
       for (const p of Array.isArray(arr) ? arr : []) {
         const addr = (p.baseToken?.address || '').toLowerCase(), sym = p.baseToken?.symbol || '?';
         if (!list.includes(addr) || SKIP.has(sym.toUpperCase())) continue;
@@ -115,14 +125,14 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     for (const a of Object.keys(coins)) if (!keep.has(a)) delete coins[a];
     for (const c of ok) coins[c.addr] = Object.assign(coins[c.addr] || {series: []}, {sym: c.sym, pool: c.pool, poolFee: c.poolFee, ageH: c.ageH, mc: c.mc, liq: c.liq});
     st.lastDiscover = now();
-    say(`Watching ${Object.keys(coins).length} Base coins (${st.funnel}): ${ok.slice(0, 12).map(c => c.sym).join(', ')}${ok.length > 12 ? '…' : ''}`);
+    say(`Watching ${Object.keys(coins).length} ${CH.name} coins (${st.funnel}): ${ok.slice(0, 12).map(c => c.sym).join(', ')}${ok.length > 12 ? '…' : ''}`);
   }
 
   // ---------- live prices (DexScreener, one call for up to 30 coins) ----------
   async function prices() {
     const addrs = Object.keys(coins).slice(0, 30); if (!addrs.length) return;
     let arr;
-    try { st.ds++; arr = await getJson('ds', `${DS}/tokens/v1/base/${[...addrs.slice(0, 29), WETH].join(',')}`, 1000); } catch (e) { st.dsErr++; st.err = 'prices: ' + e.message; return; }
+    try { st.ds++; arr = await getJson('ds', `${DS}/tokens/v1/${CH.ds}/${[...addrs.slice(0, 29), WETH].join(',')}`, 1000); } catch (e) { st.dsErr++; st.err = 'prices: ' + e.message; return; }
     const best = {};
     for (const p of Array.isArray(arr) ? arr : []) {
       const a = (p.baseToken?.address || '').toLowerCase();
@@ -144,8 +154,8 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   async function safety(addr, maxAgeMs = 60 * 60e3) {
     const c = coins[addr]; if (c.safe && now() - c.safe.t < maxAgeMs) return c.safe;
     const why = []; let buyTax = 0, sellTax = 0, hp = null, gp = null;
-    try { st.hp++; hp = await getJson('hp', `https://api.honeypot.is/v2/IsHoneypot?address=${addr}&chainID=8453`, 1500); } catch (e) { why.push('honeypot check failed'); }
-    try { st.gp++; const j = await getJson('gp', `https://api.gopluslabs.io/api/v1/token_security/8453?contract_addresses=${addr}`, 2500); gp = j.result?.[addr] || null; if (!gp) why.push('no contract data'); } catch (e) { why.push('contract check failed'); }
+    try { st.hp++; hp = await getJson('hp', `https://api.honeypot.is/v2/IsHoneypot?address=${addr}&chainID=${CH.id}`, 1500); } catch (e) { why.push('honeypot check failed'); }
+    try { st.gp++; const j = await getJson('gp', `https://api.gopluslabs.io/api/v1/token_security/${CH.id}?contract_addresses=${addr}`, 2500); gp = j.result?.[addr] || null; if (!gp) why.push('no contract data'); } catch (e) { why.push('contract check failed'); }
     if (hp) {
       if (hp.honeypotResult?.isHoneypot) why.push('honeypot (cannot sell)');
       if (hp.simulationSuccess === false) why.push('sell simulation failed');
@@ -288,14 +298,14 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
           say(`PLAN ${P.sym}: contract ${a} is on ${chains.join(', ') || 'no chain DexScreener knows'}${top ? `; biggest pool ${top.dexId} ${top.baseToken?.symbol}/${top.quoteToken?.symbol}, name "${top.baseToken?.name}", MC ${fmtMc(top.marketCap || top.fdv)}, liquidity $${Math.round(top.liquidity?.usd || 0).toLocaleString()}, pool ${ps.info.ageH} h old, ${pairs.length} pools` : ''}`);
         } catch (e) { say(`PLAN ${P.sym}: lookup failed (${e.message}), retrying`); continue; }
       }
-      if (ps.chain === 'base' && !coins[a]) coins[a] = {series: [], sym: P.sym, mc: ps.info?.mc, liq: ps.info?.liq, ageH: ps.info?.ageH, pool: ps.info?.pool, poolFee: 0.3};
-      if (ps.chain === 'base' && !ps.safeLogged) { try { const sf = await safety(a); ps.safeLogged = 1; ps.safe = {ok: sf.ok, why: sf.why, holders: sf.holders, top10: sf.top10, buyTax: sf.buyTax, sellTax: sf.sellTax, lpLocked: sf.lpLocked};
+      if (ps.chain === CH.ds && !coins[a]) coins[a] = {series: [], sym: P.sym, mc: ps.info?.mc, liq: ps.info?.liq, ageH: ps.info?.ageH, pool: ps.info?.pool, poolFee: 0.3};
+      if (ps.chain === CH.ds && !ps.safeLogged) { try { const sf = await safety(a); ps.safeLogged = 1; ps.safe = {ok: sf.ok, why: sf.why, holders: sf.holders, top10: sf.top10, buyTax: sf.buyTax, sellTax: sf.sellTax, lpLocked: sf.lpLocked};
         say(`PLAN ${P.sym} checks: ${sf.holders || '?'} holders, top 10 wallets ${sf.top10}%, tax ${r2(sf.buyTax)}%/${r2(sf.sellTax)}%, liquidity locked ${sf.lpLocked ?? '?'}%${sf.why.length ? '; flags: ' + sf.why.join('; ') : '; no rug flags'}`); } catch (e) {} }
     }
   }
   async function planCheck() {
     for (const P of PLANS) {
-      const a = P.addr.toLowerCase(), ps = S.plans?.[P.id], c = coins[a]; if (!ps || ps.chain !== 'base' || !c?.price || !c.mc) continue;
+      const a = P.addr.toLowerCase(), ps = S.plans?.[P.id], c = coins[a]; if (!ps || ps.chain !== CH.ds || !c?.price || !c.mc) continue;
       if (ps.state !== 'waiting' || S.pos[a]) continue;
       if (now() > P.from + P.hours * 36e5) { ps.state = 'expired'; say(`PLAN ${P.sym}: no retest to ${fmtMc(P.buyMc)} within ${P.hours} h, order expired`); dirty = true; continue; }
       if (c.mc > P.buyMc) { ps.wait = `waiting: MC ${fmtMc(c.mc)}, buys at ${fmtMc(P.buyMc)} or lower`; continue; }
@@ -353,8 +363,8 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   }
   async function load() {
     if (!kvCmd) return;
-    try { const v = await kvCmd(['GET', KEY]); if (v) { const j = JSON.parse(v); if (j.strat === STRAT) { S = {...S, ...j}; for (const a of [...Object.keys(S.pos), ...Object.keys(S.real?.pos || {})]) coins[a] ||= {sym: (S.pos[a] || S.real.pos[a]).sym, pool: S.pos[a]?.pool, series: [], poolFee: 0.3}; say(`Loaded Base paper account: $${r2(equity())}`); } } }
-    catch (e) { say('Could not load saved Base paper account (' + e.message + '), starting fresh'); }
+    try { const v = await kvCmd(['GET', KEY]); if (v) { const j = JSON.parse(v); if (j.strat === STRAT) { S = {...S, ...j}; for (const a of [...Object.keys(S.pos), ...Object.keys(S.real?.pos || {})]) coins[a] ||= {sym: (S.pos[a] || S.real.pos[a]).sym, pool: S.pos[a]?.pool, series: [], poolFee: 0.3}; say(`Loaded ${CH.name} paper account: $${r2(equity())}`); } } }
+    catch (e) { say('Could not load saved ' + CH.name + ' paper account (' + e.message + '), starting fresh'); }
   }
 
   // ---------- loop ----------
@@ -381,7 +391,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
     const open = Object.entries(S.pos).map(([a, p]) => { const v = valueNow(a, p), c = coins[a] || {}; return {sym: p.sym, addr: a, at: p.at, mc0: p.mc0, mcNow: c.mc, entry: p.entry, now: p.last, usdIn: r2(p.cost), value: r2(v), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stopPct: r2((p.stop / p.entry - 1) * 100), peak: r2((p.hi / p.entry - 1) * 100)}; });
     const wins = S.closed.filter(x => x.pnl > 0), losses = S.closed.filter(x => x.pnl <= 0);
     const avg = xs => xs.length ? r2(xs.reduce((s, x) => s + x.pct, 0) / xs.length) : null;
-    return {mode: 'PAPER', chain: 'Base', strat: STRAT, plans: PLANS.map(P => ({...P, ...(S.plans?.[P.id] || {}), mcNow: coins[P.addr.toLowerCase()]?.mc ?? null})), updated: now(), startedAt: S.startedAt, startUsd: S.startUsd, cash: r2(S.cash), equity: r2(equity()),
+    return {mode: 'PAPER', chain: CH.name, chainKey: chain, nativeSym: CH.nativeSym, strat: STRAT, plans: PLANS.map(P => ({...P, ...(S.plans?.[P.id] || {}), mcNow: coins[P.addr.toLowerCase()]?.mc ?? null})), updated: now(), startedAt: S.startedAt, startUsd: S.startUsd, cash: r2(S.cash), equity: r2(equity()),
       realized: r2(S.closed.reduce((s, x) => s + x.pnl, 0)), today: r2(dayKey() === S.day.key ? S.day.realized : 0), trades: S.closed.length, wins: wins.length, avgWinPct: avg(wins), avgLossPct: avg(losses),
       open, closed: S.closed.slice(0, 40), equityCurve: S.equity.slice(-200),
       watching: Object.values(sig).sort((a, b) => (b.mc || 0) - (a.mc || 0)),
@@ -392,24 +402,25 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   }
 
   if (autostart) load().then(() => { cycle(); setInterval(cycle, 30e3); });
-  say(`Base bot starting (${STRAT}). Paper book always on; real money ${live.on() ? "ON" : "OFF"}.`);
+  say(`${CH.name} bot starting (${STRAT}). Paper book always on; real money ${live.on() ? "ON" : "OFF"}.`);
   return {view, cycle, state: () => S};
 }
 
-export function basePage() {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Base paper bot</title>
+export function basePage(chain = 'base') {
+  const CH = CHAINS[chain];
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${CH.name} paper bot</title>
 <style>body{font:15px/1.4 -apple-system,system-ui,sans-serif;margin:0;padding:12px;background:#0d1117;color:#e6edf3}h1{font-size:19px;margin:4px 0}h2{font-size:15px;margin:16px 0 6px;color:#8b949e}
 .card{background:#161b22;border-radius:10px;padding:10px;margin:6px 0}.g{color:#3fb950}.r{color:#f85149}.m{color:#8b949e;font-size:13px}.big{font-size:24px;font-weight:600}</style></head><body>
-<h1>Base memecoin bot</h1><div class="m">Top card = paper (shadow) account</div><div id="x">Loading…</div>
+<h1>${CH.name} memecoin bot</h1><div class="m">Top card = paper (shadow) account</div><div id="x">Loading…</div>
 <script>
 const e=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const mc=v=>!v?'?':v>=1e9?'$'+(v/1e9).toFixed(2)+'B':v>=1e6?'$'+(v/1e6).toFixed(2)+'M':'$'+Math.round(v/1e3)+'K';
 const pr=v=>v?'$'+Number(v).toPrecision(4):'?';const usd=v=>(v<0?'-':'')+'$'+Math.abs(v).toFixed(2);const cls=v=>v>=0?'g':'r';
 const t=x=>new Date(x).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' CT';
-async function go(){try{const s=await (await fetch('/base/state')).json();let h='';
+async function go(){try{const s=await (await fetch('/${chain}/state')).json();let h='';
 h+='<div class="card"><div class="big">'+usd(s.equity)+'</div><div class="m">started '+usd(s.startUsd)+' · cash '+usd(s.cash)+' · today <span class="'+cls(s.today)+'">'+usd(s.today)+'</span> · all closed <span class="'+cls(s.realized)+'">'+usd(s.realized)+'</span></div>';
 h+='<div class="m">'+s.trades+' trades, '+s.wins+' wins'+(s.avgWinPct!=null?' · avg win +'+s.avgWinPct+'%':'')+(s.avgLossPct!=null?' · avg loss '+s.avgLossPct+'%':'')+'</div></div>';
-const R=s.real||{};h+='<h2>Real money</h2><div class="card">'+(!R.keySet?'<span class="m">Off: no bot wallet key yet (BASE_BOT_KEY)</span>':'<div class="big">'+usd(R.equity||0)+'</div><div class="m">'+(R.on?(R.paused?'<b class="r">ON, new buys paused</b>':'<b class="g">ON</b>'):'<b>OFF</b> (BASE_LIVE not on)')+' · USDC '+usd(R.usdc||0)+' · ETH for gas '+(R.eth??0).toFixed(5)+' · today <span class="'+cls(R.today||0)+'">'+usd(R.today||0)+'</span></div><div class="m">Wallet '+e(R.address)+'</div>')+'</div>';
+const R=s.real||{};h+='<h2>Real money</h2><div class="card">'+(!R.keySet?(s.chainKey!=='base'?'<span class="m">Paper only on this chain for now</span>':'<span class="m">Off: no bot wallet key yet (BASE_BOT_KEY)</span>'):'<div class="big">'+usd(R.equity||0)+'</div><div class="m">'+(R.on?(R.paused?'<b class="r">ON, new buys paused</b>':'<b class="g">ON</b>'):'<b>OFF</b> (BASE_LIVE not on)')+' · USDC '+usd(R.usdc||0)+' · '+(s.nativeSym||'ETH')+' for gas '+(R.eth??0).toFixed(5)+' · today <span class="'+cls(R.today||0)+'">'+usd(R.today||0)+'</span></div><div class="m">Wallet '+e(R.address)+'</div>')+'</div>';
 if(R.open&&R.open.length)h+=R.open.map(p=>'<div class="card"><b>REAL '+e(p.sym)+'</b> <span class="'+cls(p.pnl)+'">'+usd(p.pnl)+' ('+p.pct+'%)</span><div class="m">Entry '+mc(p.mc0)+' → now '+mc(p.mcNow)+' · in '+usd(p.usdIn)+' · '+t(p.at)+'</div></div>').join('');
 if(R.closed&&R.closed.length)h+=R.closed.slice(0,10).map(c=>'<div class="card"><b>REAL '+e(c.sym)+'</b> sold <span class="'+cls(c.pnl)+'">'+usd(c.pnl)+' ('+c.pct+'%)</span><div class="m">'+mc(c.mc0)+' → '+mc(c.mc1)+' · '+e(c.why)+' · '+t(c.out)+'</div></div>').join('');
 h+='<h2>Paper (shadow) open trades</h2>'+(s.open.length?s.open.map(p=>'<div class="card"><b>'+e(p.sym)+'</b> <span class="'+cls(p.pnl)+'">'+usd(p.pnl)+' ('+p.pct+'%)</span><div class="m">Entry '+mc(p.mc0)+' ('+pr(p.entry)+') → now '+mc(p.mcNow)+' ('+pr(p.now)+') · in '+usd(p.usdIn)+' · stop '+p.stopPct+'% · best +'+p.peak+'% · '+t(p.at)+'</div></div>').join(''):'<div class="m">None</div>');
