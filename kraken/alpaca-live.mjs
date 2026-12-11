@@ -87,8 +87,9 @@ export function makeLive({getS, say, save, session, onTp = () => {}}) {
       const f = await order(sym, 'buy', qty, limit, sess, 60e3);
       if (!f.qty) { say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} not filled (${f.status})`); return; }
       const p = l.pos[sym];
-      if (p) { p.qty = Math.round((p.qty + f.qty) * 1e6) / 1e6; p.cost += f.qty * f.avg; }
-      else { l.pos[sym] = {base: sym, entry: f.avg, qty: f.qty, cost: f.qty * f.avg, at: now()};
+      if (p && !(p.adopted && !add)) { p.qty = Math.round((p.qty + f.qty) * 1e6) / 1e6; p.cost += f.qty * f.avg; }
+      else {   // Dec 11 fix: the 10-min reconcile adopted AVGX mid-buy, so the fill was added twice (record 2x the real shares)
+ l.pos[sym] = {base: sym, entry: f.avg, qty: f.qty, cost: f.qty * f.avg, at: now()};
         // Plan package: half limit sell at the target, only if the target is still 3%+ over the real fill (never a loss).
         if (tgt > 0 && process.env.STK_PKG !== 'off') { if (tgt >= f.avg * 1.03) l.pos[sym].tp = {px: px(tgt), at: now()}; else say(`LIVE ${sym}: target $${tgt} is under +3% from the fill $${f.avg}; no half limit (trail handles it)`); } }
       say(`LIVE ${add ? 'ADD' : 'BUY'} ${sym} filled ${f.qty} @ $${f.avg} = $${r2(f.qty * f.avg)} (${why})`);
@@ -106,7 +107,8 @@ export function makeLive({getS, say, save, session, onTp = () => {}}) {
       if (p.tp?.id) await tpCancel(sym, p, frac < 0.999);
       if (!(p.qty > 0) || !l.pos[sym]) return;
       const as = await asset(sym);
-      const qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess, bid));
+      let qty = frac >= 0.999 ? p.qty : roundQty(p.qty * frac, fracOk(as, sess, bid));
+      const aq = st.apos[sym]?.qty; if (aq > 0 && now() - st.aposAt < 60e3 && qty > aq) qty = aq;   // never ask to sell more than Alpaca holds
       if (!(qty > 0)) return;
       // Dec 10 fix: the free IEX quote can be stale for thin stocks after hours (CNEY: IEX bid ~$2.56 while the real price was
       // lower, so 20+ sales at $2.55 never filled). Use the lower of the IEX bid and Alpaca's own position price, and step the
@@ -177,6 +179,8 @@ export function makeLive({getS, say, save, session, onTp = () => {}}) {
       const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
       for (const sym of syms) {
         if (!l.pos[sym]) continue;
+        { const p = l.pos[sym], A = st.apos[sym]; if (A && A.qty > 0 && st.aposAt > now() - 20e3 && p.qty > A.qty * 1.001 && now() - (p.at || 0) > 120e3 && !st.busy.has(sym)) {
+          say(`LIVE ${sym}: bot record said ${p.qty} shares, Alpaca holds ${A.qty}; record fixed to match Alpaca`); p.cost = A.qty * (A.avg || p.cost / p.qty); p.qty = A.qty; p.entry = A.avg || p.entry; await save(); } }
         if (st.aposAt > now() - 20e3 && !st.apos[sym] && now() - (l.pos[sym].at || 0) > 120e3) { const p = l.pos[sym]; say(`LIVE ${sym}: Alpaca shows no shares any more (an earlier sale order filled); closing the bot's record. Check the Alpaca app for the exact sale price.`); l.closed.unshift({base: sym, at: now(), entry: p.entry, exit: null, usdIn: r2(p.cost), pnl: 0, pct: 0, why: (p.retry?.why || 'sold') + ' (filled by an earlier order; see Alpaca for the price)'}); delete l.pos[sym]; await save(); continue; }
         const x = q.quotes?.[sym]; if (!x || !(+x.bp > 0)) continue;
         const p = l.pos[sym], ap = st.apos[sym]?.price, bid = ap > 0 ? Math.min(+x.bp, ap) : +x.bp; st.quotes[sym] = +x.bp;
@@ -195,7 +199,7 @@ export function makeLive({getS, say, save, session, onTp = () => {}}) {
     if (!on() || !st.keyLive) return;
     try {
       const ps = await req('GET', LIVE_URL + '/v2/positions'); const l = L();
-      for (const x of ps) { if (l.pos[x.symbol] || x.side !== 'long') continue; const e = +x.avg_entry_price; l.pos[x.symbol] = {base: x.symbol, entry: e, qty: +x.qty, cost: +x.cost_basis, at: now(), adopted: true}; say(`LIVE adopted ${x.symbol} (${x.qty} sh) from Alpaca: -25% hard stop, follows the paper bot's sales`); }
+      for (const x of ps) { if (l.pos[x.symbol] || x.side !== 'long' || st.busy.has(x.symbol)) continue; const e = +x.avg_entry_price; l.pos[x.symbol] = {base: x.symbol, entry: e, qty: +x.qty, cost: +x.cost_basis, at: now(), adopted: true}; say(`LIVE adopted ${x.symbol} (${x.qty} sh) from Alpaca: -25% hard stop, follows the paper bot's sales`); }
     } catch (e) { st.note = 'reconcile: ' + e.message; }
   }
   setInterval(reconcile, 10 * 60e3);
@@ -211,5 +215,7 @@ export function makeLive({getS, say, save, session, onTp = () => {}}) {
         const b = st.quotes[p.base] || p.entry; return {base: p.base, qty: p.qty, entry: p.entry, now: b, usdIn: r2(p.cost), pnl: r2(p.qty * b - p.cost), pct: r2((p.qty * b / p.cost - 1) * 100), src: 'iex', selling: !!p.retry, at: p.at}; }),
       closed: l.closed.slice(0, 50)};
   }
-  return {account, onBuy, onSell, view, reconcile};
+  // Plan package: give an open position its half limit later (e.g. a record that was adopted mid-buy).
+  function setTp(sym, tgt) { const p = L().pos[sym]; if (!p || p.tp || !(tgt > 0) || process.env.STK_PKG === 'off') return; if (tgt >= (p.cost / p.qty) * 1.03) { p.tp = {px: px(tgt), at: now()}; say(`LIVE ${sym}: half limit target $${px(tgt)} attached to the open position`); } }
+  return {account, onBuy, onSell, view, reconcile, setTp};
 }

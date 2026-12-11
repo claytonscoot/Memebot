@@ -823,11 +823,26 @@ baseBot = process.env.BASE === 'off' ? null : startBase({kvCmd});
 bscBot = process.env.BSC === 'off' ? null : startBase({kvCmd, chain: 'bsc'});
 if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession, onTp}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
+// Book = real account (Dec 11 fix): a trade sold only on Alpaca (the -25% emergency stop, or a buy that never filled) stayed in
+// the bot's book (WNW), which blocked new buys with "no paper cash". Every 15 s: a book trade older than 5 min with no real
+// position is closed at the real sale price (or the last price). Also attaches the half limit to real positions missing it.
+function bookSync(F) {
+  const v = live.view(); if (!v.on || v.keyLive !== true) return; const open = new Set((v.open || []).map(o => o.base));
+  for (const [sym, p] of Object.entries(F.pos)) {
+    if (open.has(sym)) { if (p.tgt) live.setTp(sym, p.tgt); continue; }
+    if (now() - p.at < 5 * 60e3) continue;
+    const c = (v.closed || []).find(x => x.base === sym && x.at >= p.at - 60e3), exit = c?.exit || p.lastBid || p.entry;
+    const qty = p.qty + (p.lots || []).reduce((a, l) => a + l.qty, 0), cost = p.cost + (p.lots || []).reduce((a, l) => a + l.cost, 0), got = qty * exit, why = 'closed on Alpaca' + (c?.why ? ': ' + c.why : ' (no real shares)');
+    F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round((now() - p.at) / 60e3), entry: p.entry, exit, usdIn: r2(cost), pnl: r2(got - cost), pct: r2((got / cost - 1) * 100), why}); F.closed.length = Math.min(F.closed.length, 200);
+    delete F.pos[sym]; say(`FOMO book: ${sym} removed (${why}), ${got - cost >= 0 ? '+' : ''}$${r2(got - cost)}`);
+  }
+}
 // Fast profit lock (owner Dec 11 10:01 AM CT "add something now that'll save us from those losses this morning"): every 15 s,
 // on Alpaca's own position price, a trade that has been up 4%+ sells when it falls to its +3% floor or its trail (same levels
 // as the 1-minute rules). GNLN #2 dropped through the +3% floor between 1-minute checks and sold at -3.8%. Never sells at a loss.
 setInterval(() => { try {
   if (!live || process.env.STK_FAST_LOCK === 'off') return; const F = FO(), sess = stkSession(); if (sess === 'closed') return;
+  bookSync(F);
   for (const o of live.view().open || []) {
     const sym = o.base, p = F.pos[sym]; if (!p || o.src !== 'alpaca' || !(o.now > 0) || now() - (o.priceAt || 0) > 30e3 || (p.lots || []).length) continue;
     const px = o.now; p.high = Math.max(p.high || p.entry, px);
