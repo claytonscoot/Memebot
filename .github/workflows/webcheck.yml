@@ -13,7 +13,7 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (for f in audit-data/audit.json audit-data/wallet.json; do echo "== $f"; curl -s -m 30 --compressed "$S/state/$f" | head -c 6000; echo; done; echo "== ctl"; curl -s -m 20 --compressed "$S/state/ctl.json"; echo; curl -s -m 20 "https://api.mainnet-beta.solana.com" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["8uWma3XFEVRWMHwwsHGRYkX5AoCoqz8MRUKRyWN25mra",{"limit":40}]}' | head -c 6000; echo; date -u) > check.txt 2>&1 || true
+          (curl -s -m 30 --compressed "$S/state/audit-data/audit.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);const t0=Date.parse('2026-12-10T12:00:00Z');console.log('at',new Date(j.at).toISOString(),'solNow',j.solNow,'solPx',j.solPriceNow);for(const k of Object.keys(j))if(!Array.isArray(j[k])&&typeof j[k]!=='object')console.log(k,j[k]);for(const k of ['deposits','withdrawals'])for(const d of (j[k]||[]).filter(d=>d.at>t0))console.log(k,new Date(d.at).toISOString(),d.dSol,d.fee,d.sig.slice(0,10));for(const k of Object.keys(j))if(j[k]&&typeof j[k]==='object'&&!Array.isArray(j[k]))console.log(k,JSON.stringify(j[k]).slice(0,800))})"; echo "== wallet"; curl -s -m 30 --compressed "$S/state/audit-data/wallet.json" | head -c 1500; echo; date -u) > check.txt 2>&1 || true
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && (cp ../out/sa.json.gz . || true) && git add -A
