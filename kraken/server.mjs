@@ -426,7 +426,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     const qt = {}, qAll = {}; for (const [k, x] of Object.entries(q.quotes || {})) if (+x.bp > 0 && +x.ap >= +x.bp && (+x.ap - +x.bp) / +x.bp < 0.10) { qAll[k] = {bid: +x.bp, ask: +x.ap}; if ((+x.ap - +x.bp) / +x.bp < (sess === 'regular' ? 0.03 : Math.max(0.03, STK_EXT_SPREAD))) qt[k] = qAll[k]; }
     if (main) for (const [k, t] of Object.entries(qAll)) noteQuote(k, t);
     const copy = (fn, arg) => { if (main && live && live[fn]) live[fn]({...arg, sess}).catch(e => say('LIVE error: ' + e.message)); };   // real account copies the paper bot (OFF unless STOCK_LIVE=on)
-    const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); return pnl; };
+    const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); afterAdd(sym, bid, why, pnl); return pnl; };
     for (const sym of held) {
       const p = F.pos[sym], t = qt[sym] || qAll[sym]; if (!t) continue;   // held trades are managed even with a wide spread
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
@@ -541,6 +541,31 @@ async function mirrorWallet() {
 // Owner Dec 10 8:49 PM CT: each open trade card should look like a stock app (name, big price, today and after-hours change,
 // price chart). Display data only, refreshed every 2 min per held stock: company name, previous close, today's close, and
 // today's 5-min IEX bars plus the bot's own live quote bars.
+// After-the-sale record (owner Dec 11 5:37 AM CT "We probably sold way too early"): for every stock sale, note the price
+// 30 min, 1 h and 4 h later plus the best price seen in those 4 h, so exit rules can be replayed on real numbers.
+// Read-only: one Alpaca snapshot call per 2 min for all open records. /state stocks.after, log 'AFTER SALE'.
+function afterAdd(sym, exit, why, pnl) {
+  S.after ||= []; if (S.after.some(x => x.sym === sym && now() - x.t < 180e3)) return;
+  S.after.unshift({sym, t: now(), exit, why, pnl: r2(pnl), p30: null, p60: null, p240: null, hi: exit, lo: exit}); S.after.length = Math.min(S.after.length, 120);
+}
+let afterAt = 0;
+async function afterCheck() {
+  if (now() - afterAt < 120e3) return; afterAt = now();
+  for (const c of live ? live.view().closed || [] : []) if (c.base && c.at && now() - c.at < 4 * 36e5 && c.exit) afterAdd(c.base, c.exit, c.why, c.pnl);
+  const due = (S.after || []).filter(x => x.p240 == null && now() - x.t < 5 * 36e5); if (!due.length) return;
+  const sess = stkSession(); if (sess === 'closed') return;
+  try {
+    const syms = [...new Set(due.map(x => x.sym))];
+    const sn = await alpaca(`https://data.alpaca.markets/v2/stocks/snapshots?feed=${sess === 'overnight' ? 'overnight' : 'iex'}&symbols=` + syms.join(','));
+    for (const x of due) {
+      const q = sn?.[x.sym]?.latestQuote, tr = sn?.[x.sym]?.latestTrade; let px = q && +q.bp > 0 && +q.ap >= +q.bp && (+q.ap - +q.bp) / +q.bp < 0.10 ? (+q.bp + +q.ap) / 2 : +tr?.p || 0;
+      if (!(px > 0)) continue; px = +px.toFixed(4);
+      x.hi = Math.max(x.hi, px); x.lo = Math.min(x.lo, px); const age = now() - x.t;
+      for (const [k, m] of [['p30', 30], ['p60', 60], ['p240', 240]]) if (x[k] == null && age >= m * 60e3) { x[k] = px;
+        say(`AFTER SALE ${x.sym}: sold $${x.exit} (${x.why}); ${m} min later $${px} (${r2((px / x.exit - 1) * 100)}%), best since $${x.hi} (${r2((x.hi / x.exit - 1) * 100)}%)`); }
+    }
+  } catch (e) { console.log('after-sale check: ' + e.message); }
+}
 const cards = {};
 async function posCards() {
   if (!live) return; const syms = live.view().open.map(p => p.base);
@@ -583,6 +608,7 @@ async function stocksCycle() {
   offBooks();
   realOnly();
   posCards().catch(() => {});
+  afterCheck().catch(() => {});
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
   try {
@@ -684,7 +710,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, after: (S.after || []).slice(0, 40), paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
