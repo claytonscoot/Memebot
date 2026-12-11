@@ -331,7 +331,10 @@ async function uniSweep() {
         const q = x?.latestQuote, pc = x?.prevDailyBar?.c, dc = x?.dailyBar?.c; if (!q || !(+q.bp > 0) || !(+q.ap >= +q.bp)) continue;
         if (q.t && now() - Date.parse(q.t) > 10 * 60e3) continue; quoted++;
         const mid = (+q.bp + +q.ap) / 2, ref = sess === 'pre' || night ? (dc || pc) : pc; if (!(ref > 0) || mid < minP) continue;
-        const ch = (mid / (sess === 'after' ? pc : ref) - 1) * 100; if (ch < 5) continue; up5++;
+        const ch = (mid / (sess === 'after' ? pc : ref) - 1) * 100; if (ch < 5) continue;
+        // Snapshot closes are not split-adjusted (reverse splits showed ACOR +2809%, FPSX +1663% on Dec 11) and thin IEX closes
+        // are odd-lot prints: skip over +400% and stocks with under 1,000 IEX shares yesterday.
+        if (ch > 400 || +(x?.prevDailyBar?.v || 0) < 1000) continue; up5++;
         if ((+q.ap - +q.bp) / +q.bp >= lim) continue;
         hits.push({symbol: sym, percent_change: ch, price: mid, extra: true, uni: true});
       }
