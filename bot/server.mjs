@@ -1459,6 +1459,51 @@ async function closeEmptyAccounts() {
   } catch (e) { say('Empty-account cleanup skipped (will retry in 10 min): ' + e.message.slice(0, 150)); setTimeout(closeEmptyAccounts, 10 * 60e3); }
 }
 
+// withdraw-v1 (owner Dec 10 10:33-10:36 PM CT "How much would it cost for me to move my wallet back to phantom", "I paused
+// buying", "5kxjafoGBadtFPv12qXZVmc7tGiDATAfnYvHfP4vXEfQ", "All of it"): one-time send of the bot wallet's SOL to the owner's
+// own Phantom wallet. Only to that one address, only while buying is paused and no trade is open, only by the copy holding
+// the trading lock, once per request id (KV). A 0.001 SOL test goes first; the rest goes only after the test confirms.
+const WD_TO = '5kxjafoGBadtFPv12qXZVmc7tGiDATAfnYvHfP4vXEfQ';
+let wdBusy = false;
+async function withdrawOnce() {
+  if (!LIVE || !started || !unlockedKey || wdBusy) return;
+  let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/withdraw.json`, 'utf8')); } catch (e) { return; }
+  if (!req?.id || req.to !== WD_TO || now() - Date.parse(req.at || '') > 6 * 3.6e6) return;
+  if (!kv || (await kv.get('wd:' + req.id))) return;
+  wdBusy = true;
+  try {
+    if (!readCtl().paused) { say('[withdraw] waiting: buying is not paused'); return; }
+    const open = Object.entries(stateFiles()).filter(([k, v]) => v && (v.pos || v.pendingTx || v.exitPending)).map(([k]) => k);
+    if (open.length) { say('[withdraw] waiting: open trade(s) ' + open.slice(0, 3).join(', ')); return; }
+    if ((await kv.get('lock')) !== ME) { say('[withdraw] skipped: this copy does not hold the trading lock'); return; }
+    await kv.set('wd:' + req.id, JSON.stringify({startedAt: now()}));
+    const {Connection, Keypair, PublicKey, SystemProgram, Transaction} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default;
+    const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey)), to = new PublicKey(WD_TO), me = kp.publicKey.toBase58();
+    const conn = new Connection(process.env.HELIUS_URL || process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
+    const sendSol = async lamports => {
+      const {blockhash} = await conn.getLatestBlockhash();
+      const tx = new Transaction({feePayer: kp.publicKey, recentBlockhash: blockhash}).add(SystemProgram.transfer({fromPubkey: kp.publicKey, toPubkey: to, lamports}));
+      const ix = tx.instructions.length === 1 ? tx.instructions[0] : null; // pre-sign check: one plain SOL transfer, from us, to the owner's address
+      if (!ix || !ix.programId.equals(SystemProgram.programId) || ix.keys[0].pubkey.toBase58() !== me || ix.keys[1].pubkey.toBase58() !== WD_TO) throw new Error('pre-sign check refused');
+      tx.sign(kp); const sig = await conn.sendRawTransaction(tx.serialize());
+      for (let k = 0; k < 30; k++) { await new Promise(r => setTimeout(r, 2000)); const st = (await conn.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st?.confirmationStatus) { if (st.err) throw new Error('failed on chain: ' + JSON.stringify(st.err) + ' ' + sig); return sig; } }
+      throw new Error('not confirmed after 60 s: ' + sig);
+    };
+    const bal0 = await conn.getBalance(kp.publicKey);
+    say(`[withdraw] bot wallet ${me} has ${(bal0 / 1e9).toFixed(6)} SOL; sending a 0.001 SOL test to ${WD_TO}`);
+    const s1 = await sendSol(1e6);
+    say(`[withdraw] TEST SENT 0.001 SOL: https://solscan.io/tx/${s1}`);
+    if (req.mode !== 'all') { await kv.set('wd:' + req.id, JSON.stringify({done: now(), test: s1})); return; }
+    const bal1 = await conn.getBalance(kp.publicKey), amt = bal1 - 5000; // leave only the 0.000005 SOL network fee
+    if (!(amt > 0)) { say('[withdraw] nothing left to send after the test'); return; }
+    const s2 = await sendSol(amt);
+    const bal2 = await conn.getBalance(kp.publicKey);
+    say(`[withdraw] SENT ${(amt / 1e9).toFixed(6)} SOL (all) to ${WD_TO}: https://solscan.io/tx/${s2} · bot wallet now ${(bal2 / 1e9).toFixed(6)} SOL`);
+    await kv.set('wd:' + req.id, JSON.stringify({done: now(), test: s1, all: s2, sol: amt / 1e9}));
+  } catch (e) { say('[withdraw] stopped: ' + e.message.slice(0, 200)); }
+  finally { wdBusy = false; }
+}
+
 // ---- start ----
 setup();
 await checkWallet();
@@ -1476,7 +1521,7 @@ await restoreKV();
 try { await applyRestorePack(); } catch (e) { say("[restore-pack] failed: " + e.message); }
 started = true;
 reconcile();
-setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6);
+setTimeout(closeEmptyAccounts, 60e3); setInterval(closeEmptyAccounts, 6 * 3.6e6); setTimeout(withdrawOnce, 150e3); setInterval(withdrawOnce, 60e3); // withdraw-v1: after the empty-account close (rent back first)
 setInterval(keepLock, 10e3);
 setInterval(() => { for (const b of bots.values()) { try { const o = JSON.parse(fs.readFileSync(`${ROOT}/.data/${b.c.branch}/${b.c.file}`, 'utf8')); say(`[${b.c.id}] status: ${o.mode}, ${o.pos ? 'HOLDING $' + o.pos.cost.toFixed(2) : 'no trade'}, ${o.confidence != null ? 'confidence ' + Math.round(o.confidence) + ', ' : ''}${String(o.blocked || o.waiting || '').slice(0, 160)}${o.lastError ? ' | error: ' + String(o.lastError).slice(0, 120) : ''}${o.ready ? ' | ' + o.ready.kind + ' check ' + (o.ready.ok ? 'READY' : 'NOT ready (' + o.ready.stage + ': ' + String(o.ready.why || '').slice(0, 80) + ')') + ' ' + Math.round((Date.now() - o.ready.at) / 60e3) + ' min ago' : ''}`); } catch (e) {} } }, 60e3); // conf1m-v1 (owner Dec 10 9:01 PM CT "Confidence reading should be every minute"): status + confidence line every minute (was 5); file reads only, no API calls
 setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, last update ${Math.round((now() - priceAt) / 1000)}s ago (DexScreener backup: ${dsStats.ok}/${dsStats.calls} ok). Coin info: ${Object.values(infoAtMs).filter(t => now() - t < 45e3).length} fresh. Bots running: ${[...bots.values()].filter(b => b.proc).length}/${bots.size}.`), 2 * 60e3);
