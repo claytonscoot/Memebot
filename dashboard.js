@@ -204,7 +204,7 @@ function renderQuick(live, held, H, wallet, closed) {
     const o = $('qOpen'); if (o) { const ci = held.reduce((a, b) => a + (b.S.pos.capIn ?? b.S.pos.cost), 0); o.textContent = held.length ? sgn(openPnl) + ' ' + (ci ? (openPnl >= 0 ? '+' : '−') + Math.abs(openPnl / ci * 100).toFixed(2) + '%' : '') : '0.00'; o.className = openPnl > 0 ? 'up' : openPnl < 0 ? 'dn' : ''; }
     if ($('qCash')) $('qCash').textContent = wallet != null ? usd(Math.max(0, wallet - risk)) : '–';
     if ($('qNPos')) $('qNPos').textContent = held.length;
-    const rl = $('qRiskLvl'); if (rl) { const f = wallet ? risk / wallet : 0, br = !!($('breakerBox') && !$('breakerBox').hidden && /trip|paus/i.test($('breakerBox').textContent)); const [t, c] = br ? ['Paused', 'dn'] : f > 0.75 ? ['High', 'dn'] : f > 0.4 ? ['Medium', ''] : ['Safe', 'up']; rl.textContent = t; rl.className = c; rl.title = Math.round(f * 100) + '% of the wallet is in open trades'; }
+    const rl = $('qRiskLvl'); if (rl) { const f = wallet ? risk / wallet : 0, br = false /* exposure only; the pause box shows any pause */; const [t, c] = br ? ['Paused', 'dn'] : f > 0.75 ? ['High', 'dn'] : f > 0.4 ? ['Medium', ''] : ['Safe', 'up']; rl.textContent = t; rl.className = c; rl.title = Math.round(f * 100) + '% of the wallet is in open trades'; }
     const qt = $('qToday'); if (qt && wallet) qt.textContent = sgn(todayPnl) + ' ' + (todayPnl >= 0 ? '+' : '−') + Math.abs(todayPnl / Math.max(1, wallet - todayPnl) * 100).toFixed(2) + '%'; }
   const fresh = b => Date.now() - (b.S.updated || 0) < 3 * 60e3;
   const byV1 = (a, b) => (b.S.confidence ?? -1) - (a.S.confidence ?? -1);
