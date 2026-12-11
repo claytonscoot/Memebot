@@ -582,14 +582,15 @@ async function mirrorWallet() {
 // After-the-sale record (owner Dec 11 5:37 AM CT "We probably sold way too early"): for every stock sale, note the price
 // 30 min, 1 h and 4 h later plus the best price seen in those 4 h, so exit rules can be replayed on real numbers.
 // Read-only: one Alpaca snapshot call per 2 min for all open records. /state stocks.after, log 'AFTER SALE'.
-function afterAdd(sym, exit, why, pnl) {
-  S.after ||= []; if (S.after.some(x => x.sym === sym && now() - x.t < 180e3)) return;
-  S.after.unshift({sym, t: now(), exit, why, pnl: r2(pnl), p30: null, p60: null, p240: null, hi: exit, lo: exit}); S.after.length = Math.min(S.after.length, 120);
+function afterAdd(sym, exit, why, pnl, t = now()) {   // t = sale time; one record per sale (Dec 11 fix: live sales were re-added every 2 min)
+  S.after ||= []; if (S.after.some(x => x.sym === sym && Math.abs(x.t - t) < 180e3)) return;
+  S.after.unshift({sym, t, exit, why, pnl: r2(pnl), p30: null, p60: null, p240: null, hi: exit, lo: exit}); S.after.length = Math.min(S.after.length, 120);
 }
 let afterAt = 0;
 async function afterCheck() {
   if (now() - afterAt < 120e3) return; afterAt = now();
-  for (const c of live ? live.view().closed || [] : []) if (c.base && c.at && now() - c.at < 4 * 36e5 && c.exit) afterAdd(c.base, c.exit, c.why, c.pnl);
+  for (const c of live ? live.view().closed || [] : []) if (c.base && c.at && now() - c.at < 4 * 36e5 && c.exit) afterAdd(c.base, c.exit, c.why, c.pnl, c.at);
+  S.after = (S.after || []).filter((x, i, a) => a.findIndex(y => y.sym === x.sym && Math.abs(y.t - x.t) < 180e3) === i);
   const due = (S.after || []).filter(x => x.p240 == null && now() - x.t < 5 * 36e5); if (!due.length) return;
   const sess = stkSession(); if (sess === 'closed') return;
   try {
