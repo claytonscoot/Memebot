@@ -536,6 +536,24 @@ async function mirrorWallet() {
 // goes straight to Alpaca (the live module places it, sized as the same share of the account, with the $10 daily loss stop,
 // -25% hard stop and kill switch). No paper books run; paper history is reduced to a small summary to save memory.
 // Per-stock loss pauses keep only real losses (CNEY). While nothing is open, the book's cash is synced to the real cash.
+// Owner Dec 10 8:49 PM CT: each open trade card should look like a stock app (name, big price, today and after-hours change,
+// price chart). Display data only, refreshed every 2 min per held stock: company name, previous close, today's close, and
+// today's 5-min IEX bars plus the bot's own live quote bars.
+const cards = {};
+async function posCards() {
+  if (!live) return; const syms = live.view().open.map(p => p.base);
+  for (const k of Object.keys(cards)) if (!syms.includes(k)) delete cards[k];
+  for (const sym of syms) {
+    const c = (cards[sym] ||= {t: 0}); if (now() - c.t < 120e3) continue; c.t = now();
+    try { if (!c.name) { const a = await alpaca('https://api.alpaca.markets/v2/assets/' + sym); c.name = a.name || ''; } } catch (e) {}
+    try { const sn = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/snapshot?feed=iex`); c.prevClose = sn?.prevDailyBar?.c ?? null; c.dayClose = sn?.dailyBar?.c ?? null; c.dayDate = sn?.dailyBar?.t ?? null; } catch (e) {}
+    try { const day = new Date().toLocaleDateString('en-CA', {timeZone: 'America/New_York'}), start = new Date(now() - 20 * 3600e3).toISOString();
+      const j = await alpaca(`https://data.alpaca.markets/v2/stocks/${sym}/bars?timeframe=5Min&feed=iex&limit=300&start=${start}`);
+      const pts = (j.bars || []).map(b => [Date.parse(b.t), b.c]);
+      const last = pts.length ? pts[pts.length - 1][0] : 0; for (const b of qMem[sym] || []) if (b.m > last + 60e3) pts.push([b.m, b.c]);
+      c.chart = pts.slice(-300).map(([t, v]) => [t, +(+v).toPrecision(6)]); } catch (e) {}
+  }
+}
 function realOnly() {
   if (!live || !process.env.STOCK_LIVE) return;
   const v = live.view(), a = v.account; if (!a || !(a.equity > 0)) return;
@@ -562,6 +580,7 @@ async function stocksCycle() {
   await confHistSave();
   offBooks();
   realOnly();
+  posCards().catch(() => {});
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
   try {
@@ -663,7 +682,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
