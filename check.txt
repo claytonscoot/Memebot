@@ -1,0 +1,22 @@
+ERR toptrending/1h (a || []) is not iterable
+after jup 228
+search tagger TAG / USDC Hdvs95gAAi848rgmmbyvaGNkqYBi8DzB9YsGWFyZMhTp null 72578761.9680777
+search tagger TAG / SOL 86BuNegR8kRY79yyPq69TrpqaVNeyTQxjDta3914moon null 1.7366363555
+search tagger TAG / SOL HmrwJxsf8PRC66cuy7PSCZvwFtkWMiG8GL6roc38huSP null 4.8134317571
+search tagger TAG / SOL 3yHVYs7Eg7bzYFv4CcAqhxZQenoikXSfqVZFpZADxtEf null 192153469108.4
+search tagger TAG / SOL 4CUG6UDMEwmDr5er3Htw1m9SStZofFK284kBDVEHqfBG null 220767.334920767
+search TAG TAG / USDC Hdvs95gAAi848rgmmbyvaGNkqYBi8DzB9YsGWFyZMhTp null 72578761.9680777
+search TAG TagCat / SOL FwU1RkVVMTSzwQZ9KqPUUPBHMRaJd3yvcm3PYPosEGoC null 1164.723868
+search TAG IMHOTEP / SOL 5E2TAG1HLdKxnWbTtVnrZqUT5dxpPtTF1TuZC5xQpump null 1689.540549
+search TAG TAGME / SOL CsSr8z7NEWEeMJgXyobRjwCnnSsHDEjFSmu4aWfqKfm1 null 1029501.3571743
+search TAG TAG / SOL 86BuNegR8kRY79yyPq69TrpqaVNeyTQxjDta3914moon null 1.7366363555
+universe 490
+short TWO 3
+short ZETA 2
+short XAUt0 10
+short OPCAT 9
+short AU79 4
+progress 100 / 490 kept 72
+progress 180 / 490 kept 96
+time budget hit
+DONE kept 97 of 490
