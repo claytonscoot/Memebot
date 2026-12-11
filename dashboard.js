@@ -552,7 +552,7 @@ async function loadMoney() {
   let A = await fromServer('audit-data/audit.json');
   if (!A) { try { const r = await fetch(RAW + 'audit-data/audit.json?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return; A = await r.json(); } catch (e) { return; } }
   const p = A.solPriceNow, sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
-  const D = sum(A.deposits, d => d.dSol), X = sum(A.deposits, d => d.dSol * (d.solPrice || p));
+  const WD = A.withdrawals || [], D = sum(A.deposits, d => d.dSol) + sum(WD, d => d.dSol), X = sum(A.deposits, d => d.dSol * (d.solPrice || p)) + sum(WD, d => d.dSol * (d.solPrice || p)); // wd-audit: withdrawals (negative dSol) come off what you put in
   const swaps = A.txs.filter(t => t.kind === 'swap'), others = A.txs.filter(t => t.kind === 'other'), refunds = A.txs.filter(t => t.kind === 'rent_refund');
   const S = sum(swaps, t => t.dSol), Fs = sum(swaps, t => t.fee), O = sum(others, t => t.dSol), RR = sum(refunds, t => t.dSol), R = A.rentLocked;
   // Dec 3 review fix: coins are valued from the whole-wallet reading (Jupiter's live balances), never from the audit's

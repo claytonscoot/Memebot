@@ -1111,7 +1111,7 @@ function lossStop(total, src) {
   const ctl = readCtl(), from = Math.max(now() - 24 * 3.6e6, ctl.resumedAt || 0), day = h.filter(([t]) => t >= from);
   const hi = Math.max(...day.map(x => x[1])), last2 = day.slice(-2);
   // two readings in a row at or under 40% of the day's high (one odd reading can't trigger it)
-  const tripped = last2.length === 2 && last2.every(x => x[1] <= hi * 0.4);
+  const tripped = hi >= 5 && last2.length === 2 && last2.every(x => x[1] <= hi * 0.4); // brk-min5 (Dec 11): an emptied wallet (owner withdrawal, $0 readings) can't trip it
   // Status for the dashboard (review, Dec 3). A buy breaker only stops NEW buys; it does not protect open trades.
   try { fs.writeFileSync(`${branchDir('audit-data')}/breaker.json`, JSON.stringify({at: now(), current: total, reference: hi, referenceFrom: from, declinePct: hi > 0 ? (1 - total / hi) * 100 : 0, thresholdPct: 60,
     source: src || 'whole-wallet reading', status: ctl.paused ? 'buys paused' : tripped ? 'tripping' : 'armed', reason: ctl.paused ? ctl.why : null, readingsToday: day.length})); } catch (e) {}

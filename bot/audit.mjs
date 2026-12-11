@@ -55,6 +55,11 @@ for (const s of sigs.reverse()) {
 for (const x of txs) if (x.kind === 'deposit' || x.kind === 'rent_refund') x.kind = x.closed > 0 || x.fee > 0 ? 'rent_refund' : x.dSol < 1e-5 ? 'other' : 'deposit'; // dust "deposits" of 1 lamport are spam
 const deposits = txs.filter(x => x.kind === 'deposit');
 for (const d of deposits) if (!d.solPrice) d.solPrice = await solPriceAt(d.at);
+// wd-audit (Dec 11): SOL the owner took out (a plain SOL send out, no coins, no accounts) is a withdrawal, so the all-time
+// result counts deposits minus withdrawals (the Dec 10 10:39 PM CT withdrawal of 1.565 SOL to Phantom).
+for (const x of txs) if (x.kind === 'other' && !x.err && x.dSol <= -0.0005 && !x.created && !x.closed && Object.values(x.tokChanges || {}).every(v => !v)) x.kind = 'withdrawal';
+const withdrawals = txs.filter(x => x.kind === 'withdrawal');
+for (const d of withdrawals) if (!d.solPrice) d.solPrice = await solPriceAt(d.at);
 const nowPrice = await solPriceAt(Date.now() - 120e3);
 const bal = (await rpc('getBalance', [W])).value / 1e9;
 let accts = [];
@@ -70,7 +75,7 @@ const mints = accts.filter(a => a.ui > 0).map(a => a.mint);
 let px = {};
 if (mints.length) { try { px = await (await fetch('https://lite-api.jup.ag/price/v3?ids=' + mints.join(','))).json(); } catch (e) {} }
 for (const a of accts) a.usd = a.ui * (Number(px[a.mint]?.usdPrice) || 0);
-const out = {at: Date.now(), wallet: W, solNow: bal, solPriceNow: nowPrice, deposits, fees: txs.reduce((s, x) => s + x.fee, 0), nTx: txs.length, failedTx: txs.filter(x => x.err).length,
+const out = {at: Date.now(), wallet: W, solNow: bal, solPriceNow: nowPrice, deposits, withdrawals, fees: txs.reduce((s, x) => s + x.fee, 0), nTx: txs.length, failedTx: txs.filter(x => x.err).length,
   swaps: txs.filter(x => x.kind === 'swap').length, others: txs.filter(x => x.kind === 'other'), rentRefunds: txs.filter(x => x.kind === 'rent_refund').reduce((a, x) => a + x.dSol, 0), accounts: accts, rentLocked: accts.reduce((s, a) => s + a.lamports, 0), txs};
 // Review B (Dec 3): one complete ledger of every wallet transaction (never cut short), with which bot sent it.
 // Written to a private folder: the server does not serve it publicly and it is never pushed to GitHub.
