@@ -95,3 +95,28 @@ export function dboExit(entry, stopPx, bars, X, res = null) {
   const last = bars.length ? bars[bars.length - 1].c : entry;
   return {ret: got + (1 - sold) * last / entry - 1, ev, open: true};
 }
+
+// qbb-v1 (owner Dec 11 "fix the bot so it would trade like I did"): QUIET BASE then VOLUME BREAKOUT on 1h candles, caught
+// within the hour (TAG: fires 03:00 UTC Dec 11 at $68.5M, an hour before the owner's $81.9M buy). Backtest Dec 11 (200
+// coins, 3% cost): best setting +$0.55/trade on 183 but all from the first half (2nd half -$0.41), median setting -$0.70.
+// Plain late buys (25%+ over the 6h low) lost -$0.65..-$1.20 on ~1,000+. PAPER ONLY.
+export const QBB = {baseH: 24, baseRange: 0.2, baseSwing: 0.03, volX: 20, brk: 0.10, closePos: 0.35, maxLag: 2, minMc: 1e6};
+const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+export function qbbSignal(H, i, supply, P) {
+  for (let lag = 0; lag <= (P.maxLag || 0); lag++) { const s = qbb1(H, i, supply, P, lag); if (s) return {...s, lag}; } return null;
+}
+function qbb1(H, i, supply, P, lag) {
+  if (i < P.baseH + 1 + lag) return null;
+  const b = H.slice(i - lag - P.baseH, i - lag), d = H[i];
+  const bHi = Math.max(...b.map(x => x.h)), bLo = Math.min(...b.map(x => x.l));
+  if (!(bLo > 0) || bHi / bLo - 1 > P.baseRange) return null;           // tight base
+  const sw = med(b.map(x => (x.h - x.l) / x.c));                         // quiet hours
+  if (sw > P.baseSwing) return null;
+  const vMed = med(b.map(x => x.v)); if (!(vMed > 0)) return null;
+  if (!(d.v >= P.volX * vMed)) return null;                              // volume explosion
+  if (!(d.c >= bHi * (1 + P.brk))) return null;                          // closes clearly above the base
+  if ((d.c - d.l) / Math.max(1e-12, d.h - d.l) < P.closePos) return null; // not a wick
+  const mc = d.c * supply; if (!(mc >= P.minMc) || (P.maxMc && mc > P.maxMc)) return null;
+  if (P.minVolUsd && d.v < P.minVolUsd) return null;
+  return {t: d.t, mc, bHi, bLo, volX: d.v / vMed, up: d.c / bHi - 1, sw};
+}

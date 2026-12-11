@@ -1,7 +1,7 @@
 // Hourly TAG-pattern scan + PAPER trades (dbo-v1). Runs on GitHub Actions (GeckoTerminal refuses the Render server).
 // Nothing here touches a wallet. State: dbo-<net>.json (kept on branch dbo-data-<net>). node dbopaper.mjs <stateFile>
 import fs from 'fs';
-import {dboSignal, dboParams, dboExit, toH4, DBO_VERSION} from '../../bot/dbo.mjs';
+import {dboSignal, dboParams, dboExit, toH4, DBO_VERSION, qbbSignal, QBB} from '../../bot/dbo.mjs';
 const NET = process.env.NET || 'solana', FILE = process.argv[2] || `dbo-${NET}.json`;
 const SIZE = 20, RT = 0.015, CAP = +(process.env.DBO_CAP || 0.25), MAXC = +(process.env.DBO_MAXC || 220);
 // Exits tested side by side on the same paper trades (Base backtest Dec 11: j and tp30 +$0.9-1.0/trade at a -25% stop; own ~0)
@@ -36,11 +36,24 @@ for (const c of cand) {
   // 2) manage open paper trades on this coin (hourly bars after entry; the forming hour is skipped)
   for (const o of S.open.filter(o => o.mint === c.mint)) {
     const bars = H.filter(b => b.t > o.entryT && b.t + 3600 <= now);
-    for (const [k, X] of Object.entries(EXITS)) { if (o.x[k].done) continue; const e = dboExit(o.entry, o.stop, bars, X, o.res);
+    for (const [k, X] of Object.entries({...EXITS, tr20: {beAt: .15, be: .015, trailFrom: .15, trail: .20}})) { if (!o.x[k] || o.x[k].done) continue; const e = dboExit(o.entry, o.stop, bars, X, o.res);
       o.x[k] = {done: !e.open, ret: +(e.ret - (e.open ? 0 : RT)).toFixed(4), ev: e.ev}; }
     o.lastPx = H.length ? H[H.length - 1].c : o.lastPx;
   }
   if (c.onlyOpen || !(c.price > 0)) continue;
+  // qbb-v1 paper: quiet base -> volume breakout on the last closed hours (entry = next hour's open), stop 3% under the base
+  // high, 20% trail once +15%. Entry price comes from the candle, so a 2-hour scan cadence does not change the result.
+  for (let i = Math.max(1, H.length - 4); i < H.length - 1; i++) {
+    if (H[i].t + 3600 > now) continue; const s = qbbSignal(H, i, c.mc / c.price, QBB); if (!s) continue;
+    const key = `${c.mint}:qbb:${H[i].t}`; if (S.signals.some(x => x.key === key)) continue;
+    const sig = {key, at: Math.round(now), net: NET, tf: 'qbb', sym: c.sym, mint: c.mint, candleT: H[i].t, mcM: +(s.mc / 1e6).toFixed(1), volX: Math.round(s.volX), baseM: [+(s.bLo * c.mc / c.price / 1e6).toFixed(1), +(s.bHi * c.mc / c.price / 1e6).toFixed(1)], safe: c.safe, liq: Math.round(c.liq || 0)};
+    S.signals.push(sig); hits.push(sig);
+    if (S.open.some(o => o.mint === c.mint)) { sig.skip = 'already in a paper trade'; continue; }
+    if (c.safe === false) { sig.skip = 'rug check failed'; continue; }
+    const entry = H[i + 1].o, stop = Math.min(s.bHi * 0.97, entry * 0.97);
+    S.open.push({id: key, net: NET, tf: 'qbb', sym: c.sym, mint: c.mint, entryT: H[i + 1].t - 1, entry, mcM: +(entry * c.mc / c.price / 1e6).toFixed(1), stop, stopPct: +(100 * (stop / entry - 1)).toFixed(1), res: null, size: SIZE,
+      x: {tr20: {done: false}}});
+  }
   const D = rows((await gt(`pools/${pool}/ohlcv/day?limit=120&currency=usd&token=base`))?.data?.attributes?.ohlcv_list);
   const supply = c.mc / c.price;
   for (const [tf, R] of [['day', D], ['h4', toH4(H)], ['h1', H]]) {
@@ -59,8 +72,8 @@ for (const c of cand) {
 }
 // 3) close trades whose every exit version is done
 for (const o of [...S.open]) if (Object.values(o.x).every(x => x.done)) { S.open = S.open.filter(z => z !== o); S.closed.push({...o, closedAt: Math.round(now)}); }
-const tot = k => { const cl = S.closed.map(o => o.x[k]); return {n: cl.length, wins: cl.filter(x => x.ret > 0).length, usd: +cl.reduce((s, x) => s + SIZE * x.ret, 0).toFixed(2)}; };
-S.summary = {...Object.fromEntries(Object.keys(EXITS).map(k => [k, tot(k)])), open: S.open.length, cost: RT, size: SIZE};
+const tot = k => { const cl = S.closed.map(o => o.x[k]).filter(Boolean); return {n: cl.length, wins: cl.filter(x => x.ret > 0).length, usd: +cl.reduce((s, x) => s + SIZE * x.ret, 0).toFixed(2)}; };
+S.summary = {...Object.fromEntries(Object.keys(EXITS).map(k => [k, tot(k)])), qbb_tr20: tot('tr20'), open: S.open.length, cost: RT, size: SIZE};
 S.scans = [...S.scans.slice(-200), {at: Math.round(now), coins: cand.length, hits: hits.length, sec: Math.round((Date.now() - t0) / 1000)}];
 S.signals = S.signals.slice(-2000); S.updated = Date.now();
 fs.writeFileSync(FILE, JSON.stringify(S));
