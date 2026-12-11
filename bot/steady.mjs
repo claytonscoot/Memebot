@@ -1570,6 +1570,7 @@ function hybSafety(price, info) {
 function hybGate(price, info, why) {
   S.hybFill = null;
   if (!HYB || S.pos) { S.hyb = null; return why; }
+  if (S.ownerBuy) { S.hyb = null; return why; } // ownerbuy-v1: the owner's own price, no planned-entry wait
   let H = S.hyb; if (H && now() - H.at > HYB_MS + 10 * 60e3) H = S.hyb = null; // stale (e.g. after a long restart gap)
   const pk = v => mcOrPx(v);
   if (H) {
@@ -1583,7 +1584,7 @@ function hybGate(price, info, why) {
     }
     return 'Waiting for the planned entry ' + pk(H.L) + ' (signal at ' + pk(H.sig) + ', ' + Math.round((now() - H.at) / 60e3) + ' of ' + Math.round(HYB_MS / 60e3) + ' min; buys at the market after that if still higher)';
   }
-  if (why || S.bounceBuy || S.buyNow) return why;
+  if (why || S.bounceBuy || S.buyNow || S.ownerBuy) return why;
   if (S.hybSkipAt && now() - S.hybSkipAt < 5 * 60e3) return 'Planned entry just skipped: waiting for a fresh signal';
   const h = S.hist.filter(([t]) => t >= now() - 3.6e6).map(x => x[1]), lo = h.length ? Math.min(...h, price) : price, L = Math.min(price, (price + lo) / 2);
   if (L >= price * 0.997) { S.hybFill = {v: HYB_V, how: 'already at the planned entry', sig: price, L, px: price, waitMin: 0}; decide('hyb_fill', S.hybFill); return null; }
@@ -1594,7 +1595,7 @@ function hybGate(price, info, why) {
 function canBuy(price, info) { return hybGate(price, info, canBuy0(price, info)); }
 function canBuy0(price, info) {
   const rules = canBuyRules(price, info), memHigh = MEMLV >= 3 && Date.now() - MEMAT < 30e3;
-  const why = rules || (S.dipBuy || S.buyNow || memHigh ? null : candleGate(true)); // owner one-time "buy now" and dip signals skip the candle wait
+  const why = rules || (S.dipBuy || S.buyNow || S.ownerBuy || memHigh ? null : candleGate(true)); // owner one-time "buy now" and dip signals skip the candle wait
   if (rules) candleGate(false);
   if (why || !memHigh) return why;
   const d = S.memDeferrals || (S.memDeferrals = {n: 0, log: []});
@@ -1664,6 +1665,12 @@ function cmSync(publish) {
       if ((M.tune.minConf || 0) > (T.minConf || 0)) T.minConf = M.tune.minConf; if (M.tune.needBuyers) T.needBuyers = true; if ((M.tune.minSwing || 0) > (T.minSwing || 0)) T.minSwing = M.tune.minSwing; }
   } catch (e) { log('Shared coin memory read failed: ' + String(e.message).slice(0, 80)); }
 }
+const OWNERBUY_V = 'ownerbuy-v1', mcM = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : '$' + Math.round(v / 1000) + 'K';
+function ownerBuyOrder() {
+  try { const L = JSON.parse(fs.readFileSync(new URL('./buyat.json', import.meta.url), 'utf8'));
+    for (const o of Array.isArray(L) ? L : []) if (o && o.mint === cfg.contract && o.id && o.maxMc > 0 && !(S.ownerBuyDone || []).includes(o.id) && !(o.expires && now() > Date.parse(o.expires))) return o;
+  } catch (e) {} return null;
+}
 function canBuyRules(price, info) {
   if (CM_ON && !S.pos && now() - cmAt > 60e3) cmSync(!cmAt);
   if (S.pos) return 'Already holding';
@@ -1688,6 +1695,17 @@ function canBuyRules(price, info) {
   const subMc = DIP_ON && info.mcap >= DIP_MIN_MC && info.mcap < MINMC_USD; // dip-v1: coins under the minimum may buy, but ONLY by the dip rule
   const dipZone = DIP_ON && info.mcap >= DIP_MIN_MC && info.mcap < DIP_MAX_MC; // $250K-$1M: the dip rule can also buy here
   if (!subMc && minMcBlocks({on: MINMC_ON, all: MINMC_ALL, screener: SCREENER_BOT, mcap: info.mcap, min: MINMC_USD})) { decide('minmc_block', {mcap: info.mcap}); return 'Market cap ' + k(info.mcap) + ' is under the $1M minimum for new buys'; }
+  // ownerbuy-v1 (owner Dec 11 12:19 AM CT "play the one I was just in wait for it to get back to my buying point"): a one-time
+  // owner buy of an exact contract (bot/buyat.json) when its MC is at or under the owner's price. Skips the confidence bar and
+  // the trend/lesson gates; the safety checks above, the pause switch, the rug checks and the daily loss limit still apply.
+  S.ownerBuy = null;
+  { const O = ownerBuyOrder(); if (O) {
+    if (!(info.mcap > 0)) return 'Owner limit buy ' + O.id + ': no market cap reading yet';
+    if (info.mcap > O.maxMc) { if (S.lastOB !== O.id) { S.lastOB = O.id; decide('ownerbuy_wait', {id: O.id, maxMc: O.maxMc, mcap: info.mcap}); } return 'Owner limit buy: waiting for MC ' + mcM(O.maxMc) + ' or lower (now ' + mcM(info.mcap) + ')'; }
+    if (cfg.rugGuard !== false) { const red = rugFlags(info, 0) || chartFlags(price); if (red) { S.rugBlockedAt = now(); return 'Owner limit buy reached, but the rug check failed: ' + red.join('; '); } }
+    if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
+    S.ownerBuy = {...O, mcAtSignal: info.mcap, pxAtSignal: price}; S.bounceBuy = null; S.momBuy = null; S.dipBuy = null; S.updhBuy = null; S.buyAt = price * 1.01;
+    decide('ownerbuy_signal', {id: O.id, mcap: info.mcap, price}); return null; } }
   // Owner (Dec 3, 4:12 AM CT): every bot needs the daily AND hourly trend up (daily may be flat), read from Jupiter's
   // own 24h/1h change so the daily reading is never missing. Real money also needs a coin with at least 1 full day of
   // trading history; younger coins are practice only.
@@ -2046,10 +2064,22 @@ const MIN_LOSS_SELL = true, MIN_LOSS_SELL_USD = Number(process.env.MINLOSS_USD ?
 const PART1 = process.env.PART1 !== 'off'; // part1-v1
 const MINNET2 = process.env.MINNET2 !== 'off', PROFIT_EXIT_RE = /locked in gain|profit floor|^Trail after \+4%|keep-half|keeps half|half of (its|the) best|Half-gain|^Runner|Rising stop|Momentum profit lock|Momentum trailing|break-even/i;
 const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority|suspicious|dev wallet selling/i;
+// ownerbuy-v1: an owner limit buy follows only the owner's plan (stop, half, trail, all-out level); danger exits still sell
+// at once. The bot's other holds (minimum profit/loss, 30-min hold, keep-half) don't apply to it.
+function ownerPlanExit(p, price, prev, info) {
+  const P = p.ownerPlan, raw = exitReasonRaw(p, price, prev, info);
+  if (raw && HARD_EXIT_RE.test(String(raw[0] || ''))) return raw;
+  if (price <= P.stop) return ['Stop loss (owner plan -' + P.stopPct + '%, ' + ((price / p.entry - 1) * 100).toFixed(1) + '% at sale)', true];
+  if (P.allPx && price >= P.allPx) return ['Owner plan: sold the rest at ' + mcM(P.allMc) + ' MC', false];
+  if (!p.half && P.halfPx && price >= P.halfPx) return ['Owner plan: took half at ' + mcM(P.halfMc) + ' MC', false, 0.5];
+  if (p.half) { const pk = Math.max(p.peak || p.entry, price); if (price <= pk * (1 - P.trailPct / 100)) return ['Owner plan: trailing stop (' + P.trailPct + '% under the best)', false]; }
+  return null;
+}
 function exitReason(p, price, prev, info) {
   // sellnow-v1 (owner Dec 7): a sale the owner asked for in words (bot/sellnow.json, committed by Claude) goes through every
   // hold rule (minimum profit, minimum loss, weekly-low hold). Only trades opened before the request are sold.
   if (p.ownerSell) return ['Owner asked to sell now', true];
+  if (p.ownerPlan) return ownerPlanExit(p, price, prev, info);
   let r0 = exitReasonRaw(p, price, prev, info);
   // wkstop-v1 (owner Dec 5 9:19 AM CT "Yes to all"): trades bought from now on hold through ordinary stop-outs while the
   // price is above the coin's weekly low (or -30%, whichever is closer); breaking that level sells. Danger exits stay instant.
@@ -2711,8 +2741,8 @@ async function step() {
         for (const o of Array.isArray(L) ? L : []) if (o.mint === cfg.contract && S.pos.at < Date.parse(o.before) && !S.pos.ownerSell && !(S.ownerSellDone || []).includes(o.id)) {
           if (o.minPct != null && !(px.coin >= S.pos.entry * (1 + o.minPct / 100))) { if (now() - (S.ownerSellSaid || 0) > 10 * 60e3) { S.ownerSellSaid = now(); log('Owner sale (' + o.id + ') waits: price is under its floor (+' + o.minPct + '% over the buy).'); } continue; }
           S.pos.ownerSell = o.id; (S.ownerSellDone ||= []).push(o.id); log('Owner asked to sell this trade now (' + o.id + '): selling at the market.'); decide('owner_sell', {id: o.id}); } } catch (e) {}
-      if (!exitBusy() && STEPADD) await stepAdd(S.pos, px, info, T);
-      if (!exitBusy() && S.pos) await maybeAdd(S.pos, px, info, C, T);
+      if (!exitBusy() && STEPADD && !S.pos.ownerPlan) await stepAdd(S.pos, px, info, T);
+      if (!exitBusy() && S.pos && !S.pos.ownerPlan) await maybeAdd(S.pos, px, info, C, T);
     }
     return;
   }
@@ -2764,7 +2794,7 @@ async function step() {
   const C = confidence(px.coin, info); S.confidence = C.score; S.confOld = C.scoreOld; S.confAdj = C.adj; S.confNoRug = C.scoreNoRug; S.confWhy = C.why;
   // min80-v1 (owner Dec 10 11:37 AM CT "OK, let's make that change" to "buys need confidence 80+"; 78 real trades: under 80 = 40 trades -$28.62,
   // 80+ = 35 trades +$4.44): every first buy (all buy types) needs confidence 80+ at the moment of buying. Env MIN80=off reverts.
-  if (MIN80_ON && C.score < MIN80) { if (S.lastMin80 !== C.score) { S.lastMin80 = C.score; decide('min80_block', {v: MIN80_V, conf: C.score}); } S.waiting = 'Needs confidence ' + MIN80 + '+ to buy (now ' + C.score + ')'; S.hybFill = null; S.updhBuy = null; S.dipBuy = null; S.momBuy = null; return; }
+  if (MIN80_ON && C.score < MIN80 && !S.ownerBuy) { if (S.lastMin80 !== C.score) { S.lastMin80 = C.score; decide('min80_block', {v: MIN80_V, conf: C.score}); } S.waiting = 'Needs confidence ' + MIN80 + '+ to buy (now ' + C.score + ')'; S.hybFill = null; S.updhBuy = null; S.dipBuy = null; S.momBuy = null; return; }
   // max2-v1 (owner Dec 10 11:39 AM CT "just for today, can we limit two buys at a time so two active trades at a time and they
   // can use the full balance"): until midnight CT tonight, no new buy while 2+ live trades are open (open trades are never sold
   // to make room); a buy uses the free cash split over the open slots left (1 slot left = all free cash). Env MAX2=off reverts.
@@ -2797,6 +2827,7 @@ async function step() {
   if (max2Size) stage = null;
   if (big85) stage = null; // big85-v1: one $50 buy, not staged
   if (S.momBuy) { spend = Math.min(COIN_CAP_ON ? COIN_CAP_USD : max2Size ? bal / (2 - open2) : big85 ? big85Spend(total * pct / 100, sz, bal) : total * pct / 100, bal); stage = null; } // nocap-v1 (owner "It depends on the confidence score"): momentum = the confidence % of the account (25/15/10), no $ cap // momentum (owner: "dont cap it to 10"): the $20 per-coin cap, one buy, no adds
+  if (S.ownerBuy) { pct = S.ownerBuy.pct || 20; spend = Math.min(total * pct / 100, bal); stage = null; } // ownerbuy-v1: owner's size, one buy, no stages
   if (live) { const f = await fenceProblem('buy'); if (f) { S.waiting = 'Waiting: ' + f; return; } } // fencing before any cash is reserved
   let rsvNote = '';
   if (live && spend >= 3) { try { const R = reserveCash(spend, bal, 'buy'); if (R.grant < spend - 0.01) rsvNote = ', cut to ' + usd(R.grant) + ' because other bots have ' + usd(R.others) + ' reserved'; spend = R.grant; } catch (e) { S.waiting = 'Waiting for the shared cash reservation (' + e.message + ')'; return; } }
@@ -2827,6 +2858,11 @@ async function step() {
     if (S.hybFill) { S.pos.hyb = S.hybFill; S.pos.ctx.hyb = S.hybFill.how; log('PLANNED-ENTRY BUY (' + HYB_V + '): ' + S.hybFill.how + ' at ' + mcOrPx(S.hybFill.px) + ' (signal ' + mcOrPx(S.hybFill.sig) + ', planned ' + mcOrPx(S.hybFill.L) + ', waited ' + S.hybFill.waitMin + ' min).'); S.hybFill = null; }
     if (S.updhBuy) { S.pos.updh = S.updhBuy; S.pos.ctx.updh = true; log('UP-HOUR-AND-DAY BUY (' + UPDH_V + '): up ' + S.updhBuy.ch1h.toFixed(1) + '% this hour, ' + S.updhBuy.ch24h.toFixed(1) + '% today, confidence ' + S.updhBuy.conf + ' with the market left out.'); S.updhBuy = null; }
     if (S.dipBuy) { S.pos.dip = {v: DIP_VERSION, why: S.dipBuy.why, off: S.dipBuy.off, hi6: S.dipBuy.hi6}; S.pos.ctx.dip = true; S.pos.ctx.rules = RULES_VERSION + ' ' + DIP_VERSION; log('DIP BUY (' + DIP_VERSION + ', sub-$1M coin): ' + S.dipBuy.why + '. Normal stop and exits.'); S.dipBuy = null; }
+    if (S.ownerBuy) { const O = S.ownerBuy, r2p = O.pxAtSignal && O.mcAtSignal ? O.pxAtSignal / O.mcAtSignal : null;
+      S.pos.ownerPlan = {v: OWNERBUY_V, id: O.id, stop: r.entry * (1 - (O.stopPct ?? 10) / 100), halfPx: r2p && O.halfMc ? O.halfMc * r2p : null, allPx: r2p && O.allMc ? O.allMc * r2p : null, trailPct: O.trailPct ?? 7, halfMc: O.halfMc, allMc: O.allMc, stopPct: O.stopPct ?? 10};
+      S.pos.noMinLoss = true; S.pos.ctx.ownerBuy = O.id; (S.ownerBuyDone ||= []).push(O.id);
+      log('OWNER LIMIT BUY (' + O.id + '): MC was ' + mcM(O.mcAtSignal) + ' (target ' + mcM(O.maxMc) + ' or lower). Stop -' + S.pos.ownerPlan.stopPct + '%, half at ' + (O.halfMc ? mcM(O.halfMc) : '-') + ', rest trails ' + S.pos.ownerPlan.trailPct + '% or all at ' + (O.allMc ? mcM(O.allMc) : '-') + '.');
+      decide('ownerbuy_fill', {id: O.id, entry: r.entry, cost: r.cost}); S.ownerBuy = null; }
     S.pos.thesis = makeThesis(S.pos, C, pct, total);
     try { S.pos.plan = makePlan(S.pos, info); log('TRADE PLAN (' + PLAN_V + '): ' + S.pos.plan.text); } catch (e) { log('Trade plan note failed: ' + e.message); }
     decide('buy', {cost: r.cost, qty: r.qty, entry: r.entry, sig: r.sig, ctx: S.pos.ctx, thesis: S.pos.thesis});
