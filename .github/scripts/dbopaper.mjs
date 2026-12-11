@@ -4,8 +4,11 @@ import fs from 'fs';
 import {dboSignal, dboParams, dboExit, toH4, DBO_VERSION} from '../../bot/dbo.mjs';
 const NET = process.env.NET || 'solana', FILE = process.argv[2] || `dbo-${NET}.json`;
 const SIZE = 20, RT = 0.015, CAP = +(process.env.DBO_CAP || 0.25), MAXC = +(process.env.DBO_MAXC || 220);
-const EXITS = {own: {halfAt: .07, resK: .97, beAt: .07, be: .015, trailFrom: .25, trail: .20}, // owner's TAG exit
-               j: {tp1: .15, tp1Frac: 1/3, beAt: .10, be: .015, trailFrom: .15, trail: .12}};   // bot's usual exit
+// Exits tested side by side on the same paper trades (Base backtest Dec 11: j and tp30 +$0.9-1.0/trade at a -25% stop; own ~0)
+const EXITS = {j: {tp1: .15, tp1Frac: 1/3, beAt: .10, be: .015, trailFrom: .15, trail: .12},  // third at +15%, 12% trail (bot's usual)
+               tp30: {beAt: .15, be: .015, tpAll: .30},                                         // sell all at +30%
+               own: {halfAt: .07, resK: .97, beAt: .07, be: .015, trailFrom: .25, trail: .20}}; // owner's TAG exit: half at +7%, rest under old ceiling
+const PAPER_TF = (process.env.DBO_TF || 'day').split(','); // 4h/1h lost in the backtest: watch-only
 const sl = ms => new Promise(r => setTimeout(r, ms));
 const GT = `https://api.geckoterminal.com/api/v2/networks/${NET}/`, J = 'https://lite-api.jup.ag/tokens/v2/';
 let last = 0; async function gt(p) { for (let k = 0; k < 5; k++) { const w = last + 2200 - Date.now(); if (w > 0) await sl(w); last = Date.now(); try { const r = await fetch(GT + p); if (r.status === 429) { await sl(15000); continue; } if (!r.ok) return null; return await r.json(); } catch (e) { await sl(3000); } } return null; }
@@ -46,17 +49,18 @@ for (const c of cand) {
     const key = `${c.mint}:${tf}:${R[i].t}`; if (S.signals.some(x => x.key === key)) continue;
     const sig = {key, at: Math.round(now), net: NET, tf, sym: c.sym, mint: c.mint, candleT: R[i].t, mcM: +(s.mc / 1e6).toFixed(1), dayUp: +(100 * s.dayUp).toFixed(1), volX: +(s.volX || 0).toFixed(1), base: s.dbl ? 'double bottom' : 'higher lows', resM: s.res ? +(s.res * supply / 1e6).toFixed(1) : null, safe: c.safe, liq: Math.round(c.liq || 0)};
     S.signals.push(sig); hits.push(sig);
+    if (!PAPER_TF.includes(tf)) { sig.skip = 'watch only (' + tf + ' chart lost in the backtest)'; continue; }
     if (S.open.some(o => o.mint === c.mint)) { sig.skip = 'already in a paper trade'; continue; }
     if (c.safe === false) { sig.skip = 'rug check failed (mint/freeze on or flagged)'; continue; }
     const entry = H[H.length - 1].c, stop = Math.max(s.supportLow * 0.98, entry * (1 - CAP));
     if (!(stop < entry)) { sig.skip = 'price already under support'; continue; }
-    S.open.push({id: key, net: NET, tf, sym: c.sym, mint: c.mint, entryT: H[H.length - 1].t, entry, mcM: sig.mcM, stop, stopPct: +(100 * (stop / entry - 1)).toFixed(1), res: s.res, resM: sig.resM, size: SIZE, x: {own: {done: false}, j: {done: false}}});
+    S.open.push({id: key, net: NET, tf, sym: c.sym, mint: c.mint, entryT: H[H.length - 1].t, entry, mcM: sig.mcM, stop, stopPct: +(100 * (stop / entry - 1)).toFixed(1), res: s.res, resM: sig.resM, size: SIZE, x: Object.fromEntries(Object.keys(EXITS).map(k => [k, {done: false}]))});
   }
 }
 // 3) close trades whose every exit version is done
 for (const o of [...S.open]) if (Object.values(o.x).every(x => x.done)) { S.open = S.open.filter(z => z !== o); S.closed.push({...o, closedAt: Math.round(now)}); }
 const tot = k => { const cl = S.closed.map(o => o.x[k]); return {n: cl.length, wins: cl.filter(x => x.ret > 0).length, usd: +cl.reduce((s, x) => s + SIZE * x.ret, 0).toFixed(2)}; };
-S.summary = {own: tot('own'), j: tot('j'), open: S.open.length, cost: RT, size: SIZE};
+S.summary = {...Object.fromEntries(Object.keys(EXITS).map(k => [k, tot(k)])), open: S.open.length, cost: RT, size: SIZE};
 S.scans = [...S.scans.slice(-200), {at: Math.round(now), coins: cand.length, hits: hits.length, sec: Math.round((Date.now() - t0) / 1000)}];
 S.signals = S.signals.slice(-2000); S.updated = Date.now();
 fs.writeFileSync(FILE, JSON.stringify(S));
