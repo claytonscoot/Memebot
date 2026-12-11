@@ -308,7 +308,41 @@ function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask)
 // Owner Dec 9 11:43 PM CT: "At night we should only be searching for stocks we can trade at night". Alpaca marks those with the
 // asset attribute overnight_tradable (and overnight_halted when halted). Checked once per stock per 12 h.
 const ontCache = {};
-async function overnightOk(sym) { const c = ontCache[sym]; if (c && now() - c.t < 12 * 3600e3) return c.ok;
+// Whole-market scan (owner Dec 11 7:01 AM CT "I don't think we're scanning enough stocks"): every 5 min, snapshots of
+// EVERY active US stock on NASDAQ/NYSE/AMEX/ARCA/BATS (~5-6k symbols, 500 per call = ~12 calls, free plan) instead of
+// only the movers list + top-100 most-traded. Keeps the 60 biggest gainers (up 5%+, live quote under 10 min old, spread
+// inside the session limit) for the FOMO scan. At night only overnight-tradable stocks. STK_UNIVERSE=off reverts.
+const UNI_ON = process.env.STK_UNIVERSE !== 'off';
+const uni = {syms: [], ont: new Set(), at: 0, sweepAt: 0, hits: [], scanned: 0, quoted: 0, up5: 0, err: '', busy: false};
+async function uniSweep() {
+  if (!UNI_ON || uni.busy || now() - uni.sweepAt < 5 * 60e3) return; const sess = stkSession(); if (sess === 'closed') return;
+  uni.busy = true; uni.sweepAt = now();
+  try {
+    if (!uni.syms.length || now() - uni.at > 6 * 3600e3) {
+      const a = await alpaca('https://api.alpaca.markets/v2/assets?status=active&asset_class=us_equity'), ex = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS']);
+      uni.syms = a.filter(x => x.tradable && ex.has(x.exchange) && /^[A-Z]{1,5}$/.test(x.symbol)).map(x => x.symbol);
+      uni.ont = new Set(a.filter(x => (x.attributes || []).includes('overnight_tradable') && !(x.attributes || []).includes('overnight_halted')).map(x => x.symbol)); uni.at = now();
+    }
+    const night = sess === 'overnight', list = night ? uni.syms.filter(x => uni.ont.has(x)) : uni.syms, lim = sess === 'regular' ? 0.03 : Math.max(0.03, STK_EXT_SPREAD), minP = Number(process.env.STK_MIN_PRICE ?? 0.10);
+    const hits = []; let quoted = 0, up5 = 0;
+    for (let i = 0; i < list.length; i += 500) {
+      let sn; try { sn = await alpaca(`https://data.alpaca.markets/v2/stocks/snapshots?feed=${night ? 'overnight' : 'iex'}&symbols=` + list.slice(i, i + 500).join(',')); } catch (e) { uni.err = e.message; continue; }
+      for (const [sym, x] of Object.entries(sn || {})) {
+        const q = x?.latestQuote, pc = x?.prevDailyBar?.c, dc = x?.dailyBar?.c; if (!q || !(+q.bp > 0) || !(+q.ap >= +q.bp)) continue;
+        if (q.t && now() - Date.parse(q.t) > 10 * 60e3) continue; quoted++;
+        const mid = (+q.bp + +q.ap) / 2, ref = sess === 'pre' || night ? (dc || pc) : pc; if (!(ref > 0) || mid < minP) continue;
+        const ch = (mid / (sess === 'after' ? pc : ref) - 1) * 100; if (ch < 5) continue; up5++;
+        if ((+q.ap - +q.bp) / +q.bp >= lim) continue;
+        hits.push({symbol: sym, percent_change: ch, price: mid, extra: true, uni: true});
+      }
+    }
+    uni.hits = hits.sort((a, b) => b.percent_change - a.percent_change).slice(0, 60); uni.scanned = list.length; uni.quoted = quoted; uni.up5 = up5; uni.err = '';
+    console.log(`Whole-market scan (${sess}): ${list.length} stocks checked, ${quoted} with a fresh free quote, ${up5} up 5%+, ${hits.length} also with a tradable spread: ${uni.hits.slice(0, 12).map(g => g.symbol + ' +' + Math.round(g.percent_change) + '%').join(', ')}`);
+  } catch (e) { uni.err = e.message; console.log('whole-market scan failed: ' + e.message); }
+  uni.busy = false;
+}
+async function overnightOk(sym) { if (uni.ont.size && now() - uni.at < 12 * 3600e3) return uni.ont.has(sym);
+  const c = ontCache[sym]; if (c && now() - c.t < 12 * 3600e3) return c.ok;
   try { let a; try { a = await alpaca('https://api.alpaca.markets/v2/assets/' + sym); } catch (e) { a = await alpaca('https://paper-api.alpaca.markets/v2/assets/' + sym); } const at = a.attributes || [];
     const ok = a.tradable !== false && at.includes('overnight_tradable') && !at.includes('overnight_halted'); ontCache[sym] = {t: now(), ok};
     if ((fomoSt.ontLogged = (fomoSt.ontLogged || 0) + 1) <= 3) console.log(`overnight check ${sym}: ${ok ? 'tradable' : 'not tradable'} (attributes: ${at.join(',') || 'none'})`); return ok; }
@@ -413,7 +447,8 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca(`https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=50`); let mv = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= Number(process.env.STK_MIN_PRICE ?? 0.10) &&   /* owner Dec 10 1:22 PM CT: penny stocks OK (was $2) */ /^[A-Z]{1,5}$/.test(g.symbol));
       // Owner Dec 10 6:38 PM CT "Stocks that are eligible to be traded now": after hours most top gainers have no free quote, so
       // also pull the 100 most-traded stocks, keep those up 5%+ that have a live quote now, and add them to the pool.
-      if (sess !== 'regular') { try { const ma = await alpaca('https://data.alpaca.markets/v1beta1/screener/stocks/most-actives?by=trades&top=100'); const have = new Set(mv.map(g => g.symbol));
+      if (UNI_ON && uni.hits.length && now() - uni.sweepAt < 15 * 60e3) { const have = new Set(mv.map(g => g.symbol)); for (const g of uni.hits) if (!have.has(g.symbol)) mv.push(g); fomoSt.extra = mv.filter(g => g.extra).length; mv.sort((a, b) => b.percent_change - a.percent_change); }
+      else if (sess !== 'regular') { try { const ma = await alpaca('https://data.alpaca.markets/v1beta1/screener/stocks/most-actives?by=trades&top=100'); const have = new Set(mv.map(g => g.symbol));
         const extra = (ma.most_actives || []).map(x => x.symbol).filter(x => /^[A-Z]{1,5}$/.test(x) && !have.has(x)).slice(0, 100);
         if (extra.length) { const sn = await alpaca(`https://data.alpaca.markets/v2/stocks/snapshots?feed=${night ? 'overnight' : 'iex'}&symbols=` + extra.join(','));
           for (const [sym, x] of Object.entries(sn || {})) { const q = x?.latestQuote, pc = x?.prevDailyBar?.c, dc = x?.dailyBar?.c; if (!q || !(+q.bp > 0) || !(+q.ap >= +q.bp)) continue; const mid = (+q.bp + +q.ap) / 2, ref = sess === 'pre' || night ? (dc || pc) : pc; if (!(ref > 0)) continue;
@@ -506,7 +541,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? (STK_PLAN ? 'already at the planned entry' : 'buy at the signal') : 'market buy', {bhour: ck.h?.ch});
       if (ok && allIn) break;
     }
-    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}, added from most-traded: ${fomoSt.extra || 0}, hidden: ${night ? fomoSt.nightSkipped + ' not tradable overnight, ' : ''}${fomoSt.noQuote || 0} with no quote on the free feed): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
+    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}, added from ${UNI_ON && uni.hits.length ? "whole-market scan" : "most-traded"}: ${fomoSt.extra || 0}, hidden: ${night ? fomoSt.nightSkipped + ' not tradable overnight, ' : ''}${fomoSt.noQuote || 0} with no quote on the free feed): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
   } catch (e) { if (fomoSt.err !== e.message) say('FOMO stocks: ' + e.message); fomoSt.err = e.message; }
 }
 function fomoView(F = FO()) { if (!F) return null; let eq = F.cash; const open = Object.values(F.pos).map(p => { const lq = (p.lots || []).reduce((a, l) => a + l.qty, 0), lc = (p.lots || []).reduce((a, l) => a + l.cost, 0), cost = p.cost + lc, v = (p.qty + lq) * (p.lastBid || p.avg); return {base: p.base, usdIn: r2(cost), entry: p.entry || p.avg, now: p.lastBid || p.avg, pnl: r2(v - cost), pct: r2((v / cost - 1) * 100), conf: p.conf, stopPct: p.stopPct, dayGain: p.dayGain, added: !!p.added, adds: p.adds || 0, wait: p.wait || '', at: p.at}; });
@@ -609,6 +644,7 @@ async function stocksCycle() {
   realOnly();
   posCards().catch(() => {});
   afterCheck().catch(() => {});
+  uniSweep().catch(() => {});
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
   try {
@@ -710,7 +746,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, after: (S.after || []).slice(0, 40), paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, after: (S.after || []).slice(0, 40), universe: {on: UNI_ON, listed: uni.syms.length, scanned: uni.scanned, quoted: uni.quoted, up5: uni.up5, tradable: uni.hits.length, at: uni.sweepAt, err: uni.err, top: uni.hits.slice(0, 20).map(g => ({sym: g.symbol, ch: r2(g.percent_change), price: g.price}))}, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
