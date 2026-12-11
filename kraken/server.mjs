@@ -333,10 +333,10 @@ async function dayBars(sym) {
 const FO = () => (S.fomo ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
 // All-in test (owner Dec 7): one trade at a time with the WHOLE paper balance, winnings reinvested, same buy/sell rules,
 // no scale-in. Separate paper account so it can be compared with the normal version.
-const FA = () => (S.fomoAll ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
+const FA = () => S.realOnlyV ? null : (S.fomoAll ||= {startUsd: 100, cash: 100, pos: {}, closed: [], lostToday: {}, day: '', startedAt: now()});
 // Owner Dec 9 8:20 PM CT: the stock FOMO books (normal + all-in) switch to the Dec 9 memecoin rules. The Dec 8 version keeps
 // running beside them in a comparison book (S.fomoOld) that starts as an exact copy of the normal book at switch time.
-const FOLD = () => S.fomoOld;
+const FOLD = () => S.realOnlyV ? null : S.fomoOld;
 // Owner Dec 9 10:58 PM CT: "I only want the top one running ... get rid of the other 2". Only the normal stock FOMO book
 // (Dec 9 rules) buys. The 15-stock breakout book, the all-in test and the Dec 8 comparison copy stop buying (open trades,
 // if any, still get managed until they close; history kept). Env STK_BREAKOUT=on / STK_ALLIN=on / STK_OLDCMP=on restore.
@@ -409,6 +409,13 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
   const tag = `FOMO${allIn ? ' ALL-IN' : ''}${v9 ? '' : ' OLD-RULES'}`;
   try {
     if (open && main && now() - fomoSt.lastScan > 120e3) { const m = await alpaca(`https://data.alpaca.markets/v1beta1/screener/stocks/movers?top=50`); let mv = (m.gainers || []).filter(g => g.percent_change >= 5 && g.price >= Number(process.env.STK_MIN_PRICE ?? 0.10) &&   /* owner Dec 10 1:22 PM CT: penny stocks OK (was $2) */ /^[A-Z]{1,5}$/.test(g.symbol));
+      // Owner Dec 10 6:38 PM CT "Stocks that are eligible to be traded now": after hours most top gainers have no free quote, so
+      // also pull the 100 most-traded stocks, keep those up 5%+ that have a live quote now, and add them to the pool.
+      if (sess !== 'regular') { try { const ma = await alpaca('https://data.alpaca.markets/v1beta1/screener/stocks/most-actives?by=trades&top=100'); const have = new Set(mv.map(g => g.symbol));
+        const extra = (ma.most_actives || []).map(x => x.symbol).filter(x => /^[A-Z]{1,5}$/.test(x) && !have.has(x)).slice(0, 100);
+        if (extra.length) { const sn = await alpaca(`https://data.alpaca.markets/v2/stocks/snapshots?feed=${night ? 'overnight' : 'iex'}&symbols=` + extra.join(','));
+          for (const [sym, x] of Object.entries(sn || {})) { const q = x?.latestQuote, pc = x?.prevDailyBar?.c, dc = x?.dailyBar?.c; if (!q || !(+q.bp > 0) || !(+q.ap >= +q.bp)) continue; const mid = (+q.bp + +q.ap) / 2, ref = sess === 'pre' || night ? (dc || pc) : pc; if (!(ref > 0)) continue;
+            const ch = (mid / (sess === 'after' ? pc : ref) - 1) * 100; if (ch >= 5 && mid >= Number(process.env.STK_MIN_PRICE ?? 0.10)) mv.push({symbol: sym, percent_change: ch, price: mid, extra: true}); } } fomoSt.extra = mv.filter(g => g.extra).length; } catch (e) { fomoSt.extraErr = e.message; } }
       if (night) { const ok = []; for (const g of mv) if (await overnightOk(g.symbol)) ok.push(g); fomoSt.nightSkipped = mv.length - ok.length; if (!ok.length) console.log(`FOMO scan (overnight): none of ${mv.length} movers can trade overnight right now`); mv = ok; } else fomoSt.nightSkipped = 0;
       fomoSt.movers = mv; fomoSt.lastScan = now(); fomoSt.err = ''; }
     const syms = [...new Set([...held, ...Object.keys(F.plan), ...(open ? fomoSt.movers.map(g => g.symbol) : [])])]; if (!syms.length) return;
@@ -497,7 +504,7 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       const ok = await doBuy(sym, sig, ck.conf, g.percent_change, v9 ? (STK_PLAN ? 'already at the planned entry' : 'buy at the signal') : 'market buy', {bhour: ck.h?.ch});
       if (ok && allIn) break;
     }
-    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}, hidden: ${night ? fomoSt.nightSkipped + ' not tradable overnight, ' : ''}${fomoSt.noQuote || 0} with no quote on the free feed): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
+    if (main) { fomoSt.seen = seen; if (!fomoSt.sumAt || now() - fomoSt.sumAt > 15 * 60e3) { fomoSt.sumAt = now(); console.log(`FOMO scan (${sess}, market ${mkt.score}, added from most-traded: ${fomoSt.extra || 0}, hidden: ${night ? fomoSt.nightSkipped + ' not tradable overnight, ' : ''}${fomoSt.noQuote || 0} with no quote on the free feed): ` + seen.slice(0, 12).map(x => `${x.base} +${(+x.ch).toFixed(0)}% conf ${x.conf ?? '-'}: ${x.why}`).join(' | ')); } }
   } catch (e) { if (fomoSt.err !== e.message) say('FOMO stocks: ' + e.message); fomoSt.err = e.message; }
 }
 function fomoView(F = FO()) { if (!F) return null; let eq = F.cash; const open = Object.values(F.pos).map(p => { const lq = (p.lots || []).reduce((a, l) => a + l.qty, 0), lc = (p.lots || []).reduce((a, l) => a + l.cost, 0), cost = p.cost + lc, v = (p.qty + lq) * (p.lastBid || p.avg); return {base: p.base, usdIn: r2(cost), entry: p.entry || p.avg, now: p.lastBid || p.avg, pnl: r2(v - cost), pct: r2((v / cost - 1) * 100), conf: p.conf, stopPct: p.stopPct, dayGain: p.dayGain, added: !!p.added, adds: p.adds || 0, wait: p.wait || '', at: p.at}; });
@@ -524,6 +531,27 @@ async function mirrorWallet() {
   say(`Wallet mirror: all 3 stock paper books restarted at the real wallet value $${w} (the $100 run is archived)`);
   await save();
 }
+// Owner Dec 10 6:37 PM CT: "Stop tying the paper trading to the bot" + "stop running the paper, but you're wasting memory".
+// The stock FOMO book now IS the real account: it starts from the real Alpaca cash/value, decides on its own, and every buy/sell
+// goes straight to Alpaca (the live module places it, sized as the same share of the account, with the $10 daily loss stop,
+// -25% hard stop and kill switch). No paper books run; paper history is reduced to a small summary to save memory.
+// Per-stock loss pauses keep only real losses (CNEY). While nothing is open, the book's cash is synced to the real cash.
+function realOnly() {
+  if (!live || !process.env.STOCK_LIVE) return;
+  const v = live.view(), a = v.account; if (!a || !(a.equity > 0)) return;
+  if (!S.realOnlyV) {
+    if (v.open.length || Object.keys(FO().pos).length) return;   // wait until nothing is open
+    const sum = F => F ? {startUsd: F.startUsd, cash: r2(F.cash), trades: F.closed.length, wins: F.closed.filter(x => x.pnl > 0).length, realized: r2(F.closed.reduce((x, y) => x + y.pnl, 0)), last: F.closed.slice(0, 10)} : null;
+    S.paperArchive = {at: now(), fomo: sum(S.fomo), fomoAll: sum(S.fomoAll), fomoOld: sum(S.fomoOld)};
+    delete S.fomoAll; delete S.fomoOld; delete S.archive100;
+    const keep = {}; for (const c of v.closed || []) if (c.pnl < 0 && S.stkMem?.[c.base] && !keep[c.base]) keep[c.base] = S.stkMem[c.base];
+    S.stkMem = keep;
+    S.fomo = {startUsd: r2(a.equity), cash: r2(a.cash), pos: {}, closed: [], lostToday: {}, day: '', startedAt: now(), real: true, v9From: null};
+    S.realOnlyV = 1;
+    say(`Stock bot now trades the REAL Alpaca account on its own (no paper book): start $${r2(a.equity)}, cash $${r2(a.cash)}; loss pauses kept: ${Object.keys(keep).join(', ') || 'none'}`);
+    save();
+  } else if (!v.open.length && !Object.keys(FO().pos).length) FO().cash = r2(a.cash);
+}
 let live = null;   // real-money stock module, created below; does nothing unless STOCK_LIVE=on
 const stkOn = () => !!(process.env.ALPACA_KEY && process.env.ALPACA_SECRET);
 async function stocksCycle() {
@@ -533,6 +561,7 @@ async function stocksCycle() {
   if (!confHist._loaded) { await confHistLoad(); Object.defineProperty(confHist, '_loaded', {value: true}); }
   await confHistSave();
   offBooks();
+  realOnly();
   S.stk ||= {startUsd: STK_START, cash: STK_START, pos: {}, closed: [], equity: [], startedAt: now(), fee: 0, slip: 0.0005};
   const B = S.stk;
   try {
@@ -566,8 +595,7 @@ async function stocksCycle() {
     manage(B);                                                         // stops/targets run in every session (as limit sells at the bid)
     updateMarket();
     await fomoCycle(sess);
-    await fomoCycle(sess, FA(), true);
-    await fomoCycle(sess, FOLD(), false, false);   // Dec 8 rules, comparison copy
+    if (!S.realOnlyV) { await fomoCycle(sess, FA(), true); await fomoCycle(sess, FOLD(), false, false); }   // paper books (off once real-only)
     if (sess === 'overnight') {
       // Overnight: Alpaca's free "overnight" quotes are real time, but its overnight bars/trades are 15 min late.
       // So the bot builds its own 15-min candles from the live quote midpoint (checked every minute).
@@ -635,7 +663,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: fomoView(FA()), fomoOld: fomoView(FOLD()), mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
