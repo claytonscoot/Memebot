@@ -223,13 +223,13 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
   const realValue = (a, p) => { const c = coins[a] || {}; const price = c.price || p.last || 0; const gross = Number(p.qty) / 10 ** p.decimals * price; return Math.max(0, gross * (1 - sideCost({...c, liq: c.liq || 1e6}, gross, c.safe?.sellTax || 0) / 100)); };
   const realEquity = () => (live.acct.usdc || 0) + Object.entries(realBook().pos).reduce((s, [a, p]) => s + realValue(a, p), 0);
   function realDay() { const R = realBook(); if (R.day.key !== dayKey()) R.day = {key: dayKey(), realized: 0, startEq: null}; if (R.day.startEq == null && live.acct.usdc != null) R.day.startEq = realEquity(); return R.day; }
-  async function realBuy(addr, c) {
+  async function realBuy(addr, c, fixedUsd = null) {
     if (!live.on()) return; if (live.paused()) return say(`REAL buy of ${c.sym} skipped: new buys paused (BASE_PAUSE=on)`);
     const R = realBook(); if (R.pos[addr]) return;
     await live.refresh(); const d = realDay(), eq = realEquity();
     if (d.realized <= -DAY_LOSS) return say(`REAL buy of ${c.sym} skipped: real daily loss stop ($${DAY_LOSS}) hit`);
     if (d.startEq && eq < d.startEq * 0.40) return say(`REAL buy of ${c.sym} skipped: account down 60%+ today (breaker)`);
-    const usd = Math.min(live.acct.usdc || 0, eq * SIZE_PCT);
+    const usd = Math.min(live.acct.usdc || 0, fixedUsd ?? eq * SIZE_PCT);
     if (usd < 2) return say(`REAL buy of ${c.sym} skipped: only $${r2(live.acct.usdc || 0)} USDC in the bot wallet`);
     try {
       const b = await live.buy(addr, usd, ethUsd);
@@ -304,6 +304,7 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
       const fill = c.price * (1 + sideCost(c, usd, c.safe?.buyTax || 0) / 100), qty = (usd - GAS) / fill;
       S.cash -= usd; S.pos[a] = {sym: P.sym, pool: c.pool, at: now(), entry: c.price, fill, qty, cost: usd, stop: c.price * (1 - P.stopPct / 100), stop0: c.price * (1 - P.stopPct / 100), hi: c.price, liq: c.liq, liq0: c.liq, mc0: c.mc, last: c.price, rug: null, plan: P.id, half: false};
       ps.state = 'holding'; ps.boughtAt = now(); dirty = true;
+      await realBuy(a, c, P.usd);
       say(`PLAN PAPER BUY ${P.sym} at ${fmtMc(c.mc)} MC ($${c.price.toPrecision(4)}), $${r2(usd)}; stop -${P.stopPct}%, half at ${fmtMc(P.halfMc)}, rest ${P.trailPct}% trail or all at ${fmtMc(P.allMc)}`);
     }
   }
@@ -319,6 +320,10 @@ export function startBase({kvCmd, onLog = () => {}, autostart = true, gapScale =
       p.qty /= 2; p.cost -= costHalf; p.half = true; S.cash += got; S.day.realized += pnl; dirty = true;
       S.closed.unshift({sym: p.sym, addr, at: p.at, out: now(), mc0: p.mc0, mc1: c.mc, entry: p.entry, exit: c.price, cost: r2(costHalf), got: r2(got), pnl: r2(pnl), pct: r2((got / costHalf - 1) * 100), peak: r2((p.hi / p.entry - 1) * 100), why: `plan: half at ${fmtMc(P.halfMc)} MC`});
       say(`PLAN PAPER SELL HALF ${p.sym} at ${fmtMc(c.mc)} MC: ${pnl >= 0 ? '+' : ''}$${r2(pnl)}; rest trails ${P.trailPct}%`);
+      const R = realBook(), rp = R.pos[addr];
+      if (rp && live.on() && !rp.half) live.sell(addr, 300, ethUsd, 0.5).then(r => { const got = r.usdOut - r.feeUsd, ch = rp.cost / 2, pl = got - ch; rp.cost -= ch; rp.qty = String(BigInt(rp.qty) / 2n); rp.half = true; realDay().realized += pl; dirty = true;
+        R.closed.unshift({sym: rp.sym, addr, at: rp.at, out: now(), mc0: rp.mc0, mc1: c.mc, cost: r2(ch), got: r2(got), pnl: r2(pl), pct: r2((got / ch - 1) * 100), why: 'plan: half', hash: r.hash});
+        say(`REAL SELL HALF ${rp.sym}: ${pl >= 0 ? '+' : ''}$${r2(pl)}. tx ${r.hash}`); }).catch(e => say(`REAL SELL HALF ${rp.sym} failed: ${e.message}`));
       return;
     }
     if (why) { if (S.plans?.[P.id]) S.plans[P.id].state = 'done'; sell(addr, 'plan: ' + why); }

@@ -72,15 +72,16 @@ export function makeBaseLive({say}) {
   }
 
   // Sell the bot's whole balance of `token`. Returns {usdOut, feeUsd, hash}.
-  async function sell(token, slipBps, ethUsd) {
+  async function sell(token, slipBps, ethUsd, frac = 1) {
     if (!keyOk) throw new Error('no key');
     await refresh();
     if (acct.ethWei < GAS_MIN / 4n) throw new Error('not enough ETH for gas');
     const bal = await erc20Balance(token, address);
     if (bal === 0n) return {usdOut: 0, feeUsd: 0, hash: null, empty: true};
-    const rt = await route(token, USDC, bal);
+    const amt = frac >= 0.999 ? bal : bal * BigInt(Math.round(frac * 1e6)) / 1000000n;
+    const rt = await route(token, USDC, amt);
     const u0 = acct.usdcRaw;
-    let fee = await ensureAllowance(token, rt.routerAddress, bal);
+    let fee = await ensureAllowance(token, rt.routerAddress, amt);
     const b = await build(rt, slipBps);
     const tx = await send(key, {to: b.routerAddress, data: b.data, value: 0n});
     fee += tx.feeWei;
