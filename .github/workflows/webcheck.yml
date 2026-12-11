@@ -13,7 +13,7 @@ jobs:
           mkdir out; cd out
           S=https://memebot-live-bots.onrender.com
           D=https://memebot-practice.onrender.com
-          (cp ../.github/scripts/mbar.mjs .; node mbar.mjs; cp ../.github/scripts/snapcheck.mjs .; node snapcheck.mjs; npm i -s --no-save playwright@1.49.1; cp ../.github/scripts/pagecheck2.mjs .; node pagecheck2.mjs) > check.txt 2>&1 || true
+          (cp ../.github/scripts/aftersell.mjs .; node aftersell.mjs) > check.txt 2>&1 || true
           cat check.txt
       - run: |
           git init -q d && cd d && git checkout -q -b webcheck-data2 && cp ../out/check.txt . && (cp ../out/sa.json.gz . || true) && git add -A
