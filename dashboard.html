@@ -257,21 +257,52 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <div class="view" id="krakenView" hidden>
 <!-- Owner Dec 10 12:55 PM CT: "Get rid of that paper view and show me the real deal". Real Alpaca account on top; the paper
      bot (which the real account copies) is folded at the bottom. Display only. -->
-<section class="hero">
-  <div class="tiny"><span class="tag">REAL MONEY</span> Alpaca stock account</div>
-  <div class="minis">
-    <div><span>Account value</span><b id="sfEq">–</b></div>
-    <div><span>Today (CT)</span><b id="sfAll">–</b></div>
-    <div><span>In open trades</span><b id="sfRisk">–</b></div>
-    <div><span>Buys today</span><b id="sfBuys">–</b></div>
+<!-- Owner Dec 10 9:08 PM CT: "This is how I want my dashboard to look or similar" (brokerage account screen, dark navy). -->
+<style>
+#krakenView .acct{background:#0f1a33;color:#fff;border-radius:16px;padding:16px;margin:10px 0}
+#krakenView .acct .lab{color:#9aa6c0;font-size:13px}
+#krakenView .acct .up{color:#3ddc97}#krakenView .acct .dn{color:#ff4d6d}
+#krakenView .acct .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px 10px;margin-top:16px}
+#krakenView .acct .grid b{display:block;font-size:18px;margin-top:2px}
+#krakenView .acct .r{text-align:right}
+#krakenView .acct .sub,#krakenView .acct .now{color:#9aa6c0}
+#krakenView .acct .now b{color:#fff}
+#krakenView .pos{background:#0f1a33;color:#fff;border-radius:16px;padding:14px 0 4px;margin:10px 0}
+#krakenView .pos h2{margin:0 16px 8px;font-size:20px;color:#fff}
+#krakenView .pos .hd{display:grid;grid-template-columns:1.6fr 1fr 1fr;padding:0 16px 6px;color:#9aa6c0;font-size:13px}
+#krakenView .pos details{border-top:1px solid #1e2b4a}
+#krakenView .pos summary{list-style:none;display:grid;grid-template-columns:1.6fr 1fr 1fr;align-items:center;padding:12px 16px;cursor:pointer}
+#krakenView .pos summary::-webkit-details-marker{display:none}
+#krakenView .pos .sym{display:flex;gap:10px;align-items:center}
+#krakenView .pos .dot{width:34px;height:34px;border-radius:50%;background:#2b6cb0;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+#krakenView .pos .nm{color:#9aa6c0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+#krakenView .pos .up{color:#3ddc97}#krakenView .pos .dn{color:#ff4d6d}
+#krakenView .pos .card{background:var(--bg,#fff);color:var(--ink,#111);margin:0 10px 10px;border-radius:12px;padding:12px 14px}
+#krakenView .pos .card .up{color:var(--up)}#krakenView .pos .card .dn{color:var(--dn)}
+#krakenView .pos .empty{padding:12px 16px;color:#9aa6c0}
+</style>
+<section class="acct">
+  <div style="display:flex;justify-content:space-between;align-items:center"><div class="lab"><span class="tag">REAL MONEY</span> Net Account Value · Alpaca</div></div>
+  <div id="sfEq" style="font-size:40px;font-weight:700;margin-top:4px">–</div>
+  <div style="font-size:15px;margin-top:2px"><span class="lab">Day's P&amp;L</span> <b id="sfAll">–</b></div>
+  <div class="grid">
+    <div style="grid-column:span 2"><span class="lab">Open P&amp;L</span><b id="sfOpenPnl">–</b></div>
+    <div class="r"><span class="lab">Market Value</span><b id="sfRisk">–</b></div>
+    <div><span class="lab">Cash Balance</span><b id="sfCashB">–</b></div>
+    <div><span class="lab">Buying Power</span><b id="sfBP">–</b></div>
+    <div class="r"><span class="lab">Buys today</span><b id="sfBuys">–</b></div>
+    <div style="grid-column:span 2"><span class="lab">All time</span><b id="sfAllTime" style="font-size:15px">–</b></div>
+    <div class="r"><span class="lab">Risk Level</span><b id="sfRiskLvl">–</b></div>
   </div>
-  <div id="sfAllTime" class="now" style="margin:8px 0 2px;font-size:15px"></div>
-  <div id="sfChart" hidden style="margin:8px 0;padding:10px 12px;border-radius:12px;background:var(--panel)"></div>
-  <div class="now sub" id="sfReal" style="margin-top:8px;font-size:13px"></div>
-  <div class="now sub" id="sfStatus" style="margin-top:4px;font-size:13px">Loading… (the stock bot can take up to a minute to wake up)</div>
+  <div class="now" id="sfReal" style="margin-top:14px;font-size:13px"></div>
+  <div class="now" id="sfStatus" style="margin-top:4px;font-size:13px">Loading… (the stock bot can take up to a minute to wake up)</div>
 </section>
-<h2 class="sec">Real positions <span class="sub">(tap for details)</span></h2>
-<div class="list" id="sfPos"></div>
+<section class="pos">
+  <h2>My Positions (<span id="sfNPos">0</span>)</h2>
+  <div class="hd"><span>Symbol</span><span style="text-align:right">Mkt Value/Qty</span><span style="text-align:right">Open P&amp;L</span></div>
+  <div id="sfPos"></div>
+</section>
+<div id="sfChart" hidden style="margin:8px 0;padding:10px 12px;border-radius:12px;background:var(--panel)"></div>
 <h2 class="sec">Most likely to buy next <span class="sub" id="sfBuyNote"></span></h2>
 <div class="list" id="sfBuy"></div>
 <details class="row fold" id="sfSalesFold"><summary><div class="l"><b>Real sales</b><span class="sub" id="sfSalesNote">Sold trades, newest first</span></div><div class="r"></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg></summary>
@@ -282,6 +313,6 @@ details[open]>summary .chev{transform:rotate(180deg)}
 <div class="more" style="padding:8px 14px"><p class="note" id="sfRules"></p><pre id="sfLog" style="white-space:pre-wrap;font-size:12px"></pre></div></details>
 </div>
 <script src="dashboard.js?v=20261210m612"></script>
-<script src="kraken-tab.js?v=20261210s"></script>
+<script src="kraken-tab.js?v=20261210t"></script>
 </body>
 </html>

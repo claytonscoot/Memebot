@@ -32,13 +32,16 @@
     const stopPx = pp ? p.entry * (1 - pp.stopPct / 100) : null;
     const pts = (C.chart || []).slice(); if (now && pts.length) pts.push([Date.now(), now]);
     const k = 'o' + p.base, open = '';
-    return `<details class="row" data-k="${e(k)}"${open}><summary style="display:block;padding:12px 14px">`
-      + `<div style="display:flex;justify-content:space-between;align-items:flex-start"><div><b style="font-size:13px;letter-spacing:.04em">${e(p.base)}</b>${p.selling ? ' <span class="dn" style="font-size:12px;font-weight:700">SELLING</span>' : ''}<div style="font-size:19px;font-weight:700;line-height:1.2;margin-top:2px">${e(C.name || p.base)}</div></div>${CHEV}</div>`
+    const row = `<summary><div class="sym"><div class="dot">${e((C.name || p.base)[0])}</div><div style="min-width:0"><div style="font-size:16px">${e(p.base)}${p.selling ? ' <span class="dn" style="font-size:11px;font-weight:700">SELLING</span>' : ''}</div><div class="nm">${e(C.name || '')}</div></div></div>`
+      + `<div style="text-align:right"><div>${(p.usdIn + p.pnl).toFixed(2)}</div><div class="nm" style="max-width:none">${+(+p.qty).toFixed(4)}</div></div>`
+      + `<div style="text-align:right" class="${cls(p.pnl)}"><div>${p.pnl >= 0 ? '+' : '−'}${Math.abs(p.pnl).toFixed(2)}</div><div>${p.pct >= 0 ? '+' : '−'}${Math.abs(p.pct).toFixed(2)}%</div></div></summary>`;
+    return `<details data-k="${e(k)}"${open}>${row}<div class="card">`
+      + `<div><b style="font-size:13px;letter-spacing:.04em">${e(p.base)}</b><div style="font-size:19px;font-weight:700;line-height:1.2;margin-top:2px">${e(C.name || p.base)}</div></div>`
       + `<div style="font-size:34px;font-weight:700;margin-top:4px">${px(now)}</div>`
       + chg(today, prev, 'Today') + chg(after, close, ahLabel)
       + miniChart(pts, p.entry, stopPx, now >= p.entry)
       + `<div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--rule)"><div class="sub money">Your trade: ${usd(p.usdIn)} in → ${usd(p.usdIn + p.pnl)} now<br>${p.qty} sh · bought ${px(p.entry)}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</div><div style="text-align:right"><b class="${cls(p.pnl)}" style="font-size:18px;display:block">${sgn(p.pnl)}</b>${pct(p.pct)}</div></div>`
-      + `</summary><div class="more" style="padding:4px 14px 12px">${more}</div></details>`;
+      + `<div class="sub" style="margin-top:8px">${more}</div></div></details>`;
   }
   const DEPOSIT = 100, DEP_AT = Date.parse('2026-12-10T18:47:00Z');   // owner's $100 ACH deposit; real trading on 12:47 PM CT Dec 10
   const agoTxt = ms => ms < 90e3 ? Math.round(ms / 1000) + ' sec ago' : Math.round(ms / 60e3) + ' min ago';
@@ -67,11 +70,18 @@
       const LV = K.live || {}, A = LV.account || {}, RO = LV.open || [], RC = LV.closed || [];
       const inOpen = RO.reduce((a, p) => a + p.usdIn + p.pnl, 0), todayPnl = (LV.today || 0) + RO.reduce((a, p) => a + p.pnl, 0);
       g('sfEq').textContent = A.equity != null ? usd(A.equity) : '–';
-      g('sfAll').innerHTML = `<span class="${cls(todayPnl)}">${sgn(todayPnl)}</span>`;
+      const eq0 = A.equity != null ? A.equity - todayPnl : null;
+      g('sfAll').innerHTML = `<span class="${cls(todayPnl)}">${sgn(todayPnl)} ${eq0 ? (todayPnl >= 0 ? '+' : '') + (todayPnl / eq0 * 100).toFixed(2) + '%' : ''}</span>`;
+      { const oi = RO.reduce((a, p) => a + p.usdIn, 0), op = RO.reduce((a, p) => a + p.pnl, 0);
+        g('sfOpenPnl').innerHTML = RO.length ? `<span class="${cls(op)}">${sgn(op)} ${(op >= 0 ? '+' : '') + (oi ? op / oi * 100 : 0).toFixed(2)}%</span>` : '0.00';
+        g('sfCashB').textContent = A.cash != null ? usd(A.cash) : '–'; g('sfBP').textContent = A.buyingPower != null ? usd(A.buyingPower) : '–';
+        g('sfNPos').textContent = String(RO.length);
+        const lossToday = -(LV.today || 0), lim = LV.dailyLossUsd ?? 10;
+        g('sfRiskLvl').innerHTML = LV.kill ? '<span class="dn">Buys off</span>' : lossToday >= lim ? '<span class="dn">Day stop hit</span>' : lossToday >= lim / 2 ? '<span style="color:#f6c343">Caution</span>' : '<span class="up">Safe</span>'; }
       const dayStart = (() => { const n = new Date(), c = new Date(n.toLocaleString('en-US', {timeZone: 'America/Chicago'})); return n.getTime() - (c.getHours() * 3600e3 + c.getMinutes() * 60e3 + c.getSeconds() * 1e3); })();
       const nToday = RO.filter(p => p.at >= dayStart).length + RC.filter(c => c.at >= dayStart).length;
       g('sfBuys').textContent = String(nToday);
-      if (A.equity != null) { const all = A.equity - DEPOSIT; g('sfAllTime').innerHTML = `All time: <b class="${cls(all)}">${all >= 0 ? 'up' : 'down'} ${usd(Math.abs(all))} (${(all / DEPOSIT * 100).toFixed(1)}%)</b> since ${usd(DEPOSIT)} deposited · cash ${usd(A.cash)}`; drawChart(A.equity, RC); }
+      if (A.equity != null) { const all = A.equity - DEPOSIT; g('sfAllTime').innerHTML = `<span class="${cls(all)}">${sgn(all)} (${(all / DEPOSIT * 100).toFixed(1)}%)</span> <span class="lab" style="font-weight:400">since ${usd(DEPOSIT)} in</span>`; drawChart(A.equity, RC); }
       g('sfRisk').textContent = usd(inOpen);
       g('sfReal').innerHTML = `Real trading <b>${LV.on ? 'ON' : 'OFF'}</b>${LV.kill ? ' · <span class="dn">KILL SWITCH ON</span>' : ''}${LV.on && LV.whyNoBuy ? ' · not buying: ' + e(LV.whyNoBuy) : ''} · stops new buys after −$${LV.dailyLossUsd ?? 10} in a day · −${LV.hardStopPct ?? 25}% hard stop`;
       const age = K.lastPrices ? Math.round((Date.now() - K.lastPrices) / 1000) : null;
@@ -81,13 +91,13 @@
       const tIn = RO.reduce((a, p) => a + p.usdIn, 0), tPnl = RO.reduce((a, p) => a + p.pnl, 0);
       const totRow = RO.length ? `<div class="row"><div style="display:flex;justify-content:space-between;gap:8px;padding:10px 14px"><div class="l"><b>${RO.length > 1 ? 'All ' + RO.length + ' open trades' : '1 open trade'} (total)</b><span class="sub money">${usd(tIn)} in → worth ${usd(tIn + tPnl)} now</span></div><div class="r" style="text-align:right"><b class="${cls(tPnl)}">${sgn(tPnl)}</b>${pct(tIn ? tPnl / tIn * 100 : 0)}</div></div></div>` : '';
       const CARDS = K.cards || {};
-      keepOpen('sfPos', RO.length ? totRow + RO.map(p => { const pp = paperOf(p.base); return stockCard(p, pp, CARDS[p.base] || {}, K.session,
+      keepOpen('sfPos', RO.length ? RO.map(p => { const pp = paperOf(p.base); return stockCard(p, pp, CARDS[p.base] || {}, K.session,
         /* header built by stockCard */ `<b>${e(p.base)}</b><span class="sub money">${usd(p.usdIn)} in → worth ${usd(p.usdIn + p.pnl)} now</span><span class="sub">bought ${px(p.entry)} → now <b>${px(p.now)}</b>${p.src === "alpaca" ? " (real price from Alpaca)" : ""}${p.selling ? " · <span class=\"dn\">SELLING</span>" : ""}${pp ? ' · confidence ' + (pp.conf ?? '–') : ''}</span>`,
         `<b class="${cls(p.pnl)}">${sgn(p.pnl)}</b>${pct(p.pct)}`,
         `<div class="sub">${p.qty} shares · bought ${ct(p.at)} CT at ${px(p.entry)}${pp ? ' · stock was up ' + (+pp.dayGain).toFixed(1) + '% that day' + (pp.adds ? ' · ' + pp.adds + ' add' + (pp.adds > 1 ? 's' : '') : '') : ''}`
         + `<br><b>Stop:</b> ${pp ? '−' + pp.stopPct + '% (' + px(p.entry * (1 - pp.stopPct / 100)) + ')' : '–'} · hard stop −${LV.hardStopPct ?? 25}% (${px(p.entry * (1 - (LV.hardStopPct ?? 25) / 100))})`
         + `<br><b>If sold now:</b> about ${usd((p.usdIn + p.pnl) * 0.995)} back (${sgn((p.usdIn + p.pnl) * 0.995 - p.usdIn)}), using the bot's sell limit 0.5% under the bid`
-        + `<br><b>Costs:</b> Alpaca charges no commission; the only cost is the gap between buy and sell prices (the spread), already in the numbers above.<br>Sells on: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 60 (bought at 70–79) / 70 (bought at 80+).${pp && pp.wait ? '<br><b>Now:</b> ' + e(pp.wait) : ''}</div>`); }).join('') : '<div class="hrow empty" style="padding:12px 14px">No real trades open. The next paper buy is copied with real money.</div>');
+        + `<br><b>Costs:</b> Alpaca charges no commission; the only cost is the gap between buy and sell prices (the spread), already in the numbers above.<br>Sells on: stop, or after +4% it falls back to +3% / its trail, or keeps half of a +10% gain, or confidence stays under 60 (bought at 70–79) / 70 (bought at 80+).${pp && pp.wait ? '<br><b>Now:</b> ' + e(pp.wait) : ''}</div>`); }).join('') : '<div class="empty">No open trades right now.</div>');
       const plans = (F.plans || []).map(P => row('p' + P.base, `<b>${e(P.base)}</b><span class="sub">limit buy waiting at ${px(P.limit)} (signal ${px(P.signal)})</span>`, `<span class="sub">${P.min} of 60 min</span>`, `<div class="sub">Buys if the price dips to ${px(P.limit)} within 60 min (confidence must still be 70+ then); after that it buys at the market only if the price is above ${px(P.signal)}, otherwise skips. A buy here is copied with real money.</div>`));
       const w = (F.watching || []).filter(x => !(F.plans || []).some(P => P.base === x.base)).sort((a, b) => (b.conf ?? -1) - (a.conf ?? -1)).slice(0, 8);
       keepOpen('sfBuy', plans.join('') + w.map(x => row('w' + x.base, `<b>${e(x.base)}</b><span class="sub">up ${(+x.ch).toFixed(1)}% today</span>`, `<b>${x.conf ?? '–'}</b><span class="sub">confidence</span>`, `<div class="sub">${e(x.why)}</div>`)).join('') || '<div class="hrow empty" style="padding:12px 14px">Nothing close right now.</div>');
