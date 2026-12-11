@@ -1508,7 +1508,7 @@ async function withdrawOnce() {
 // one-time bridge of SOL from the bot wallet to the Base bot through Relay deposit addresses (plain SOL transfers only).
 // Runs only when bot/relaysend.json names this exact recipient (REL_TO, hard-coded), buying is paused and no trade is open.
 // Each send is recorded in KV before it goes out, so a restart never sends a leg twice. A $1 test must arrive first.
-const REL_TO = null; // Base bot 0x address, set when the Base thread confirms it
+const REL_TO = '0x3e966131e66edadad16a494be9fc1844c8c439dd'; // owner's new Base/BNB account (owner pasted it Dec 11 12:36 AM CT)
 const REL_API = 'https://api.relay.link', SOL_CHAIN = 792703809, BASE_CHAIN = 8453, SOL_NATIVE = '11111111111111111111111111111111';
 const REL_CUR = {8453: {USDC: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', ETH: '0x0000000000000000000000000000000000000000'}, 56: {USDT: '0x55d398326f99059fF775485246999027B3197955', BNB: '0x0000000000000000000000000000000000000000'}};
 const REL_MAX_USD = 30; // owner's $30 total, test included
