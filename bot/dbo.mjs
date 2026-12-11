@@ -19,8 +19,8 @@ export const DBO = {
 // Same pattern on shorter charts (owner Dec 11: "do the same thing several times a day"). Windows are in candles.
 export const DBO_TF = {
   day: {},
-  h4: {look: 90, minHist: 45, dbGap: 12, hiDays: 12, dayUp: 0.08, minMc: 10e6},
-  h1: {look: 96, minHist: 48, dbGap: 12, hiDays: 12, dayUp: 0.05, minMc: 10e6},
+  h4: {wkBars: 42, look: 90, minHist: 45, dbGap: 12, hiDays: 12, dayUp: 0.08, minMc: 10e6},
+  h1: {wkBars: 168, look: 96, minHist: 48, dbGap: 12, hiDays: 12, dayUp: 0.05, minMc: 10e6},
 };
 export const dboParams = (tf, extra = {}) => ({...DBO, ...(DBO_TF[tf] || {}), ...extra});
 // Group 1h candles into 4h candles (UTC 0/4/8/...).
@@ -62,7 +62,18 @@ export function dboSignal(rows, i, supply, P = DBO) {
   // old ceiling: the highest high in the look-back window that is still above today's close (TAG: ~$99M)
   const ceil = Math.max(...win.map(r => r.h));
   const res = ceil > d.c * 1.03 ? ceil : null;
-  return {v: DBO_VERSION, t: d.t, res, close: d.c, mc, dayUp: d.c / prev.c - 1, volX: vAvg ? d.v / vAvg : null, baseLow, dbl, higher,
+  // every-timeframe read (owner Dec 11: "live, one day, one hour, one week ... all time"). Uses all history up to i.
+  const all = rows.slice(0, i + 1), ath = Math.max(...all.map(r => r.h)), atl = Math.min(...all.map(r => r.l));
+  const pivH = []; for (let k = 2; k < i - 1; k++) { const h = rows[k].h; if (h >= rows[k - 1].h && h >= rows[k - 2].h && h >= rows[k + 1].h && h >= (rows[k + 2]?.h ?? 0)) pivH.push(h); }
+  const above = pivH.filter(h => h > d.c * 1.03); const nextCeil = above.length ? Math.min(...above) : null;
+  const room = nextCeil ? nextCeil / d.c - 1 : null; // null = blue sky (no old ceiling above)
+  const athPos = ath > atl ? (d.c - atl) / (ath - atl) : null;
+  const per = P.wkBars || 7; const lowOf = (a, b) => Math.min(...rows.slice(Math.max(0, a), Math.max(0, b)).map(r => r.l).concat([Infinity]));
+  const wkUp = lowOf(i - per + 1, i + 1) > lowOf(i - 4 * per + 1, i - per + 1); // this week's low above the 3 weeks before
+  if (P.minRoom != null && room != null && room < P.minRoom) return null;
+  if (P.needWkUp && !wkUp) return null;
+  if (P.maxAthPos != null && athPos != null && athPos > P.maxAthPos) return null;
+  return {v: DBO_VERSION, t: d.t, res, room, nextCeil, athPos, wkUp, close: d.c, mc, dayUp: d.c / prev.c - 1, volX: vAvg ? d.v / vAvg : null, baseLow, dbl, higher,
     dayLow: d.l, supportLow: Math.min(d.l, ...rows.slice(i - 3, i).map(r => r.l))};
 }
 // Exits (owner rules): stop under support capped at -cap; once +beAt, floor at entry*(1+be); third off at +tp1;

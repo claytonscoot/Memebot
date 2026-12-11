@@ -12,7 +12,8 @@ jobs:
       - run: |
           node .github/scripts/dailydump.mjs > check.txt 2>&1 || true
           tail -50 check.txt
-      - run: |
+      - if: always()
+        run: |
           git init -q d && cd d && git checkout -q -b daily-data && cp ../check.txt . && (cp ../daily.json.gz . || true) && git add -A
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm daily
           git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git daily-data

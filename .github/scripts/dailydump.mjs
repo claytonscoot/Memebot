@@ -20,7 +20,7 @@ if(NET==='solana')try{for(const c of JSON.parse(fs.readFileSync('bot/bounce-coin
 for(const q of ['tagger','TAG']){const j=await gt(`../../search/pools?query=${q}&network=${NET}&page=1`);for(const p of (j?.data||[]).slice(0,5)){const base=p.relationships?.base_token?.data?.id?.replace(NET+'_','');console.log('search',q,p.attributes.name,base,p.attributes.market_cap_usd,p.attributes.fdv_usd);}takePools({data:(j?.data||[]).filter(p=>/^TAG /i.test(p.attributes.name||'')).slice(0,2)},'owner')}
 console.log('universe',toks.size);
 const list=[...toks.values()];
-const out=[];let n=0;
+const out=[];let n=0;const T0=Date.now();
 for(const t of list){n++;let P=poolOf.get(t.mint);
   if(!P){const j=await gt(`tokens/${t.mint}/pools?page=1`);const a=j?.data?.[0]?.attributes;if(a)P={pool:a.address,liq:+a.reserve_in_usd||0,price:+a.base_token_price_usd,mc:+a.market_cap_usd||0,fdv:+a.fdv_usd||0,created:a.pool_created_at,name:a.name}}
   if(!P){console.log('nopool',t.sym);continue}
@@ -32,7 +32,8 @@ for(const t of list){n++;let P=poolOf.get(t.mint);
   H=[...new Map(H.map(x=>[x[0],x])).values()].sort((a,b)=>a[0]-b[0]);
   const price=t.jup?.price||P.price;const supply=price>0?mcNow/price:null;
   out.push({net:NET,mint:t.mint,sym:t.sym,src:t.src,pool:P.pool,liq:P.liq,mcNow,price,supply,created:t.jup?.created||P.created,jup:t.jup||null,D,H});
-  if(n%20===0)console.log('progress',n,'/',list.length,'kept',out.length);
+  if(n%20===0){console.log('progress',n,'/',list.length,'kept',out.length);fs.writeFileSync(NET==='solana'?'daily.json.gz':`daily-${NET}.json.gz`,zlib.gzipSync(JSON.stringify({at:Date.now(),partial:true,coins:out})));}
+  if(Date.now()-T0>(+process.env.BUDGET_MIN||95)*60e3){console.log('time budget hit');break}
 }
 fs.writeFileSync(NET==='solana'?'daily.json.gz':`daily-${NET}.json.gz`,zlib.gzipSync(JSON.stringify({at:Date.now(),coins:out})));
 console.log('DONE kept',out.length,'of',list.length);
