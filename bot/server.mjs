@@ -1609,6 +1609,24 @@ setInterval(() => say(`Price feed: ${Object.keys(prices).length} coins priced, l
 setInterval(saveKV, 5e3);
 setInterval(() => { if (!started) return; checkResume(); reconcile(); }, 60e3); // review default: no 60-s code pull (deploys bring code)
 setTimeout(marketHistory, 40e3); setInterval(marketHistory, 5 * 60e3);
+// mkt-hot-v1 (owner Dec 11 7:46 AM CT "1 go" = base the market score on the moving coins): every 5 min, the share of the coins
+// on Jupiter's hot lists (trending, organic, most traded, 1 h; $1M+ memecoins, no stables/SOL/stocks) that are up this hour.
+// Written to audit-data/market-hot-history.json; the bots' market score and "market 40%+" lessons read it (env MKT_HOT=off = old reading).
+const HOT_LISTS = ['toptrending/1h', 'toporganicscore/1h', 'toptraded/1h'], NOT_MEME = /^(USDC|USDT|USD1|USDS|PYUSD|USDG|FDUSD|EURC|SOL|WSOL|JITOSOL|MSOL|BSOL|JUPSOL|INF|BNSOL|HSOL|DSOL|CBBTC|WBTC|ZBTC|ETH|WETH|JLP|JUP|JTO|PYTH|RAY|ORCA|W|BONK_STAKED)$/i;
+async function marketHot() {
+  if (!started) return;
+  try {
+    const seen = {}, lists = {};
+    for (const l of HOT_LISTS) { try { const r = await jupFetch(`/tokens/v2/${l}?limit=100`, 9, 'market hot lists'); const j = r.ok ? await r.json() : null; lists[l] = Array.isArray(j) ? j.length : 'fail ' + r.status; if (Array.isArray(j)) for (const t of j) if (t?.id) seen[t.id] = t; } catch (e) { lists[l] = 'fail'; } }
+    const cs = Object.values(seen).filter(t => t.mcap >= 1e6 && t.id !== SOL && !NOT_MEME.test(String(t.symbol || '')) && !/^[A-Z]{1,6}x$/.test(String(t.symbol || '')) && Number.isFinite(Number(t.stats1h?.priceChange)));
+    if (cs.length < 15) return;
+    const v = cs.map(t => Number(t.stats1h.priceChange)).sort((a, b) => a - b);
+    const f = `${branchDir('audit-data')}/market-hot-history.json`; let h = []; try { h = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
+    h.push({at: now(), n: cs.length, up1h: +(cs.filter(t => Number(t.stats1h.priceChange) > 0).length / cs.length).toFixed(3), med1h: +v[v.length >> 1].toFixed(2), up24: +(cs.filter(t => Number(t.stats24h?.priceChange) > 0).length / cs.length).toFixed(3), lists});
+    fs.writeFileSync(f, JSON.stringify(h.filter(x => x.at >= now() - 30 * 864e5)));
+  } catch (e) { say('[market-hot] ' + String(e.message).slice(0, 120)); }
+}
+setTimeout(marketHot, 30e3); setInterval(marketHot, 5 * 60e3);
 // FOMO picks (owner Dec 6 9:30 PM CT): PAPER ONLY, never trades. v2 (owner 10:13 PM CT "tons of these coins ... new rules
 // for Fomo buying only"): its own wide search, Jupiter's hot lists read every 60 s (hundreds of coins, minus every coin our bots
 // already watch or hold), its own looser paper rules (fomo.mjs FP2), prices every 20 s. State: audit-data/fomo2.json
