@@ -88,6 +88,10 @@ export function decide9(p, bid, now, cashFree) {
   if (bid <= stop) why = best >= R9.floorAt ? (stop > p.entry * (1 + R9.floor + 0.005) ? `trail after +4% (${p.trail}% under the best)` : 'profit floor +3% (after +4%)') : `stop -${p.stopPct}%`;
   else if (best >= R.keepFrom && gain <= best / 2 && gain > R9.floor) why = `kept half of the best gain (+${(best * 100).toFixed(1)}%)`;
   else if (p.low >= 2 && p.lowSince && now - p.lowSince >= R9.lowMin * 60e3) why = `confidence dropped to ${p.conf} (low for ${R9.lowMin}+ min)`;
+  // Owner Dec 11 10:01 AM CT: "we just don't sell for a loss right now ... I can manually tell you if I want to sell one".
+  // STK_NO_LOSS_SELL=on (default on): no rule sells a trade at a loss. Only the real account's -25% emergency stop (Alpaca
+  // price) and owner-requested sales (STK_SELL_NOW) can sell a loser. STK_NO_LOSS_SELL=off restores the normal exits.
+  if (why && pnl < 0 && process.env.STK_NO_LOSS_SELL !== 'off') { p.wait = `${why}: holding (no loss sales until the exits are fixed; owner can ask to sell)`; why = ''; }
   if (why) {
     if (pnl < 0) { if (age < R.holdMin) { p.wait = `${why}: waiting, trade only ${Math.round(age)} min old (needs 15)`; why = ''; } }
     else if (pnl < R9.netUsd) { p.wait = `${why}: waiting, only +$${pnl.toFixed(2)} net (a gain sale needs $1+)`; why = ''; }

@@ -497,6 +497,8 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
       if (c) { p.conf = Math.round((1 - MKT_W) * c.score + MKT_W * mkt.score); p.low = p.conf < (v9 && (p.conf0 ?? 0) >= 80 ? R10.hiExitConf : v9 && (p.conf0 ?? 0) >= 70 ? 60 : 40) ? (p.low || 0) + 1 : 0; p.lowSince = p.low ? (p.lowSince || Date.now()) : null; confNote(sym, p.conf, bid, c, true); }
       if (main) try { planShadow(sym, p, sess); } catch (e) {}
       const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
+      // Owner-requested sale: Render env STK_SELL_NOW="SYM@2026-12-11T16:30:00Z,..." sells SYM if this trade was bought before that time.
+      for (const it of (process.env.STK_SELL_NOW || '').split(',')) { const [s0, t0] = it.trim().split('@'); if (main && s0 && s0.toUpperCase() === sym && p.at < Date.parse(t0 || '2100-01-01')) { d.sell = 'owner asked to sell'; d.add = false; } }
       for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; copy('onSell', {sym, frac: l.qty / (p.qty + p.lots.reduce((a, x) => a + x.qty, 0)), why: 'step-add lot 20% trail', bid: t.bid}); sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {
         copy('onSell', {sym, frac: 1, why: d.sell, bid: t.bid});
@@ -802,6 +804,24 @@ baseBot = process.env.BASE === 'off' ? null : startBase({kvCmd});
 bscBot = process.env.BSC === 'off' ? null : startBase({kvCmd, chain: 'bsc'});
 if (stkOn()) { live = makeLive({getS: () => S, say, save, session: stkSession}); live.account().then(() => live.reconcile()).catch(() => {}); }
 await cycle(); setInterval(cycle, 60e3);
+// Fast profit lock (owner Dec 11 10:01 AM CT "add something now that'll save us from those losses this morning"): every 15 s,
+// on Alpaca's own position price, a trade that has been up 4%+ sells when it falls to its +3% floor or its trail (same levels
+// as the 1-minute rules). GNLN #2 dropped through the +3% floor between 1-minute checks and sold at -3.8%. Never sells at a loss.
+setInterval(() => { try {
+  if (!live || process.env.STK_FAST_LOCK === 'off') return; const F = FO(), sess = stkSession(); if (sess === 'closed') return;
+  for (const o of live.view().open || []) {
+    const sym = o.base, p = F.pos[sym]; if (!p || o.src !== 'alpaca' || !(o.now > 0) || now() - (o.priceAt || 0) > 30e3 || (p.lots || []).length) continue;
+    const px = o.now; p.high = Math.max(p.high || p.entry, px);
+    const best = p.high / p.entry - 1; if (best < R9.floorAt) continue;
+    const trail = p.trail || Math.max(R9.trailMin, Math.min(R9.trailMax, p.stopPct)), stop = Math.max(p.entry * (1 + R9.floor), p.high * (1 - trail / 100));
+    const pnl = p.qty * px - p.cost; if (px > stop || pnl <= 0) continue;
+    const why = stop > p.entry * (1 + R9.floor + 0.005) ? `trail after +4% (${trail}% under the best), 15-s check` : 'profit floor +3% (after +4%), 15-s check';
+    live.onSell({sym, frac: 1, why, bid: px, sess}).catch(e => say('LIVE error: ' + e.message));
+    const got = p.qty * px; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round((now() - p.at) / 60e3), entry: p.entry, exit: px, usdIn: r2(p.cost), pnl: r2(got - p.cost), pct: r2((got / p.cost - 1) * 100), why});
+    F.closed.length = Math.min(F.closed.length, 200); delete F.pos[sym]; say(`FOMO STOCK SELL ${sym} +$${r2(got - p.cost)} (${why})`); afterAdd(sym, px, why, got - p.cost);
+    if (p.planS) planNote(p.planS, sym, `real sold ${px} (${why})${p.planS.done ? '; plan had exited at ' + p.planS.exit : '; plan support was ' + p.planS.sup}`);
+  }
+} catch (e) { console.log('fast lock: ' + e.message); } }, 15e3);
 // Data check (owner Dec 10 "Are you sure the market data is correct?"): compare the free IEX feed the bot trades on with the
 // full-market SIP feed (free when 16+ min old). Logs 'DATA CHECK' every 30 min while the market is open. Read-only.
 async function dataCheck() {
