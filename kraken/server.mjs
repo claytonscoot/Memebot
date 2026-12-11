@@ -302,6 +302,30 @@ async function confHistSave() { const cut = Math.floor(now() / 60e3) - 3 * 1440;
     if (max && used > 0.70 * max) return; const z = zlib.gzipSync(JSON.stringify(confHist)).toString('base64'); if (z.length < 1.5e6) await kvCmd(['SET', CH_KEY, z]); } catch (e) {} }
 async function confHistLoad() { try { const z = await kvCmd(['GET', CH_KEY]); if (z) confHist = JSON.parse(zlib.gunzipSync(Buffer.from(String(z), 'base64'))); } catch (e) {} }
 const qMem = {};
+// Trade-plan SHADOW (owner Dec 11 9:55 AM CT, spoken): every buy gets a plan from its own candles: play type (quick = 1-min
+// candles: outside regular hours or stock up 50%+ today; swing = 5-min), support = last higher low, target = next swing high.
+// Holding: new higher lows (3 candles each side) raise support (never lowers); a candle CLOSE above the target makes it
+// support and the next high the target; a candle CLOSE 0.5%+ below support = plan exit. SHADOW ONLY: logs 'PLAN SHADOW', /state stocks.planLog; no orders.
+function aggBars(b, n) { const out = []; for (const x of b) { const k = Math.floor(x.m / (n * 60e3)); const l = out[out.length - 1];
+  if (l && l.k === k) { l.h = Math.max(l.h, x.h); l.l = Math.min(l.l, x.l); l.c = x.c; l.m2 = x.m; } else out.push({k, m: x.m, m2: x.m, o: x.o, h: x.h, l: x.l, c: x.c}); } return out; }
+function pivots(b, k = 3) { const hi = [], lo = []; for (let i = k; i < b.length - k; i++) { const w = b.slice(i - k, i + k + 1);
+  if (b[i].h >= Math.max(...w.map(x => x.h))) hi.push(b[i].h); if (b[i].l <= Math.min(...w.map(x => x.l))) lo.push(b[i].l); } return {hi, lo}; }
+function planBars(sym, type) { const q = (qMem[sym] || []).slice(0, -1); return type === 'quick' ? q : aggBars(q, 5).slice(0, -1); }   // closed candles only
+function planNote(P, sym, msg) { console.log(`PLAN SHADOW ${sym} (${P.type}): ${msg}`); S.planLog ||= []; S.planLog.unshift({sym, t: now(), type: P.type, msg}); S.planLog.length = Math.min(S.planLog.length, 80); }
+function planShadow(sym, p, sess) {
+  if (p.planS?.done) return;
+  if (!p.planS) {
+    const type = sess !== 'regular' || (+p.dayGain || 0) >= 50 ? 'quick' : 'swing', b = planBars(sym, type); if (b.length < (type === 'quick' ? 10 : 6)) return;
+    const px = p.entry, pv = pivots(b), lows = pv.lo.filter(x => x < px), highs = pv.hi.filter(x => x > px * 1.002);
+    const sup = lows.length ? lows[lows.length - 1] : Math.min(...b.slice(-6).map(x => x.l)), tgt = highs.length ? Math.min(...highs) : null;
+    p.planS = {type, sup: +sup.toPrecision(5), tgt: tgt ? +tgt.toPrecision(5) : null, at: now(), entry: px};
+    planNote(p.planS, sym, `bought ${px.toPrecision(5)}; support ${p.planS.sup} (${((p.planS.sup / px - 1) * 100).toFixed(1)}%), ${tgt ? 'target ' + p.planS.tgt + ' (+' + ((tgt / px - 1) * 100).toFixed(1) + '%)' : 'no resistance above (new highs)'}`); return;
+  }
+  const P = p.planS, b = planBars(sym, P.type); if (b.length < 4) return; const c = b[b.length - 1].c, pv = pivots(b);
+  const hl = pv.lo.filter(x => x < c && x > P.sup); if (hl.length) { const n = +hl[hl.length - 1].toPrecision(5); if (n > P.sup) { planNote(P, sym, `higher low: support up ${P.sup} -> ${n}`); P.sup = n; } }
+  if (P.tgt && c > P.tgt) { const nx = pv.hi.filter(x => x > c * 1.002); const old = P.tgt; P.sup = Math.max(P.sup, old); P.tgt = nx.length ? +Math.min(...nx).toPrecision(5) : null; planNote(P, sym, `closed above target ${old}: it is now support; next target ${P.tgt ?? 'none (new highs)'}`); }
+  if (c < P.sup * 0.995) { P.done = true; P.exit = c; P.exitAt = now(); planNote(P, sym, `PLAN EXIT: candle closed ${c.toPrecision(5)} under support ${P.sup} (${((c / P.entry - 1) * 100).toFixed(1)}% from entry)`); }
+}
 function noteQuote(sym, t) { const m = (qMem[sym] ||= []), mid = (t.bid + t.ask) / 2, min = Math.floor(now() / 60e3) * 60e3, last = m[m.length - 1];
   if (last && last.m === min) { last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); last.c = mid; } else m.push({m: min, t: new Date(min).toISOString(), o: mid, h: mid, l: mid, c: mid, v: 1});
   while (m.length && now() - m[0].m > 3 * 3600e3) m.shift(); }
@@ -464,13 +488,14 @@ async function fomoCycle(sess, F = FO(), allIn = false, v9 = true) {
     const qt = {}, qAll = {}; for (const [k, x] of Object.entries(q.quotes || {})) if (+x.bp > 0 && +x.ap >= +x.bp && (+x.ap - +x.bp) / +x.bp < 0.10) { qAll[k] = {bid: +x.bp, ask: +x.ap}; if ((+x.ap - +x.bp) / +x.bp < (sess === 'regular' ? 0.03 : Math.max(0.03, STK_EXT_SPREAD))) qt[k] = qAll[k]; }
     if (main) for (const [k, t] of Object.entries(qAll)) noteQuote(k, t);
     const copy = (fn, arg) => { if (main && live && live[fn]) live[fn]({...arg, sess}).catch(e => say('LIVE error: ' + e.message)); };   // real account copies the paper bot (OFF unless STOCK_LIVE=on)
-    const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); afterAdd(sym, bid, why, pnl); return pnl; };
+    const sellBook = (sym, p, bid, qty, cost, why, age) => { const got = qty * bid, pnl = got - cost; F.cash += got; F.closed.unshift({base: sym, at: now(), heldMin: Math.round(age), entry: p.entry, exit: bid, usdIn: r2(cost), pnl: r2(pnl), pct: r2(pnl / cost * 100), why}); F.closed.length = Math.min(F.closed.length, 200); say(`${tag} STOCK SELL ${sym} ${pnl >= 0 ? '+' : ''}$${r2(pnl)} (${why})`); afterAdd(sym, bid, why, pnl); if (p.planS && main) planNote(p.planS, sym, p.planS.done ? `real sold ${bid.toPrecision(5)} (${why}); plan had exited at ${p.planS.exit.toPrecision(5)}` : `real sold ${bid.toPrecision(5)} (${why}) while plan still held; plan support was ${p.planS.sup}${p.planS.tgt ? ', target ' + p.planS.tgt : ''}`); return pnl; };
     for (const sym of held) {
       const p = F.pos[sym], t = qt[sym] || qAll[sym]; if (!t) continue;   // held trades are managed even with a wide spread
       if (p.entry == null) { p.entry = p.avg; p.stopPct = Math.min(R.stopCap, p.stopPct || 10); p.lots = []; }   // trades opened under the old rules
       const bid = t.bid * (1 - SLIP); p.lastBid = bid; const age = (now() - p.at) / 60e3;
       let c = null; if (open) { try { c = fomoConf(await getBars(sym), t); } catch (e) {} }
       if (c) { p.conf = Math.round((1 - MKT_W) * c.score + MKT_W * mkt.score); p.low = p.conf < (v9 && (p.conf0 ?? 0) >= 80 ? R10.hiExitConf : v9 && (p.conf0 ?? 0) >= 70 ? 60 : 40) ? (p.low || 0) + 1 : 0; p.lowSince = p.low ? (p.lowSince || Date.now()) : null; confNote(sym, p.conf, bid, c, true); }
+      if (main) try { planShadow(sym, p, sess); } catch (e) {}
       const d = (v9 ? decide9 : decide)(p, bid, now(), allIn ? 0 : F.cash);
       for (const i of d.lots.sort((a, b) => b - a)) { const l = p.lots[i]; copy('onSell', {sym, frac: l.qty / (p.qty + p.lots.reduce((a, x) => a + x.qty, 0)), why: 'step-add lot 20% trail', bid: t.bid}); sellBook(sym, p, bid, l.qty, l.cost, 'step-add lot 20% trail', age); p.lots.splice(i, 1); }
       if (d.sell) {
@@ -750,7 +775,7 @@ function view() {
     keySet: !!process.env.KRAKEN_API_KEY, cryptoOn: CRYPTO_ON,
     stocks: !stkOn() ? {on: false} : (() => { const B = S.stk || {pos: {}, closed: [], equity: [], cash: STK_START, startUsd: STK_START};
       const op = Object.entries(B.pos).filter(([k]) => !k.endsWith(':last')).map(([pair, p]) => { const bid = ticks[pair]?.bid || p.entry; const v = p.qty * bid; return {base: p.base, entry: p.entry, now: bid, usdIn: r2(p.cost), pnl: r2(v - p.cost), pct: r2((v / p.cost - 1) * 100), stop: p.stop, stopPct: r2((p.stop / p.entry - 1) * 100), tp1: p.tp1Done ? null : p.tp1, at: p.at}; });
-      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, after: (S.after || []).slice(0, 40), universe: {on: UNI_ON, listed: uni.syms.length, scanned: uni.scanned, quoted: uni.quoted, up5: uni.up5, tradable: uni.hits.length, at: uni.sweepAt, err: uni.err, top: uni.hits.slice(0, 20).map(g => ({sym: g.symbol, ch: r2(g.percent_change), price: g.price}))}, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
+      return {on: true, session: SESSION_NAME[stk.session || stkSession()], startUsd: B.startUsd, startedAt: B.startedAt, cash: r2(B.cash), equity: r2(equity(B)), trades: B.closed.length, wins: B.closed.filter(x => x.pnl > 0).length, open: op, closed: B.closed.slice(0, 50), watching: Object.values(stkSig), live: live ? live.view(ticks) : null, cards, fomo: fomoView(), fomoAll: S.realOnlyV ? null : fomoView(FA()), fomoOld: S.realOnlyV ? null : fomoView(FOLD()), realOnly: !!S.realOnlyV, after: (S.after || []).slice(0, 40), planLog: (S.planLog || []).slice(0, 40), universe: {on: UNI_ON, listed: uni.syms.length, scanned: uni.scanned, quoted: uni.quoted, up5: uni.up5, tradable: uni.hits.length, at: uni.sweepAt, err: uni.err, top: uni.hits.slice(0, 20).map(g => ({sym: g.symbol, ch: r2(g.percent_change), price: g.price}))}, paperArchive: S.paperArchive || null, mirrorUsd: S.mirrorUsd || null, reqLastHour: stk.reqHour, errLastHour: stk.errHour, lastPrices: stk.lastPrices, error: stk.err || (BRK_ON ? '' : 'Breakout bot OFF since Dec 9 11 PM CT (owner: only the FOMO bot runs)'), breakoutOn: BRK_ON}; })(),
     load: {memoryMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), cpuPct: Math.round(cpuPct * 10) / 10, krakenReqLastHour: stats.reqHour, krakenErrLastHour: stats.errHour, krakenReqTotal: stats.reqTotal, lastPrices: stats.lastTick, kv: stats.kvNote}};
 }
 
