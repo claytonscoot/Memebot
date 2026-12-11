@@ -3,7 +3,7 @@
 import fs from 'fs';
 import {dboSignal, dboParams, dboExit, toH4, DBO_VERSION, qbbSignal, QBB} from '../../bot/dbo.mjs';
 const NET = process.env.NET || 'solana', FILE = process.argv[2] || `dbo-${NET}.json`;
-const SIZE = 20, RT = 0.015, CAP = +(process.env.DBO_CAP || 0.25), MAXC = +(process.env.DBO_MAXC || 220);
+const MINMC = +(process.env.DBO_MINMC || 10e6), SIZE = 20, RT = 0.015, CAP = +(process.env.DBO_CAP || 0.25), MAXC = +(process.env.DBO_MAXC || 220);
 // Exits tested side by side on the same paper trades (Base backtest Dec 11: j and tp30 +$0.9-1.0/trade at a -25% stop; own ~0)
 const EXITS = {j: {tp1: .15, tp1Frac: 1/3, beAt: .10, be: .015, trailFrom: .15, trail: .12},  // third at +15%, 12% trail (bot's usual)
                tp30: {beAt: .15, be: .015, tpAll: .30},                                         // sell all at +30%
@@ -20,12 +20,12 @@ const t0 = Date.now();
 const C = new Map();
 const SKIP = /^(W?SOL|USDC|USDT|USDS|PYUSD|JUP|RAY|JTO|PYTH|\w*SOL|WBTC|CBBTC|WETH|ETH|BTC|ORCA|HNT|RENDER|W|USD1|USDG|EURC|JLP|TRX|SUI|XRP|DAI|USDBC|CBETH|WSTETH|WEETH|AERO|EZETH|LBTC|TBTC|RETH|GHO|MORPHO|WELL|WBNB|BNB|BTCB|CAKE|BUSD|FDUSD|USD1|XAUT|SOLVBTC|SLISBNB|ASBNB|STONE)$/i;
 if (NET === 'solana') for (const l of ['toptrending/1h', 'toptrending/6h', 'toptrending/24h', 'toptraded/1h', 'toptraded/24h', 'toporganicscore/24h']) {
-  try { const a = await (await fetch(J + l + '?limit=100')).json(); for (const t of a || []) { const au = t.audit || {}; if (SKIP.test(t.symbol || '') || !((t.mcap || 0) >= 1e7)) continue;
+  try { const a = await (await fetch(J + l + '?limit=100')).json(); for (const t of a || []) { const au = t.audit || {}; if (SKIP.test(t.symbol || '') || !((t.mcap || 0) >= MINMC)) continue;
     C.set(t.id, {mint: t.id, sym: t.symbol, mc: t.mcap, price: t.usdPrice, liq: t.liquidity, safe: au.mintAuthorityDisabled === true && au.freezeAuthorityDisabled === true && !au.isSus, ch1h: t.stats1h?.priceChange, ch24h: t.stats24h?.priceChange}); } } catch (e) {} await sl(1200); }
 else for (const q of ['trending_pools?duration=24h', 'trending_pools?duration=6h', 'trending_pools?duration=1h', 'pools?sort=h24_volume_usd_desc']) for (let p = 1; p <= 4; p++) {
   const j = await gt(q + (q.includes('?') ? '&' : '?') + 'page=' + p);
   for (const x of j?.data || []) { const a = x.attributes, id = x.relationships?.base_token?.data?.id?.replace(NET + '_', ''), sym = (a.name || '').split(' / ')[0], mc = +a.market_cap_usd || +a.fdv_usd || 0;
-    if (!id || SKIP.test(sym) || mc < 1e7) continue; const cur = C.get(id); if (!cur || +a.reserve_in_usd > cur.liq) { C.set(id, {mint: id, sym, mc, price: +a.base_token_price_usd, liq: +a.reserve_in_usd, safe: null, ch1h: +a.price_change_percentage?.h1, ch24h: +a.price_change_percentage?.h24}); S.pools[id] = a.address; } } }
+    if (!id || SKIP.test(sym) || mc < MINMC) continue; const cur = C.get(id); if (!cur || +a.reserve_in_usd > cur.liq) { C.set(id, {mint: id, sym, mc, price: +a.base_token_price_usd, liq: +a.reserve_in_usd, safe: null, ch1h: +a.price_change_percentage?.h1, ch24h: +a.price_change_percentage?.h24}); S.pools[id] = a.address; } } }
 const cand = [...C.values()].sort((a, b) => b.mc - a.mc).slice(0, MAXC);
 for (const o of S.open) if (!C.has(o.mint)) cand.push({mint: o.mint, sym: o.sym, onlyOpen: true});
 const now = Date.now() / 1000, hits = [];
@@ -58,9 +58,10 @@ for (const c of cand) {
   const supply = c.mc / c.price;
   for (const [tf, R] of [['day', D], ['h4', toH4(H)], ['h1', H]]) {
     const i = R.length - 2; if (i < 1) continue; // last CLOSED candle
-    const s = dboSignal(R, i, supply, dboParams(tf)); if (!s) continue;
+    const s = dboSignal(R, i, supply, dboParams(tf, {minMc: MINMC})); if (!s) continue;
     const key = `${c.mint}:${tf}:${R[i].t}`; if (S.signals.some(x => x.key === key)) continue;
     const sig = {key, at: Math.round(now), net: NET, tf, sym: c.sym, mint: c.mint, candleT: R[i].t, mcM: +(s.mc / 1e6).toFixed(1), dayUp: +(100 * s.dayUp).toFixed(1), volX: +(s.volX || 0).toFixed(1), base: s.dbl ? 'double bottom' : 'higher lows', resM: s.res ? +(s.res * supply / 1e6).toFixed(1) : null, safe: c.safe, liq: Math.round(c.liq || 0)};
+    if (tf === 'day') { sig.close = s.close; sig.stopPx = Math.max(s.supportLow * 0.98, s.close * (1 - CAP)); }
     S.signals.push(sig); hits.push(sig);
     if (!PAPER_TF.includes(tf)) { sig.skip = 'watch only (' + tf + ' chart lost in the backtest)'; continue; }
     if (S.open.some(o => o.mint === c.mint)) { sig.skip = 'already in a paper trade'; continue; }
@@ -77,5 +78,10 @@ S.summary = {...Object.fromEntries(Object.keys(EXITS).map(k => [k, tot(k)])), qb
 S.scans = [...S.scans.slice(-200), {at: Math.round(now), coins: cand.length, hits: hits.length, sec: Math.round((Date.now() - t0) / 1000)}];
 S.signals = S.signals.slice(-2000); S.updated = Date.now();
 fs.writeFileSync(FILE, JSON.stringify(S));
+// Real-money feed (owner Dec 11 5:47 PM CT "Activate that now" / "Yes"): fresh DAILY signals the live server may buy.
+// Valid 12 h after the daily close; the server buys only while price <= close x1.10 and every safety gate passes.
+const fresh = S.signals.filter(x => x.tf === 'day' && x.safe === true && x.close > 0 && now < x.candleT + 86400 + 12 * 3600)
+  .map(x => ({v: 'dbo-live-v1', mint: x.mint, sym: x.sym, candleT: x.candleT, closeAt: x.candleT + 86400, validUntil: x.candleT + 86400 + 12 * 3600, close: x.close, maxEntry: x.close * 1.10, stopPx: x.stopPx, stopPct: +(100 * (x.stopPx / x.close - 1)).toFixed(1), tpAll: 0.30, beAt: 0.15, be: 0.015, mcM: x.mcM, base: x.base, volX: x.volX}));
+fs.writeFileSync(`dbo-signals-${NET}.json`, JSON.stringify({v: 'dbo-live-v1', at: Date.now(), net: NET, signals: fresh}));
 console.log('SCAN', NET, 'coins', cand.length, 'new signals', hits.length, 'open', S.open.length, 'closed', S.closed.length, JSON.stringify(S.summary));
 for (const h of hits) console.log('SIGNAL', JSON.stringify(h));
