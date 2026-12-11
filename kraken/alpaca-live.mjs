@@ -125,6 +125,7 @@ export function makeLive({getS, say, save, session}) {
     const l = L(); const syms = Object.keys(l.pos);
     const sess = session(); if (!syms.length || sess === 'closed') return;
     try {
+      await account(true).catch(() => {});   // owner Dec 11 "data is stale": account every 15 s (was 60 s)
       try { const ps = await req('GET', LIVE_URL + '/v2/positions'); st.apos = {}; for (const x of ps) st.apos[x.symbol] = {price: +x.current_price, pl: +x.unrealized_pl, plpc: +x.unrealized_plpc * 100, qty: +x.qty, avg: +x.avg_entry_price, value: +x.market_value, today: +x.change_today * 100}; st.aposAt = now(); } catch (e) { st.note = 'positions: ' + e.message; }
       const feed = sess === 'overnight' ? 'overnight' : 'iex';
       const q = await req('GET', `${DATA}/v2/stocks/quotes/latest?feed=${feed}&symbols=` + syms.join(','));
@@ -152,7 +153,8 @@ export function makeLive({getS, say, save, session}) {
   function view() {
     const l = L(); const a = st.acct;
     return {on: on(), kill: kill(), copiesPaper: true, dailyLossUsd: maxLoss(), hardStopPct: HARD_STOP * 100, keyLive: st.keyLive,
-      account: a ? {status: a.status, cash: r2(+a.cash), buyingPower: r2(+a.buying_power), equity: r2(+a.equity), blocked: !!(a.trading_blocked || a.account_blocked)} : null,
+      account: a ? (() => { const fresh = now() - st.aposAt < 30e3, mv = Object.values(st.apos).reduce((x, p) => x + (+p.value || 0), 0);
+        return {status: a.status, cash: r2(+a.cash), buyingPower: r2(+a.buying_power), equity: r2(fresh ? +a.cash + mv : +a.equity), alpacaEquity: r2(+a.equity), at: st.acctAt, pricesAt: st.aposAt, blocked: !!(a.trading_blocked || a.account_blocked)}; })() : null,
       today: r2(today().realized), whyNoBuy: whyNoBuy(), note: st.note,
       open: Object.values(l.pos).map(p => { const A = st.apos[p.base];
         if (A && A.price > 0) return {base: p.base, qty: p.qty, entry: A.avg || p.entry, now: A.price, iexBid: st.quotes[p.base] ?? null, usdIn: r2(p.cost), pnl: r2(A.pl), pct: r2(A.plpc), dayPct: r2(A.today), priceAt: st.aposAt, src: 'alpaca', selling: !!p.retry, at: p.at};
