@@ -1,0 +1,31 @@
+name: TAG-pattern scan (paper)
+# Daily-chart breakout scan + PAPER trades (dbo-v1, owner Dec 11 2026). Public market data only: no wallet, no keys,
+# no real trades. GeckoTerminal refuses the Render server, so this runs here. State: branch dbo-data-<net>/dbo-<net>.json
+on:
+  schedule:
+    - cron: '7 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: dbo-paper-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        net: [solana, base]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch -q --depth=1 origin dbo-data-${{ matrix.net }} && git show FETCH_HEAD:dbo-${{ matrix.net }}.json > dbo-${{ matrix.net }}.json || echo "first run"
+          NET=${{ matrix.net }} DBO_MAXC=90 node .github/scripts/dbopaper.mjs dbo-${{ matrix.net }}.json | tee scan.txt
+      - if: always()
+        run: |
+          [ -f dbo-${{ matrix.net }}.json ] || exit 0
+          git init -q d && cd d && git checkout -q -b dbo-data-${{ matrix.net }} && cp ../dbo-${{ matrix.net }}.json ../scan.txt . && git add -A
+          git -c user.name=dbo -c user.email=dbo@users.noreply.github.com commit -qm "dbo ${{ matrix.net }} scan"
+          git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git dbo-data-${{ matrix.net }}
