@@ -1,1 +1,11 @@
-[{"id": "ponke-dec11-mkt", "mint": "5z3EqYQo9HiCEs3R84RCDMu2n7anpDMxRhdK8PSWmrRC", "maxMc": 10000000, "pct": 100, "stopPct": 10, "expires": "2026-12-12T14:00:00Z", "note": "owner Dec 11 8:39 PM CT: full balance, limit buy PONKE at $9.64M MC (5z3E...mRC), -10% stop; sell all at $10.4M MC (owner Dec 11 8:41 PM CT \"Yes\"); owner 8:53 PM CT \"Buy at market now\": cap raised to $10.0M MC (rug check kept); stop moved to $8.0M MC (owner 9:25 PM CT)", "allMc": 10400000, "stopMc": 8000000}]
+[
+ {
+  "id": "punch-dec11-mkt",
+  "mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+  "maxMc": 3300000,
+  "pct": 100,
+  "stopPct": 10,
+  "expires": "2026-12-12T06:00:00Z",
+  "note": "owner Dec 11 9:55 PM CT 'Buy punch right now go' / 'Hurry': full free cash at market (cap $3.3M MC), -10% stop (same as PONKE)"
+ }
+]
