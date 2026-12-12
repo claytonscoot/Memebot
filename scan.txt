@@ -1,0 +1,1 @@
+SCAN base coins 57 new signals 0 open 2 closed 1 {"j":{"n":1,"wins":0,"usd":-1.23},"tp30":{"n":1,"wins":1,"usd":5.7},"own":{"n":1,"wins":1,"usd":0.55},"qbb_tr20":{"n":0,"wins":0,"usd":0},"open":2,"cost":0.015,"size":20}
