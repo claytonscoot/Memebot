@@ -19,7 +19,8 @@ import {cmSave, cmExtract} from './coinmem.mjs';
 import * as POOLX from './pool.mjs';
 import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
 import {fomoStep, FOMO_VERSION, FP2, FP2B, FP2C, FOMO2_LISTS, rankFomo2} from './fomo.mjs';
-import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P} from './funnel.mjs';
+import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P, trendScore} from './funnel.mjs';
+const TREND_ON = process.env.TREND_RANK !== 'off'; // trendrank-v1 off switch
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -254,6 +255,10 @@ async function bounceWatch() {
     const c1 = closeAt(45 * 60e3), c24 = closeAt(23.5 * 3.6e6); // closes about 1 h and 24 h ago
     const ch1h = p && c1 ? (p / c1 - 1) * 100 : sr?.ch1h ?? null, ch24h = p && c24 ? (p / c24 - 1) * 100 : sr?.ch24h ?? null;
     const d = discoveryScore({price: p, levels: w?.lines && p ? levelsAt(w.lines, p) : null, h1, ch1h, ch24h, liq: sr?.liq ?? null});
+    // trendrank-v1 (owner Dec 12 5:11 AM CT "Go live now"): rank by the owner's all-timeframes trend score (hour and day weigh
+    // most; week, month, near highs, moving, steady), not the support-dip score. Coins without hourly candles keep 70% of the old score.
+    const T = TREND_ON ? trendScore({h1, d1: cf?.d1?.rows || [], ch1h, ch24h, vol24h: sr?.vol24h ?? null, mcap: sr?.mcap ?? null}) : null;
+    if (TREND_ON) return {mint, symbol: sym, ...d, oldScore: d.score, score: T ? T.score : Math.round((d.score || 0) * 0.7), trend: T, stale: !p || !w?.lines, ch1h, ch24h};
     return {mint, symbol: sym, ...d, stale: !p || !w?.lines, ch1h, ch24h};
   };
   const active = fs.readdirSync(dir).filter(f => f.endsWith('-config.json')).map(f => ({f, key: f.replace('-config.json', ''), cfg: JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8'))}));
@@ -301,8 +306,8 @@ async function bounceWatch() {
     const sr = scrRow[c.mint], momHot = !!(sr?.safe && sr.ch1h > 0 && sr.ch24h > 0 && sr.flags?.volumeSpike);
     // updh-v1 (owner Dec 9 2:06 PM CT "they should always be the ones on top"): a safe $500K+ coin up 1%+ on the hour and the day is hot: first claim on a slot.
     const upBoth = !!(UPDH_ON && sr?.safe && sr.ch1h >= 1 && sr.ch24h >= 1);
-    if (upBoth) { cands.push({mint: c.mint, symbol: c.symbol, score: Math.max(sc.stale ? 0 : sc.score, HOT_SCORE), pool: watch[c.mint]?.pool || c.pool || '', hot: true, upBoth: true, swing: sc.swing ?? null}); continue; }
-    if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
+    if (upBoth) { cands.push({mint: c.mint, symbol: c.symbol, score: TREND_ON && sc.trend ? sc.score : Math.max(sc.stale ? 0 : sc.score, HOT_SCORE), pool: watch[c.mint]?.pool || c.pool || '', hot: true, upBoth: true, swing: sc.swing ?? null}); continue; }
+    if (!sc.stale && (sc.parts.find(p => p.k === 'support')?.pts > 0 || sc.score >= HOT_SCORE || momHot || sc.score >= 45 /* rot-fast-v1: any safe $1M+ coin scoring 45+ can fill a slot */)) cands.push({mint: c.mint, symbol: c.symbol, score: momHot && !(TREND_ON && sc.trend) ? Math.max(sc.score, HOT_SCORE) : sc.score, pool: watch[c.mint]?.pool || c.pool || '', swing: sc.swing ?? null, hot: momHot});
   }
   // pick-v1 (owner Dec 10 9:19 PM CT "Why is zcat not being looked at"): coins the owner names in rotate-now.json `mints` are
   // candidates even when their discovery score is low (still safe, $1M+, not banned, not loss-blocked).
