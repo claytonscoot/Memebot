@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           git fetch -q --depth=1 origin dbo-data-${{ matrix.net }} && git show FETCH_HEAD:dbo-${{ matrix.net }}.json > dbo-${{ matrix.net }}.json || echo "first run"
-          NET=${{ matrix.net }} DBO_MAXC=90 DBO_MINMC=${{ matrix.net == 'solana' && '5000000' || '10000000' }} node .github/scripts/dbopaper.mjs dbo-${{ matrix.net }}.json | tee scan.txt
+          NET=${{ matrix.net }} DBO_CAP=0.28 DBO_FLAT=1 DBO_MAXC=90 DBO_MINMC=${{ matrix.net == 'solana' && '5000000' || '10000000' }} node .github/scripts/dbopaper.mjs dbo-${{ matrix.net }}.json | tee scan.txt
       - if: always()
         run: |
           [ -f dbo-${{ matrix.net }}.json ] || exit 0

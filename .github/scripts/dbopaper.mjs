@@ -3,7 +3,7 @@
 import fs from 'fs';
 import {dboSignal, dboParams, dboExit, toH4, DBO_VERSION, qbbSignal, QBB} from '../../bot/dbo.mjs';
 const NET = process.env.NET || 'solana', FILE = process.argv[2] || `dbo-${NET}.json`;
-const MINMC = +(process.env.DBO_MINMC || 10e6), SIZE = 20, RT = 0.015, CAP = +(process.env.DBO_CAP || 0.25), MAXC = +(process.env.DBO_MAXC || 220);
+const MINMC = +(process.env.DBO_MINMC || 10e6), SIZE = 20, RT = 0.015, CAP = +(process.env.DBO_CAP || 0.25), FLAT = process.env.DBO_FLAT === '1', MAXC = +(process.env.DBO_MAXC || 220);
 // Exits tested side by side on the same paper trades (Base backtest Dec 11: j and tp30 +$0.9-1.0/trade at a -25% stop; own ~0)
 const EXITS = {j: {tp1: .15, tp1Frac: 1/3, beAt: .10, be: .015, trailFrom: .15, trail: .12},  // third at +15%, 12% trail (bot's usual)
                tp30: {beAt: .15, be: .015, tpAll: .30},                                         // sell all at +30%
@@ -61,12 +61,12 @@ for (const c of cand) {
     const s = dboSignal(R, i, supply, dboParams(tf, {minMc: MINMC})); if (!s) continue;
     const key = `${c.mint}:${tf}:${R[i].t}`; if (S.signals.some(x => x.key === key)) continue;
     const sig = {key, at: Math.round(now), net: NET, tf, sym: c.sym, mint: c.mint, candleT: R[i].t, mcM: +(s.mc / 1e6).toFixed(1), dayUp: +(100 * s.dayUp).toFixed(1), volX: +(s.volX || 0).toFixed(1), base: s.dbl ? 'double bottom' : 'higher lows', resM: s.res ? +(s.res * supply / 1e6).toFixed(1) : null, safe: c.safe, liq: Math.round(c.liq || 0)};
-    if (tf === 'day') { sig.close = s.close; sig.stopPx = Math.max(s.supportLow * 0.98, s.close * (1 - CAP)); }
+    if (tf === 'day') { sig.close = s.close; sig.stopPx = FLAT ? s.close * (1 - CAP) : Math.max(s.supportLow * 0.98, s.close * (1 - CAP)); }
     S.signals.push(sig); hits.push(sig);
     if (!PAPER_TF.includes(tf)) { sig.skip = 'watch only (' + tf + ' chart lost in the backtest)'; continue; }
     if (S.open.some(o => o.mint === c.mint)) { sig.skip = 'already in a paper trade'; continue; }
     if (c.safe === false) { sig.skip = 'rug check failed (mint/freeze on or flagged)'; continue; }
-    const entry = H[H.length - 1].c, stop = Math.max(s.supportLow * 0.98, entry * (1 - CAP));
+    const entry = H[H.length - 1].c, stop = FLAT ? entry * (1 - CAP) : Math.max(s.supportLow * 0.98, entry * (1 - CAP));
     if (!(stop < entry)) { sig.skip = 'price already under support'; continue; }
     S.open.push({id: key, net: NET, tf, sym: c.sym, mint: c.mint, entryT: H[H.length - 1].t, entry, mcM: sig.mcM, stop, stopPct: +(100 * (stop / entry - 1)).toFixed(1), res: s.res, resM: sig.resM, size: SIZE, x: Object.fromEntries(Object.keys(EXITS).map(k => [k, {done: false}]))});
   }
