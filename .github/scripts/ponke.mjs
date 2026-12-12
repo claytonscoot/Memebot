@@ -1,5 +1,6 @@
-const S='https://memebot-live-bots.onrender.com/state/bounce-data/5z3EqYQo.json';
-const r=await fetch(S); const s=await r.json(); const p=s.pos||{};
-const mc=x=>s.info&&s.info.supply?Math.round(x*s.info.supply):null;
-console.log(JSON.stringify({price:s.price, mcap:s.mcap, entry:p.entry, cost:p.cost, qty:p.qty, peak:p.peak, low:p.low, ownerPlan:p.ownerPlan, worth:p.qty*s.price, pnl:p.qty*s.price-p.cost, at:s.priceAt}));
-const j=await (await fetch('https://lite-api.jup.ag/price/v3?ids=5z3EqYQo9HiCEs3R84RCDMu2n7anpDMxRhdK8PSWmrRC')).json().catch(()=>null); console.log(JSON.stringify(j));
+const M='5z3EqYQo9HiCEs3R84RCDMu2n7anpDMxRhdK8PSWmrRC', SUP=9057139.228439942/0.016303549642254757;
+const p=await (await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${M}/pools?page=1`)).json();
+const pool=p.data[0].attributes.address; console.log('pool',pool);
+const d=await (await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/minute?aggregate=1&limit=200&currency=usd&token=base`)).json();
+const rows=d.data.attributes.ohlcv_list.sort((a,b)=>a[0]-b[0]);
+for (const [t,o,h,l,c] of rows) if (t*1000>=Date.parse('2026-12-12T02:30:00Z')) console.log(new Date(t*1000-6*3.6e6).toISOString().slice(11,16),'o',(o*SUP/1e6).toFixed(2),'h',(h*SUP/1e6).toFixed(2),'l',(l*SUP/1e6).toFixed(2),'c',(c*SUP/1e6).toFixed(2));
