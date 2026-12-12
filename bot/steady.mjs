@@ -1727,6 +1727,8 @@ function canBuyRules(price, info) {
     if (S.day.pnl <= -cfg.dailyLossLimit) return 'Daily loss limit hit. No more buys today';
     S.ownerBuy = {...O, mcAtSignal: info.mcap, pxAtSignal: price}; S.bounceBuy = null; S.momBuy = null; S.dipBuy = null; S.updhBuy = null; S.buyAt = price * 1.01;
     decide('ownerbuy_signal', {id: O.id, mcap: info.mcap, price}); return null; } }
+  // owneronly-v1 (owner Dec 11 9:40 PM CT MEW plan): a bot made only for an owner order (cfg.ownerOnly) never buys on its own rules.
+  if (cfg.ownerOnly) return 'Owner-only bot: waits for the owner\'s order in buyat.json';
   // dbo-live-v1 (owner Dec 11 5:47 PM CT "Activate that now" + "Yes" to real money for the daily breakout strategy): this bot
   // runs for ONE daily-breakout signal (cfg.dbo, from the Actions scan feed dbo-signals-solana.json via the server). Buys once
   // while the signal is valid (12 h after the daily close), price at or under close x1.10 and above the stop, $500K+ MC.
@@ -2113,6 +2115,8 @@ function ownerPlanExit(p, price, prev, info) {
     try { const o = (JSON.parse(fs.readFileSync(new URL('./buyat.json', import.meta.url), 'utf8')) || []).find(x => x && x.id === P.id && x.stopMc > 0);
       const mc = mcapOf(price, info); if (o && mc > 0 && P.stopMc !== o.stopMc) { P.stop = o.stopMc * price / mc; P.stopMc = o.stopMc; P.stopPct = +((1 - P.stop / p.entry) * 100).toFixed(1); log('Owner moved the stop: now ' + mcM(o.stopMc) + ' MC (' + (-P.stopPct) + '% from the buy).'); decide('ownerstop_move', {id: P.id, stopMc: o.stopMc, stop: P.stop}); } } catch (e) {} }
   if (raw && HARD_EXIT_RE.test(String(raw[0] || ''))) return raw;
+  // owner plan 'beAfterHalf' (MEW Dec 11): once half is sold the stop moves up to the buy price (break-even).
+  if (p.half && P.be && P.stop < p.entry) { P.stop = p.entry; P.stopPct = 0; log('Owner plan: half sold, stop moved to break-even (' + mcOrPx(p.entry) + ').'); }
   if (price <= P.stop) return ['Stop loss (owner plan ' + (P.stopMc ? mcM(P.stopMc) + ' MC, -' : '-') + P.stopPct + '%, ' + ((price / p.entry - 1) * 100).toFixed(1) + '% at sale)', true];
   if (P.allPx && price >= P.allPx) return ['Owner plan: sold the rest at ' + mcM(P.allMc) + ' MC', false];
   if (!p.half && P.halfPx && price >= P.halfPx) return ['Owner plan: took half at ' + mcM(P.halfMc) + ' MC', false, 0.5];
@@ -2925,7 +2929,7 @@ async function step() {
     if (S.updhBuy) { S.pos.updh = S.updhBuy; S.pos.ctx.updh = true; log('UP-HOUR-AND-DAY BUY (' + UPDH_V + '): up ' + S.updhBuy.ch1h.toFixed(1) + '% this hour, ' + S.updhBuy.ch24h.toFixed(1) + '% today, confidence ' + S.updhBuy.conf + ' with the market left out.'); S.updhBuy = null; }
     if (S.dipBuy) { S.pos.dip = {v: DIP_VERSION, why: S.dipBuy.why, off: S.dipBuy.off, hi6: S.dipBuy.hi6}; S.pos.ctx.dip = true; S.pos.ctx.rules = RULES_VERSION + ' ' + DIP_VERSION; log('DIP BUY (' + DIP_VERSION + ', sub-$1M coin): ' + S.dipBuy.why + '. Normal stop and exits.'); S.dipBuy = null; }
     if (S.ownerBuy) { const O = S.ownerBuy, r2p = O.pxAtSignal && O.mcAtSignal ? O.pxAtSignal / O.mcAtSignal : null;
-      S.pos.ownerPlan = {v: OWNERBUY_V, id: O.id, stop: r.entry * (1 - (O.stopPct ?? 10) / 100), halfPx: r2p && O.halfMc ? O.halfMc * r2p : null, allPx: r2p && O.allMc ? O.allMc * r2p : null, trailPct: O.trailPct ?? 7, halfMc: O.halfMc, allMc: O.allMc, stopPct: O.stopPct ?? 10};
+      S.pos.ownerPlan = {v: OWNERBUY_V, id: O.id, stop: r.entry * (1 - (O.stopPct ?? 10) / 100), halfPx: r2p && O.halfMc ? O.halfMc * r2p : null, allPx: r2p && O.allMc ? O.allMc * r2p : null, trailPct: O.trailPct ?? 7, be: !!O.beAfterHalf, halfMc: O.halfMc, allMc: O.allMc, stopPct: O.stopPct ?? 10};
       S.pos.noMinLoss = true; S.pos.ctx.ownerBuy = O.id; (S.ownerBuyDone ||= []).push(O.id);
       log('OWNER LIMIT BUY (' + O.id + '): MC was ' + mcM(O.mcAtSignal) + ' (target ' + mcM(O.maxMc) + ' or lower). Stop -' + S.pos.ownerPlan.stopPct + '%, half at ' + (O.halfMc ? mcM(O.halfMc) : '-') + ', rest trails ' + S.pos.ownerPlan.trailPct + '% or all at ' + (O.allMc ? mcM(O.allMc) : '-') + '.');
       decide('ownerbuy_fill', {id: O.id, entry: r.entry, cost: r.cost}); S.ownerBuy = null; }
