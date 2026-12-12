@@ -2107,8 +2107,13 @@ const HARD_EXIT_RE = /^Crashed|^Freeze authority|mint authority|freeze authority
 // at once. The bot's other holds (minimum profit/loss, 30-min hold, keep-half) don't apply to it.
 function ownerPlanExit(p, price, prev, info) {
   const P = p.ownerPlan, raw = exitReasonRaw(p, price, prev, info);
+  // ownerstop-v1 (owner Dec 11 9:25 PM CT "Move it to 8.0"): an owner trade's stop can be moved by MC in bot/buyat.json (stopMc
+  // on the same id). Checked once a minute; the price level comes from the coin's current price/MC ratio.
+  if (now() - (P.stopMcAt || 0) > 60e3) { P.stopMcAt = now();
+    try { const o = (JSON.parse(fs.readFileSync(new URL('./buyat.json', import.meta.url), 'utf8')) || []).find(x => x && x.id === P.id && x.stopMc > 0);
+      const mc = mcapOf(price, info); if (o && mc > 0 && P.stopMc !== o.stopMc) { P.stop = o.stopMc * price / mc; P.stopMc = o.stopMc; P.stopPct = +((1 - P.stop / p.entry) * 100).toFixed(1); log('Owner moved the stop: now ' + mcM(o.stopMc) + ' MC (' + (-P.stopPct) + '% from the buy).'); decide('ownerstop_move', {id: P.id, stopMc: o.stopMc, stop: P.stop}); } } catch (e) {} }
   if (raw && HARD_EXIT_RE.test(String(raw[0] || ''))) return raw;
-  if (price <= P.stop) return ['Stop loss (owner plan -' + P.stopPct + '%, ' + ((price / p.entry - 1) * 100).toFixed(1) + '% at sale)', true];
+  if (price <= P.stop) return ['Stop loss (owner plan ' + (P.stopMc ? mcM(P.stopMc) + ' MC, -' : '-') + P.stopPct + '%, ' + ((price / p.entry - 1) * 100).toFixed(1) + '% at sale)', true];
   if (P.allPx && price >= P.allPx) return ['Owner plan: sold the rest at ' + mcM(P.allMc) + ' MC', false];
   if (!p.half && P.halfPx && price >= P.halfPx) return ['Owner plan: took half at ' + mcM(P.halfMc) + ' MC', false, 0.5];
   if (p.half) { const pk = Math.max(p.peak || p.entry, price); if (price <= pk * (1 - P.trailPct / 100)) return ['Owner plan: trailing stop (' + P.trailPct + '% under the best)', false]; }
