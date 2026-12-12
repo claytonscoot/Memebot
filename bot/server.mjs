@@ -1519,41 +1519,47 @@ async function closeEmptyAccounts() {
 // own Phantom wallet. Only to that one address, only while buying is paused and no trade is open, only by the copy holding
 // the trading lock, once per request id (KV). A 0.001 SOL test goes first; the rest goes only after the test confirms.
 const WD_TO = '5kxjafoGBadtFPv12qXZVmc7tGiDATAfnYvHfP4vXEfQ';
+// withdraw-v2 (owner Dec 11 10:09 PM CT "FemQyu999...pwBd send my available balance to this wallet now please"): the owner's
+// newer Phantom account (Solana side of 0x3e96...39dd, noted Dec 11 12:36 AM CT). mode 'free' sends the free SOL only, keeps
+// WD_KEEP SOL for selling open trades, and is allowed while trades are open; it pauses buying first (no cash left to buy).
+const WD_OK = new Set([WD_TO, 'FemQyu999vt1tqYfpsSpRJF396wmgJB62eANLngepwBd']), WD_KEEP = 0.02e9;
 let wdBusy = false;
 async function withdrawOnce() {
   if (!LIVE || !started || !unlockedKey || wdBusy) return;
   let req = null; try { req = JSON.parse(fs.readFileSync(`${ROOT}/bot/withdraw.json`, 'utf8')); } catch (e) { return; }
-  if (!req?.id || req.to !== WD_TO || now() - Date.parse(req.at || '') > 6 * 3.6e6) return;
+  if (!req?.id || !WD_OK.has(req.to) || now() - Date.parse(req.at || '') > 6 * 3.6e6) return;
   if (!kv || (await kv.get('wd:' + req.id))) return;
   wdBusy = true;
   try {
+    if (req.mode === 'free' && !readCtl().paused) setPause('owner withdrawal of the free SOL (' + req.id + ')', 'owner');
     if (!readCtl().paused) { say('[withdraw] waiting: buying is not paused'); return; }
     const open = Object.entries(stateFiles()).filter(([k, v]) => v && (v.pos || v.pendingTx || v.exitPending)).map(([k]) => k);
-    if (open.length) { say('[withdraw] waiting: open trade(s) ' + open.slice(0, 3).join(', ')); return; }
+    if (req.mode === 'free' && Object.values(stateFiles()).some(v => v && (v.pendingTx || v.buying))) { say('[withdraw] waiting: a buy is in flight'); return; }
+    if (open.length && req.mode !== 'free') { say('[withdraw] waiting: open trade(s) ' + open.slice(0, 3).join(', ')); return; }
     if ((await kv.get('lock')) !== ME) { say('[withdraw] skipped: this copy does not hold the trading lock'); return; }
     await kv.set('wd:' + req.id, JSON.stringify({startedAt: now()}));
     const {Connection, Keypair, PublicKey, SystemProgram, Transaction} = await import('@solana/web3.js'), bs58 = (await import('bs58')).default;
-    const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey)), to = new PublicKey(WD_TO), me = kp.publicKey.toBase58();
+    const kp = Keypair.fromSecretKey(bs58.decode(unlockedKey)), to = new PublicKey(req.to), me = kp.publicKey.toBase58();
     const conn = new Connection(process.env.HELIUS_URL || process.env.RPC_URL || 'https://api.mainnet-beta.solana.com', 'confirmed');
     const sendSol = async lamports => {
       const {blockhash} = await conn.getLatestBlockhash();
       const tx = new Transaction({feePayer: kp.publicKey, recentBlockhash: blockhash}).add(SystemProgram.transfer({fromPubkey: kp.publicKey, toPubkey: to, lamports}));
       const ix = tx.instructions.length === 1 ? tx.instructions[0] : null; // pre-sign check: one plain SOL transfer, from us, to the owner's address
-      if (!ix || !ix.programId.equals(SystemProgram.programId) || ix.keys[0].pubkey.toBase58() !== me || ix.keys[1].pubkey.toBase58() !== WD_TO) throw new Error('pre-sign check refused');
+      if (!ix || !ix.programId.equals(SystemProgram.programId) || ix.keys[0].pubkey.toBase58() !== me || ix.keys[1].pubkey.toBase58() !== req.to || !WD_OK.has(req.to)) throw new Error('pre-sign check refused');
       tx.sign(kp); const sig = await conn.sendRawTransaction(tx.serialize());
       for (let k = 0; k < 30; k++) { await new Promise(r => setTimeout(r, 2000)); const st = (await conn.getSignatureStatuses([sig], {searchTransactionHistory: true})).value[0]; if (st?.confirmationStatus) { if (st.err) throw new Error('failed on chain: ' + JSON.stringify(st.err) + ' ' + sig); return sig; } }
       throw new Error('not confirmed after 60 s: ' + sig);
     };
     const bal0 = await conn.getBalance(kp.publicKey);
-    say(`[withdraw] bot wallet ${me} has ${(bal0 / 1e9).toFixed(6)} SOL; sending a 0.001 SOL test to ${WD_TO}`);
+    say(`[withdraw] bot wallet ${me} has ${(bal0 / 1e9).toFixed(6)} SOL; sending a 0.001 SOL test to ${req.to}`);
     const s1 = await sendSol(1e6);
     say(`[withdraw] TEST SENT 0.001 SOL: https://solscan.io/tx/${s1}`);
-    if (req.mode !== 'all') { await kv.set('wd:' + req.id, JSON.stringify({done: now(), test: s1})); return; }
-    const bal1 = await conn.getBalance(kp.publicKey), amt = bal1 - 5000; // leave only the 0.000005 SOL network fee
+    if (req.mode !== 'all' && req.mode !== 'free') { await kv.set('wd:' + req.id, JSON.stringify({done: now(), test: s1})); return; }
+    const bal1 = await conn.getBalance(kp.publicKey), amt = req.mode === 'free' ? bal1 - WD_KEEP : bal1 - 5000; // all: leave only the 0.000005 SOL fee; free: keep 0.02 SOL for selling open trades
     if (!(amt > 0)) { say('[withdraw] nothing left to send after the test'); return; }
     const s2 = await sendSol(amt);
     const bal2 = await conn.getBalance(kp.publicKey);
-    say(`[withdraw] SENT ${(amt / 1e9).toFixed(6)} SOL (all) to ${WD_TO}: https://solscan.io/tx/${s2} · bot wallet now ${(bal2 / 1e9).toFixed(6)} SOL`);
+    say(`[withdraw] SENT ${(amt / 1e9).toFixed(6)} SOL (${req.mode}) to ${req.to}: https://solscan.io/tx/${s2} · bot wallet now ${(bal2 / 1e9).toFixed(6)} SOL`);
     await kv.set('wd:' + req.id, JSON.stringify({done: now(), test: s1, all: s2, sol: amt / 1e9}));
   } catch (e) { say('[withdraw] stopped: ' + e.message.slice(0, 200)); }
   finally { wdBusy = false; }
