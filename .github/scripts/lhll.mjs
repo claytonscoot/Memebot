@@ -1,7 +1,8 @@
 // For every real buy: the 5-min candles before the buy. Flags: lower highs + lower lows (last 3 closed candles), price under a falling EMA9.
 const h=await (await fetch('https://memebot-live-bots.onrender.com/state/audit-data/history.json')).json();
 console.log('keys',Object.keys((h.positions||[])[0]||{}).join(','));
-for(const x of h.positions||[]) if(x) x.mint=x.mint||x.contract||x.ca||x.tokenMint||(x.src&&null);
+const FM={}; for(const x of h.positions||[]){ if(!x||!x.file) continue; if(!(x.file in FM)){ try{ const r=await fetch('https://memebot-live-bots.onrender.com/state/'+x.file.replace(/^\.?\/?/,'')); const s=r.ok?await r.json():{}; FM[x.file]=s.mint||s.cfg?.contract||null; }catch(e){FM[x.file]=null;} } x.mint=FM[x.file]; }
+console.log('files',Object.keys(FM).length,'withMint',Object.values(FM).filter(Boolean).length, Object.keys(FM).slice(0,3).join(' '));
 const P=(h.positions||[]).filter(x=>x&&x.mint&&x.openedAt&&x.pnl!=null&&x.capIn>0);
 console.log('n',P.length);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)); const pools={};
