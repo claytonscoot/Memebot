@@ -1,0 +1,1 @@
+SCAN solana coins 76 new signals 0 open 0 closed 0 {"j":{"n":0,"wins":0,"usd":0},"tp30":{"n":0,"wins":0,"usd":0},"own":{"n":0,"wins":0,"usd":0},"qbb_tr20":{"n":0,"wins":0,"usd":0},"open":0,"cost":0.015,"size":20}
