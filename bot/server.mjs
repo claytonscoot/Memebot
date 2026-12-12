@@ -152,6 +152,8 @@ function coinList() {
     if (started) { let m = null; try { m = JSON.parse(fs.readFileSync(`${bd}/${f}`, 'utf8')).contract; } catch (e) {} if (smallIdle(bd, key, m)) continue; }
     out.push({id: 'bounce-' + key, cfg: `${bd}/${f}`, branch: 'bounce-data', file: `${key}.json`});
   }
+  { const dd = branchDir('dbo-data'); // dbo-live-v1: one bot per daily-breakout signal (see dboSync)
+    for (const f of fs.readdirSync(dd).filter(f => f.endsWith('-config.json'))) { const key = f.replace('-config.json', ''); out.push({id: 'dbo-' + key, cfg: `${dd}/${f}`, branch: 'dbo-data', file: `${key}.json`}); } }
   // One purchase path per coin (bot/funnel.mjs onePerMint): a contract named by two configs runs ONE bot.
   for (const x of out) { try { x.mint = JSON.parse(fs.readFileSync(x.cfg, 'utf8')).contract; } catch (e) {} }
   const seen = new Map(); for (const x of out) if (x.mint) seen.set(x.mint, (seen.get(x.mint) || 0) + 1);
@@ -672,6 +674,59 @@ async function readRelay() {
   } catch (e) {}
 }
 setTimeout(readRelay, 20e3); setInterval(readRelay, 3 * 60e3);
+// dbo-live-v1 (owner Dec 11 5:47 PM CT "Activate that now" + "Yes" to real money for the daily breakout strategy on Solana):
+// the breakout scan runs in GitHub Actions (GeckoTerminal refuses this server) and publishes dbo-signals-solana.json. Every
+// 3 min the server reads it and gives each valid signal its own bot (dbo-data/<mint8>-config.json, kind 'dbo'), at most
+// DBO_MAX at once. A signal is skipped when another bot already holds that coin. Expired signals' bots are removed once they
+// hold nothing. Env DBO=off stops new breakout bots (ones holding a trade keep running).
+const DBO_ON = process.env.DBO !== 'off', DBO_MAX = Number(process.env.DBO_MAX || 5), DBO = {reads: 0, ok: 0, at: 0, fileAt: 0, err: null, signals: [], made: 0};
+async function readDbo() {
+  if (!started) return; DBO.reads++;
+  if (DBO_ON) try {
+    const r = await fetch('https://raw.githubusercontent.com/claytonscoot/Memebot/dbo-data-solana/dbo-signals-solana.json?t=' + Date.now(), {signal: AbortSignal.timeout(20000)});
+    if (!r.ok) DBO.err = 'HTTP ' + r.status;
+    else { const d = await r.json(); DBO.ok++; DBO.at = now(); DBO.fileAt = d.at || 0; DBO.err = null;
+      DBO.signals = (Array.isArray(d.signals) ? d.signals : []).filter(x => x && typeof x.mint === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x.mint) && [x.closeAt, x.maxEntry, x.stopPx].every(Number.isFinite) && x.stopPx > 0 && x.stopPx < x.maxEntry); }
+  } catch (e) { DBO.err = String(e.message).slice(0, 80); }
+  try { dboSync(); } catch (e) { say('[dbo] sync failed: ' + String(e.message).slice(0, 120)); }
+  try { fs.writeFileSync(`${branchDir('audit-data')}/dbo-live.json`, JSON.stringify({at: now(), on: DBO_ON, ...DBO})); } catch (e) {}
+}
+function dboSync() {
+  const dir = branchDir('dbo-data'), t = now(), stOf = key => { try { return JSON.parse(fs.readFileSync(`${dir}/${key}.json`, 'utf8')); } catch (e) { return {}; } };
+  const busy = st => !!(st.pos || st.pendingTx || st.exitPending || st.waiting === 'Buying');
+  let changed = false;
+  // expired signals: remove the bot once it holds nothing (its state file is kept)
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith('-config.json'))) {
+    const key = f.replace('-config.json', ''); let c = null; try { c = JSON.parse(fs.readFileSync(`${dir}/${f}`, 'utf8')); } catch (e) {}
+    if (c?.dbo && t < c.dbo.validUntil && DBO_ON) continue;
+    if (busy(stOf(key))) continue;
+    try { fs.unlinkSync(`${dir}/${f}`); } catch (e) {} if (kv) (kv.del('f:dbo-data/' + f).catch(() => {}), kv.del('z:dbo-data/' + f).catch(() => {})); delete cache['dbo-data/' + f];
+    changed = true; say(`[dbo] ${c?.coinName || key}: breakout signal ${DBO_ON ? 'expired' : 'off'}, bot removed`);
+  }
+  if (DBO_ON) {
+    // coins another bot holds right now: no breakout bot for them (one seller per coin)
+    const held = new Set(); for (const v of Object.values(stateFiles())) if (v?.pos && v.cfg?.contract && v.cfg?.kind !== 'dbo') held.add(v.cfg.contract);
+    const sigs = DBO.signals.map(x => ({...x, validUntil: Number.isFinite(x.validUntil) ? x.validUntil : x.closeAt + 12 * 3.6e6})).filter(x => t < x.validUntil).sort((a, b) => b.closeAt - a.closeAt);
+    for (const x of sigs) {
+      if (NEVER_MINTS.has(x.mint) || BANNED.has(x.mint) || held.has(x.mint)) continue;
+      const key = x.mint.slice(0, 8), f = `${dir}/${key}-config.json`; let cur = null; try { cur = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
+      if (cur?.dbo?.closeAt === x.closeAt) continue;
+      if (cur && busy(stOf(key))) continue; // a trade in progress keeps its own signal
+      if (!cur && fs.readdirSync(dir).filter(n => n.endsWith('-config.json')).length >= DBO_MAX) { say(`[dbo] ${x.sym || key}: ${DBO_MAX} breakout bots already running, signal skipped`); continue; }
+      fs.writeFileSync(f, JSON.stringify({
+        _note: `DAILY BREAKOUT (dbo-live-v1, owner Dec 11 5:47 PM CT): signal from the daily close ${new Date(x.closeAt).toISOString().slice(0, 16)} UTC. Real money, normal confidence sizing, one buy.`,
+        _startedAt: t, coinName: String(x.sym || key).slice(0, 24), contract: x.mint, pool: '', kind: 'dbo',
+        dbo: {closeAt: x.closeAt, validUntil: x.validUntil, close: x.close, maxEntry: x.maxEntry, stopPx: x.stopPx, stopPct: x.stopPct ?? null, tpAll: x.tpAll ?? 0.30, beAt: x.beAt ?? 0.15, be: x.be ?? 0.015, mcM: x.mcM ?? null},
+        budget: 25, buySize: 25, takeProfitPct: 30, stopLossPct: 25, waitAfterSellMin: 0, rearmPct: 0, maxHoldHours: 0, trailStartPct: 0, trailPct: 20,
+        maxSlippagePct: 2, maxPriceImpactPct: 3, buySlippagePct: 1.5, dailyLossLimit: 8, totalLossLimit: 25, maxBuysPerDay: 4,
+        minLiquidity: 50000, solReserve: 0.02, rugGuard: true, maxTop10Pct: 40, withdrawTo: ''}, null, 1));
+      changed = true; DBO.made++; say(`[dbo] ${x.sym || key}: breakout signal (daily close ${new Date(x.closeAt - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ')} CT), bot started; buys at or under ${x.maxEntry} until ${new Date(x.validUntil - 6 * 3.6e6).toISOString().slice(5, 16).replace('T', ' ')} CT`);
+    }
+  }
+  try { fs.writeFileSync(`${dir}/active.json`, JSON.stringify(fs.readdirSync(dir).filter(n => n.endsWith('-config.json')).map(n => { const c = JSON.parse(fs.readFileSync(`${dir}/${n}`, 'utf8')); return {key: n.replace('-config.json', ''), mint: c.contract, symbol: c.coinName, validUntil: c.dbo?.validUntil ?? null}; }))); } catch (e) {}
+  if (changed) reconcile();
+}
+setTimeout(() => readDbo().catch(() => {}), 60e3); setInterval(() => readDbo().catch(() => {}), 3 * 60e3);
 const CF_SPAN = {h1: 3.6e6, d1: 864e5, m5: 3e5};
 function cfAnswer(mint) {
   const c = CF[mint]; if (!c) return {mint, missing: true};
@@ -1597,7 +1652,7 @@ if (process.env.KV_URL) { kv = createClient({url: process.env.KV_URL}); kv.on('e
 try { await compactKV(); } catch (e) { say('memory compact failed: ' + e.message); }
 await takeLock();
 if (kv && !LIVE && (await kv.get('mode')) === 'live') { await kv.del('mode'); say('Live trading is off here, so saved memory was cleared (GitHub results are used next time it goes live).'); }
-for (const b of ['auto-data', 'bounce-data', 'audit-data']) branchDir(b);
+for (const b of ['auto-data', 'bounce-data', 'audit-data', 'dbo-data']) branchDir(b);
 await restoreKV();
 try { await applyRestorePack(); } catch (e) { say("[restore-pack] failed: " + e.message); }
 started = true;
