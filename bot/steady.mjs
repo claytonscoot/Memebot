@@ -943,7 +943,9 @@ function rugFlags(info, holding) {
   // Owner (Dec 2, "sold FLOAT a little too early"): while holding, heavy selling alone isn't a rug sign. It only counts
   // when the price has also really dropped (10%+ under its 10-min high). Liquidity, dev, mint/freeze flags stay instant.
   const hs = S.hist.filter(([t]) => t >= now() - 10 * 60e3).map(x => x[1]), lastPx = hs[hs.length - 1], drop10 = hs.length ? (1 - lastPx / Math.max(...hs)) * 100 : 0;
-  if ((!holding || drop10 >= 10) && Number.isFinite(info.sell5m) && Number.isFinite(info.buy5m) && info.sell5m > 1000 && info.sell5m > (holding ? 5 : 3) * Math.max(info.buy5m, 1)) f.push('heavy selling (5-min sells ' + (info.sell5m / Math.max(info.buy5m, 1)).toFixed(1) + 'x buys)');
+  // rugsoft-v1 (owner Dec 11 9:03 PM CT, PONKE held 4 min by 'heavy selling' while it fell back to its half-day level): heavy
+  // selling blocks a BUY only when the price has also dropped 10%+ under its 10-min high, same as while holding. Env RUGSOFT=off.
+  if ((drop10 >= 10 || (!holding && process.env.RUGSOFT === 'off')) && Number.isFinite(info.sell5m) && Number.isFinite(info.buy5m) && info.sell5m > 1000 && info.sell5m > (holding ? 5 : 3) * Math.max(info.buy5m, 1)) f.push('heavy selling (5-min sells ' + (info.sell5m / Math.max(info.buy5m, 1)).toFixed(1) + 'x buys)');
   return f.length ? f : null;
 }
 function chartFlags(price) {
