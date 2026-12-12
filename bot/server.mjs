@@ -21,6 +21,9 @@ import {CMP_EVERY, cmpNew, cmpStep, cmpCompact, demandSnap} from './xs.mjs';
 import {fomoStep, FOMO_VERSION, FP2, FP2B, FP2C, FOMO2_LISTS, rankFomo2} from './fomo.mjs';
 import {discoveryScore, rotate, HOT_SCORE, band, repeatStats, onePerMint, FUNNEL_VERSION, P as FUNNEL_P, trendScore} from './funnel.mjs';
 const TREND_ON = process.env.TREND_RANK !== 'off'; // trendrank-v1 off switch
+let BTC24 = null; // real Bitcoin's 24h change (cbBTC on Solana via Jupiter), for BTC-themed coins in trendrank-v1
+async function btcSync() { try { const r = await jupFetch('/tokens/v2/search?query=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij', 9, 'btc trend'); if (r.ok) { const t = (await r.json())[0]; if (Number.isFinite(t?.stats24h?.priceChange)) BTC24 = t.stats24h.priceChange; } } catch (e) {} }
+setTimeout(btcSync, 90e3); setInterval(btcSync, 10 * 60e3);
 
 const PORT = Number(process.env.PORT || 10000);
 const REPO = 'claytonscoot/Memebot';
@@ -257,7 +260,7 @@ async function bounceWatch() {
     const d = discoveryScore({price: p, levels: w?.lines && p ? levelsAt(w.lines, p) : null, h1, ch1h, ch24h, liq: sr?.liq ?? null});
     // trendrank-v1 (owner Dec 12 5:11 AM CT "Go live now"): rank by the owner's all-timeframes trend score (hour and day weigh
     // most; week, month, near highs, moving, steady), not the support-dip score. Coins without hourly candles keep 70% of the old score.
-    const T = TREND_ON ? trendScore({h1, d1: cf?.d1?.rows || [], ch1h, ch24h, vol24h: sr?.vol24h ?? null, mcap: sr?.mcap ?? null}) : null;
+    const T = TREND_ON ? trendScore({h1, d1: cf?.d1?.rows || [], ch1h, ch24h, vol24h: sr?.vol24h ?? null, mcap: sr?.mcap ?? null, name: sym || sr?.symbol || '', btc24h: BTC24}) : null;
     if (TREND_ON) return {mint, symbol: sym, ...d, oldScore: d.score, score: T ? T.score : Math.round((d.score || 0) * 0.7), trend: T, stale: !p || !w?.lines, ch1h, ch24h};
     return {mint, symbol: sym, ...d, stale: !p || !w?.lines, ch1h, ch24h};
   };

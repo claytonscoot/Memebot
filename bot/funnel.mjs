@@ -195,28 +195,30 @@ export function onePerMint(list) {
 // trendrank-v1 (owner Dec 12 4:51-5:11 AM CT, TAG charts: "this is what I look for ... All the timeframes", "not every time
 // frame has to be up exactly", "the hour and the day ... close to being up", "moves and is not stale", "I don't like hard
 // rules", "Go live now"): a weighted 0-100 score that ranks the hunt list the way the owner picks coins. No hard gates.
-// Hour 25 + day 25 (most weight), week 12, month 8, near its highs 12, moving (hourly swing / volume) 10, steady climb 8.
+// Hour 20 + day 20 (most weight), near its highs 20 (chasing its high), week 12, month 8, moving (hourly swing / volume) 10,
+// steady climb 10 (many green hours, no one-candle pump). BTC-themed coins lose 15 when real Bitcoin is down on the day (btc24h).
 // h1/d1 = candle rows {t,o,h,l,c,v} (oldest first); ch1h/ch24h in %. Returns null without hourly candles.
 export const TREND_V = 'trendrank-v1';
-export function trendScore({h1 = [], d1 = [], ch1h = null, ch24h = null, vol24h = null, mcap = null} = {}) {
+export function trendScore({h1 = [], d1 = [], ch1h = null, ch24h = null, vol24h = null, mcap = null, name = '', btc24h = null} = {}) {
   const H = h1.filter(x => x.c > 0).slice(-25), D = d1.filter(x => x.c > 0);
   if (H.length < 12) return null;
   const parts = {}, last = H[H.length - 1].c;
   if (ch1h == null) ch1h = H.length >= 2 ? (last / H[H.length - 2].c - 1) * 100 : 0;
   if (ch24h == null) ch24h = (last / H[0].c - 1) * 100;
-  parts.hour = ch1h >= 1 ? 25 : ch1h >= 0 ? 18 : ch1h >= -1 ? 10 : ch1h >= -3 ? 4 : 0;
-  parts.day = ch24h >= 5 ? 25 : ch24h >= 0 ? 15 + 2 * ch24h : ch24h >= -3 ? 8 : 0;
+  parts.hour = ch1h >= 1 ? 20 : ch1h >= 0 ? 14 : ch1h >= -1 ? 8 : ch1h >= -3 ? 3 : 0;
+  parts.day = ch24h >= 5 ? 20 : ch24h >= 0 ? 12 + 1.6 * ch24h : ch24h >= -3 ? 6 : 0;
   const dc = k => D.length > k ? D[D.length - 1 - k].c : null, dl = D.length ? D[D.length - 1].c : null;
   const w = dc(7), m = dc(30);
   parts.week = w && dl ? (dl > w * 1.1 ? 12 : dl > w ? 9 : dl > w * 0.95 ? 4 : 0) : 4;
   parts.month = m && dl ? (dl > m ? 8 : dl > m * 0.85 ? 3 : 0) : 3;
   const hi = Math.max(...(D.length ? D.slice(-90).map(x => x.h || x.c) : H.map(x => x.h || x.c)), ...H.map(x => x.h || x.c)), near = last / hi;
-  parts.highs = near >= 0.9 ? 12 : near >= 0.75 ? 8 : near >= 0.5 ? 4 : 0;
+  parts.highs = near >= 0.9 ? 20 : near >= 0.75 ? 14 : near >= 0.5 ? 7 : near >= 0.3 ? 3 : 0;
   const ch = []; for (let i = 1; i < H.length; i++) ch.push(H[i].c / H[i - 1].c - 1);
   const swing = ch.reduce((s, x) => s + Math.abs(x), 0) / ch.length * 100, turn = vol24h > 0 && mcap > 0 ? vol24h / mcap : null;
   parts.moving = Math.min(10, (swing >= 2 ? 6 : swing >= 1 ? 3 : 0) + (turn == null ? 2 : turn >= 0.3 ? 4 : turn >= 0.1 ? 2 : 0));
   const green = ch.filter(x => x > 0).length, big = Math.max(...ch) * 100, off24 = (1 - last / Math.max(...H.map(x => x.c))) * 100;
-  parts.steady = (big <= 20 ? 3 : 0) + (off24 < 25 ? 2 : 0) + (green >= ch.length / 2 ? 3 : green >= ch.length * 0.4 ? 1 : 0);
-  const score = Math.round(Object.values(parts).reduce((s, x) => s + x, 0));
+  parts.steady = (big <= 20 ? 3 : 0) + (off24 < 25 ? 2 : 0) + (green >= ch.length * 0.56 ? 5 : green >= ch.length / 2 ? 3 : green >= ch.length * 0.4 ? 1 : 0);
+  if (/(^|[^a-z])(btc|bitcoin|sats?)([^a-z]|$)/i.test(name || '') && btc24h != null && btc24h < 0) parts.btc = -15;
+  const score = Math.max(0, Math.round(Object.values(parts).reduce((s, x) => s + x, 0)));
   return {v: TREND_V, score, parts, ch1h: +ch1h.toFixed(1), ch24h: +ch24h.toFixed(1), near: +near.toFixed(2), swing: +swing.toFixed(1), green, n: ch.length, big: +big.toFixed(1)};
 }
