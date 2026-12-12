@@ -54,11 +54,13 @@ async function load() {
   auto = await fromServer('auto-data/coins.json');
   if (!auto) { auto = []; try { const r = await fetch(RAW + 'auto-data/coins.json?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) auto = await r.json(); } catch (e) {} }
   const bounce = (await fromServer('bounce-data/active.json')) || [];
+  const dboL = (await fromServer('dbo-data/active.json')) || []; // dbo-live-v1: daily-breakout bots
   // park-show (owner Dec 7 10:16 PM CT "Where are the 30 coins? I only see 15"): bots parked in the shared watch pool run no
   // thread, so their reading goes stale and the 15-minute filter hid them. They still hold a slot, so show them as parked.
   { const Fp = await fromServer('audit-data/funnel.json'); PARKED = new Map((Fp?.pool?.parked || []).map(p => [p.mint, p])); }
   const LIST = BOTS.concat(auto.map(x => ({key: 'auto-' + x.mint.slice(0, 8), mint: x.mint, name: x.symbol + ' (auto-added)', src: 'auto-data/' + x.mint.slice(0, 8) + '.json', page: '#', test: x.test})))
-    .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', mint: x.mint, page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})));
+    .concat(bounce.map(x => ({key: 'bounce-' + x.key, name: x.symbol + ' (bounce watch)', src: 'bounce-data/' + x.key + '.json', mint: x.mint, page: '#', test: 'Rug-checked coin from the scan. Its bot runs while the price sits near a support line, bounce rule only.'})))
+    .concat((Array.isArray(dboL) ? dboL : []).map(x => ({key: 'dbo-' + x.key, name: x.symbol + ' (daily breakout)', src: 'dbo-data/' + x.key + '.json', mint: x.mint, page: '#', test: 'Daily breakout signal: buys once at or under the daily close +10%, stop under support, break-even after +15%, sells all at +30%.'})));
   // Dec 3 review fix: one server reading of EVERYTHING in the wallet (all SOL + every coin, managed or not), and every
   // real-money trade ever made, including bots that were removed. Both are used below when available.
   const [data, snap, H, CTL] = await Promise.all([Promise.all(LIST.map(get)), fromServer('audit-data/wallet.json'), fromServer('audit-data/history.json'), fromServer('audit-data/control.json')]);

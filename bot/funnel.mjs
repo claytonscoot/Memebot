@@ -179,7 +179,7 @@ export function repeatStats(trades, positions = []) {
 // > rotating. The others are not started (their state files are kept). If two hold, both keep running (never abandon a
 // trade) and the conflict is reported.
 export function onePerMint(list) {
-  const rank = x => (x.holding ? 0 : 10) + (/^auto-/.test(x.id) ? 1 : /^bounce-/.test(x.id) ? 2 : 0);
+  const rank = x => (x.holding ? 0 : 10) + (/^dbo-/.test(x.id) ? -1 : /^auto-/.test(x.id) ? 1 : /^bounce-/.test(x.id) ? 2 : 0); // dbo-live-v1: an idle breakout bot (its signal) wins over other idle bots; any bot holding the coin wins over it
   const by = new Map(); for (const x of list) { if (!x.mint) continue; (by.get(x.mint) || by.set(x.mint, []).get(x.mint)).push(x); }
   const drop = new Set(), conflicts = [];
   for (const [mint, xs] of by) {
