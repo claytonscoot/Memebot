@@ -2,10 +2,10 @@
  {
   "id": "punch-dec11-mkt",
   "mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
-  "maxMc": 3300000,
+  "maxMc": 20000000,
   "pct": 100,
   "stopPct": 10,
   "expires": "2026-12-12T06:00:00Z",
-  "note": "owner Dec 11 9:55 PM CT 'Buy punch right now go' / 'Hurry': full free cash at market (cap $3.3M MC), -10% stop (same as PONKE)"
+  "note": "owner Dec 11 9:55 PM CT 'Buy punch right now go' / 'Hurry': full free cash at market (cap $3.3M MC), -10% stop (same as PONKE); owner 9:57 PM CT 'remove the 10': cap removed (max $20M MC = market)"
  }
 ]
