@@ -1,0 +1,2 @@
+SCAN bsc coins 73 new signals 1 open 0 closed 1 {"j":{"n":1,"wins":0,"usd":0},"tp30":{"n":1,"wins":1,"usd":5.7},"own":{"n":1,"wins":1,"usd":0.55},"qbb_tr20":{"n":0,"wins":0,"usd":0},"open":0,"cost":0.015,"size":20}
+SIGNAL {"key":"0x9dc44ae5be187eca9e2a67e33f27a4c91cea1223:h1:1797069600","at":1797073359,"net":"bsc","tf":"h1","sym":"POWER","mint":"0x9dc44ae5be187eca9e2a67e33f27a4c91cea1223","candleT":1797069600,"mcM":22.8,"dayUp":8,"volX":2.8,"base":"double bottom","resM":37.9,"safe":null,"liq":508073,"skip":"watch only (h1 chart lost in the backtest)"}
